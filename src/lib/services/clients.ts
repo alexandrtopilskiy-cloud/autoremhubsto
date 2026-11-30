@@ -52,6 +52,33 @@ export const clientSchema = z.object({
   priceCategoryId: opt,
 });
 
+const clientIdentitySchema = z.object({
+  kind: z.enum(["PERSON", "ENTREPRENEUR", "LEGAL"]),
+  personLastName: opt,
+  personFirstName: opt,
+  personMiddleName: opt,
+  registeredName: opt,
+  legalForm: opt,
+});
+
+function structuredClientIdentity(raw: Record<string, unknown>, contact?: z.infer<typeof contactSchema> | null) {
+  if (raw.structuredIdentity !== "1") return null;
+  const d = clientIdentitySchema.parse(raw);
+  if (d.kind === "PERSON") {
+    const hasPersonName = Boolean(d.personLastName || d.personFirstName);
+    const personLastName = hasPersonName ? d.personLastName : contact?.lastName ?? null;
+    const personFirstName = hasPersonName ? d.personFirstName : contact?.lastName === contact?.firstName ? null : contact?.firstName ?? null;
+    const personMiddleName = d.personMiddleName ?? (hasPersonName ? null : contact?.middleName ?? null);
+    if (!personLastName && !personFirstName && !contact?.phone) throw new UserError("Укажите фамилию или имя");
+    const name = [personLastName, personFirstName, personMiddleName].filter(Boolean).join(" ") || contact?.phone || "";
+    return { name, personLastName, personFirstName, personMiddleName, registeredName: null, legalForm: null };
+  }
+  if (!d.registeredName) throw new UserError("Укажите наименование");
+  const legalForm = d.kind === "LEGAL" ? d.legalForm : null;
+  return { name: [legalForm, d.registeredName].filter(Boolean).join(" "), registeredName: d.registeredName, legalForm,
+    personLastName: null, personFirstName: null, personMiddleName: null };
+}
+
 export const GENDERS = [
   { value: "M", label: "мужской" },
   { value: "F", label: "женский" },
@@ -211,10 +238,11 @@ export async function getClient(companyId: string, id: string) {
 export async function createClient(companyId: string, input: unknown, contactInput?: unknown) {
   const contact = contactInput && hasAny(contactInput) ? contactSchema.parse(contactInput) : null;
   const raw = input as Record<string, unknown>;
-  const name = (typeof raw.name === "string" && raw.name.trim()) || (contact && (contactName(contact) || contact.phone)) || "";
+  const identity = structuredClientIdentity(raw, contact);
+  const name = identity?.name ?? ((typeof raw.name === "string" && raw.name.trim()) || (contact && (contactName(contact) || contact.phone)) || "");
   const data = clientSchema.parse({ ...raw, name, phone: contact?.phone ?? raw.phone });
   if (data.priceCategoryId) await ownCategory(prisma, companyId, data.priceCategoryId);
-  const client = await createWithCode(companyId, data);
+  const client = await createWithCode(companyId, { ...data, ...identity });
   if (contact) await prisma.clientContact.create({ data: { ...contact, clientId: client.id, code: contactCode(client.code!, 1) } });
   return client;
 }
@@ -222,12 +250,18 @@ export async function createClient(companyId: string, input: unknown, contactInp
 const hasAny = (o: unknown) => Object.values(o as Record<string, unknown>).some((v) => typeof v === "string" && v.trim());
 
 export async function updateClient(companyId: string, id: string, input: unknown) {
-  await ownClient(prisma, companyId, id);
-  // телефон редактируется во вкладке «Контакты»
-  const data = clientSchema.omit({ phone: true }).parse(input);
+  const before = await ownClient(prisma, companyId, id);
+  const raw = input as Record<string, unknown>;
+  const identity = structuredClientIdentity(raw);
+  // Скрытые в форме реквизиты оставляем в карточке, чтобы они сохранились при смене типа.
+  const preserved = identity ? Object.fromEntries(
+    (["inn", "kpp", "ogrn", "legalAddress", "actualAddress", "postalAddress"] as const)
+      .filter((key) => !(key in raw)).map((key) => [key, before[key] ?? undefined]),
+  ) : {};
+  const data = clientSchema.omit({ phone: true }).parse({ ...preserved, ...raw, ...identity });
   if (data.priceCategoryId) await ownCategory(prisma, companyId, data.priceCategoryId);
   await ensureClientCode(prisma, companyId, id);
-  return prisma.client.update({ where: { id }, data });
+  return prisma.client.update({ where: { id }, data: { ...data, ...identity } });
 }
 
 export async function setClientArchived(companyId: string, id: string, archived: boolean) {

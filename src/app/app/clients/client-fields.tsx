@@ -5,74 +5,27 @@ import { CarSpecFields } from "./car-spec-fields";
 import { GENDERS, VEHICLE_LISTS } from "@/lib/services/clients";
 
 const grid = "grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4";
-const wide = "sm:col-span-2 lg:col-span-4";
-const rubInput = (kop: number | null | undefined) => (kop ? (kop / 100).toString().replace(".", ",") : "");
+const rubInput = (kop: number | null | undefined) => (kop != null ? (kop / 100).toString().replace(".", ",") : "");
 
-type C = {
-  kind?: string;
-  name?: string;
-  email?: string | null;
-  inn?: string | null;
-  kpp?: string | null;
-  ogrn?: string | null;
-  legalAddress?: string | null;
-  actualAddress?: string | null;
-  postalAddress?: string | null;
+type Pricing = {
   discount?: number;
   partsDiscount?: number;
   hourPrice?: number | null;
   priceCategoryId?: string | null;
   source?: string | null;
-  comment?: string | null;
 };
 
-/** Вкладка «Основное»: реквизиты, цены и скидки. */
-export function ClientFields({
-  c = {},
-  categories = [],
-  sources = [],
-  nameHint,
-}: {
-  c?: C;
-  categories?: { id: string; name: string }[];
-  sources?: string[];
-  nameHint?: string;
-}) {
+export function ClientEmailField({ email }: { email?: string | null }) {
+  return <Field label="Email" className="w-full sm:max-w-md">
+    <Input name="email" type="email" defaultValue={email ?? ""} autoComplete="email" />
+  </Field>;
+}
+
+export function ClientPricingFields({
+  c = {}, categories = [], sources = [],
+}: { c?: Pricing; categories?: { id: string; name: string }[]; sources?: string[] }) {
   return (
     <>
-      <div className={grid}>
-        <Field label="Тип клиента">
-          <Select name="kind" defaultValue={c.kind ?? "PERSON"}>
-            <option value="PERSON">ФЛ — физлицо</option>
-            <option value="ENTREPRENEUR">ИП</option>
-            <option value="LEGAL">ЮЛ — организация</option>
-          </Select>
-        </Field>
-        <Field label="Наименование для документов" className="sm:col-span-1 lg:col-span-3">
-          <Input name="name" defaultValue={c.name} required={!nameHint} placeholder={nameHint} />
-        </Field>
-        <Field label="ИНН">
-          <Input name="inn" defaultValue={c.inn ?? ""} inputMode="numeric" />
-        </Field>
-        <Field label="КПП">
-          <Input name="kpp" defaultValue={c.kpp ?? ""} inputMode="numeric" />
-        </Field>
-        <Field label="ОГРН">
-          <Input name="ogrn" defaultValue={c.ogrn ?? ""} inputMode="numeric" />
-        </Field>
-        <Field label="Email">
-          <Input name="email" type="email" defaultValue={c.email ?? ""} />
-        </Field>
-        <Field label="Юридический адрес" className={wide}>
-          <Input name="legalAddress" defaultValue={c.legalAddress ?? ""} />
-        </Field>
-        <Field label="Фактический адрес" className={wide}>
-          <Input name="actualAddress" defaultValue={c.actualAddress ?? ""} />
-        </Field>
-        <Field label="Почтовый адрес" className={wide}>
-          <Input name="postalAddress" defaultValue={c.postalAddress ?? ""} />
-        </Field>
-      </div>
       <h3 className="mt-2 w-full font-semibold">Цены и скидки</h3>
       <div className={grid}>
         <Field label="Категория цены на товары">
@@ -103,9 +56,6 @@ export function ClientFields({
               <option key={x} value={x} />
             ))}
           </datalist>
-        </Field>
-        <Field label="Комментарий" className="sm:col-span-1 lg:col-span-3">
-          <Input name="comment" defaultValue={c.comment ?? ""} />
         </Field>
       </div>
     </>

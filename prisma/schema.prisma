@@ -219,10 +219,17 @@ model Membership {
   createdAt    DateTime     @default(now())
 
   offlineReserve OfflineReserve?
+  clientStatsPreference ClientStatsPreference?
 
   @@unique([userId, companyId])
   @@unique([companyId, id])
   @@index([companyId])
+}
+
+model ClientStatsPreference {
+  membershipId String     @id
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  columns      String[]
 }
 
 enum OfflineReservePhase {
@@ -297,6 +304,11 @@ model Client {
   code            String? // ID клиента: из файла при загрузке, иначе присваивается сам (000001…)
   kind            ClientKind          @default(PERSON)
   name            String // наименование для документов
+  personLastName  String?
+  personFirstName String?
+  personMiddleName String?
+  legalForm       String?
+  registeredName  String?
   phone           String?
   email           String?
   inn             String?
