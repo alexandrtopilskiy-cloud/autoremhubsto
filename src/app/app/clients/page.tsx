@@ -122,9 +122,6 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             <Link href="/app/excel" className={btn}>
               Excel
             </Link>
-            <Link href="/app/recommendations" className={btn}>
-              Рекомендации клиентам
-            </Link>
           </div>
         }
       >

@@ -4,7 +4,7 @@ import { NotFoundError } from "@/lib/errors";
 import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub, lineTotal, discountLabel } from "@/lib/money";
 import { getOrder } from "@/lib/services/orders";
-import { listRecommendations } from "@/lib/services/recommendations";
+import { vehicleRecommendations } from "@/lib/services/recommendations";
 import { PrintButton } from "./print-button";
 
 export default async function PrintOrder({ params }: { params: Promise<{ id: string }> }) {
@@ -15,9 +15,7 @@ export default async function PrintOrder({ params }: { params: Promise<{ id: str
     throw e;
   });
   const org = o.organization;
-  const recs = (await listRecommendations(s.companyId, { clientId: o.clientId, status: "OPEN" })).filter(
-    (r) => !o.vehicleId || !r.vehicleId || r.vehicleId === o.vehicleId,
-  );
+  const recs = (await vehicleRecommendations(s.companyId, o.vehicleId))?.lines ?? [];
   const cell = "border border-slate-400 px-2 py-1";
   return (
     <div className="mx-auto max-w-3xl bg-white p-8 text-sm print:p-0">

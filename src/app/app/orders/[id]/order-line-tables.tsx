@@ -305,7 +305,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
       {editable && <div role="group" aria-label={`Действия со строками · ${copy.title}`} className="mb-3 flex flex-wrap items-center gap-2">
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("REMOVE")}>Удалить</button>
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("COPY")}>Создать копию</button>
-        <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("RECOMMEND")}>Переместить в рекомендации</button>
+        <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("RECOMMEND")}>Перенести в рекомендации</button>
         {selectedIds.length > 0 && <span role="status" className="text-sm text-slate-600">Выбрано {selectedIds.length}</span>}
       </div>}
       <div className="overflow-x-auto rounded-md border border-slate-200">

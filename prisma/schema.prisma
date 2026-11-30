@@ -161,6 +161,7 @@ model Company {
   attachments      Attachment[]
   estimates        Estimate[]
   recommendations  Recommendation[]
+  vehicleRecommendations RecommendationDocument[]
   partsRequests    PartsRequest[]
   sales            Sale[]
   writeOffs        WriteOff[]
@@ -398,6 +399,7 @@ model Vehicle {
   appointments    Appointment[]
   estimates       Estimate[]
   recommendations Recommendation[]
+  recommendationDocument RecommendationDocument?
 
   @@index([companyId, plate])
   @@index([companyId, vin])
@@ -454,6 +456,7 @@ model Employee {
   managedWorks   WorkOrderWork[] @relation("WorkManager")
   managedItems   WorkOrderItem[] @relation("ItemManager")
   managedOrders  WorkOrder[]     @relation("OrderManager")
+  recommendationDocuments RecommendationDocument[]
   appointments   Appointment[]
   payrollEntries PayrollEntry[]
   payouts        CashOperation[]
@@ -474,6 +477,7 @@ model Work {
   group           WorkGroup?      @relation(fields: [groupId], references: [id])
   createdAt       DateTime        @default(now())
   orderWorks      WorkOrderWork[]
+  recommendationLines RecommendationLine[]
 
   @@index([companyId, name])
   @@index([groupId])
@@ -509,6 +513,7 @@ model Product {
   categoryPrices     ProductPrice[]
   createdAt          DateTime            @default(now())
   orderItems         WorkOrderItem[]
+  recommendationLines RecommendationLine[]
   receiptLines       ReceiptLine[]
   stockMoves         StockMove[]
   requestLines       PartsRequestLine[]
@@ -897,7 +902,53 @@ model EstimateLine {
   @@index([estimateId])
 }
 
-// Рекомендация клиенту: работа или товар, которые предложили, но не сделали.
+model RecommendationDocument {
+  id        String               @id @default(cuid())
+  companyId String
+  company   Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicleId String               @unique
+  vehicle   Vehicle              @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  managerId String?
+  manager   Employee?            @relation(fields: [managerId], references: [id], onDelete: SetNull)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  lines     RecommendationLine[]
+
+  @@index([companyId, updatedAt])
+  @@index([companyId, managerId])
+}
+
+model RecommendationLine {
+  id             String                 @id @default(cuid())
+  documentId     String
+  document       RecommendationDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  kind           LineKind
+  name           String
+  qty            Decimal                @db.Decimal(12, 3)
+  price          Int                    @default(0)
+  discount       Int                    @default(0)
+  discountSum    Int?
+  workId         String?
+  work           Work?                  @relation(fields: [workId], references: [id], onDelete: SetNull)
+  unitNormHours  Decimal?               @db.Decimal(8, 2)
+  multiplicity   Decimal?               @db.Decimal(8, 2)
+  executorPercent Int?
+  productId      String?
+  product        Product?               @relation(fields: [productId], references: [id], onDelete: SetNull)
+  article        String?
+  brand          String?
+  unit           String?
+  cost           Int?
+  comment        String?
+  position       Int
+  createdAt      DateTime               @default(now())
+
+  @@index([documentId, kind, position])
+  @@index([workId])
+  @@index([productId])
+}
+
+// Архив прежней схемы и часть формата реплики v1 для установленных кабинетов.
 model Recommendation {
   id          String               @id @default(cuid())
   companyId   String

@@ -1,41 +1,39 @@
+import { notFound } from "next/navigation";
 import { PrintButton } from "@/app/app/orders/[id]/print/print-button";
 import { requireSession } from "@/lib/auth";
 import { formatDate, formatQty, vehicleTitle } from "@/lib/format";
-import { formatRub } from "@/lib/money";
-import { listRecommendations } from "@/lib/services/recommendations";
+import { can } from "@/lib/permissions";
+import { prisma } from "@/lib/db";
 
-/** Список открытых рекомендаций для обзвона клиентов. */
 export default async function PrintRecommendations() {
-  const s = await requireSession();
-  const list = await listRecommendations(s.companyId, { status: "OPEN" });
-  const byClient = new Map<string, typeof list>();
-  for (const r of list) byClient.set(r.clientId, [...(byClient.get(r.clientId) ?? []), r]);
+  const session = await requireSession();
+  if (!can(session.perms, "orders", "VIEW")) notFound();
+  const list = await prisma.recommendationDocument.findMany({
+    where: { companyId: session.companyId, lines: { some: {} } },
+    include: { vehicle: true, lines: { orderBy: [{ kind: "asc" }, { position: "asc" }] } },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+  });
   return (
     <div className="mx-auto max-w-3xl bg-white p-8 text-sm print:p-0">
       <div className="mb-4 flex justify-between print:hidden">
         <span className="text-slate-500">Предпросмотр печати</span>
         <PrintButton />
       </div>
-      <h1 className="mb-4 text-lg font-bold">Невыполненные рекомендации на {formatDate(new Date())}</h1>
-      {[...byClient.values()].map((recs) => (
-        <div key={recs[0].clientId} className="mb-4 break-inside-avoid">
-          <p className="font-semibold">
-            {recs[0].client.name} {recs[0].client.phone}
-          </p>
+      <h1 className="mb-4 text-lg font-bold">Рекомендации по автомобилям на {formatDate(new Date())}</h1>
+      {list.map((document) => (
+        <div key={document.id} className="mb-4 break-inside-avoid">
+          <p className="font-semibold">{vehicleTitle(document.vehicle)} {document.vehicle.vin}</p>
           <ul className="list-disc pl-5">
-            {recs.map((r) => (
-              <li key={r.id}>
-                {formatDate(r.createdAt)} · {r.vehicle ? `${vehicleTitle(r.vehicle)} · ` : ""}
-                {r.name}
-                {Number(r.qty) !== 1 && ` × ${formatQty(Number(r.qty))}`}
-                {r.price > 0 && `, ${formatRub(Math.round(Number(r.qty) * r.price))}`}
-                {r.comment && ` (${r.comment})`}
+            {document.lines.map((line) => (
+              <li key={line.id}>
+                {line.name} × {formatQty(Number(line.qty))}{line.kind === "WORK" ? " ч." : ` ${line.unit ?? "шт."}`}
+                {line.comment && ` (${line.comment})`}
               </li>
             ))}
           </ul>
         </div>
       ))}
-      {list.length === 0 && <p>Открытых рекомендаций нет.</p>}
+      {!list.length && <p>Рекомендаций нет.</p>}
     </div>
   );
 }

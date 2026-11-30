@@ -1,124 +1,95 @@
 import Link from "next/link";
-import type { RecommendationStatus } from "@prisma/client";
-import { ActionForm, Submit } from "@/components/form";
-import { Badge, Card, Input, PageTitle, Select, td, th } from "@/components/ui";
+import { notFound } from "next/navigation";
+import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
-import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
-import { formatRub } from "@/lib/money";
-import { listRecommendations, REC_STATUSES, recStatusLabel } from "@/lib/services/recommendations";
-import { setRecStatusAction } from "./actions";
+import { vehicleTitle } from "@/lib/format";
+import { can } from "@/lib/permissions";
+import { listRecommendationDocuments } from "@/lib/services/recommendations";
+import { listEmployees } from "@/lib/services/employees";
+import { getCompany } from "@/lib/services/settings";
+import { localDate } from "@/lib/time";
 import { LiveForm } from "@/components/busy";
 
 const PATH = "/app/recommendations";
+type Filters = { q?: string; from?: string; to?: string; managerId?: string; state?: string; preview?: string };
 
-export default async function RecommendationsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; preview?: string }> }) {
-  const s = await requireSession();
+export default async function RecommendationsPage({ searchParams }: { searchParams: Promise<Filters> }) {
+  const session = await requireSession();
+  if (!can(session.perms, "orders", "VIEW")) notFound();
   const sp = await searchParams;
-  const status = sp.status === "ALL" ? undefined : REC_STATUSES.some((x) => x.value === sp.status) ? (sp.status as RecommendationStatus) : "OPEN";
-  const list = await listRecommendations(s.companyId, { q: sp.q, status });
-  const preview = previewId(sp);
-  const sel = list.find((r) => r.id === preview);
+  const [{ utcOffset }, managers] = await Promise.all([
+    getCompany(session.companyId),
+    listEmployees(session.companyId, "MANAGER"),
+  ]);
+  const state = sp.state === "all" || sp.state === "empty" ? sp.state : "present";
+  const list = await listRecommendationDocuments(session.companyId, { ...sp, state, offset: utcOffset });
+  const managerOptions = new Map(managers.map(({ id, name }) => [id, name]));
+  for (const { manager } of list) if (manager) managerOptions.set(manager.id, manager.name);
+  const selected = previewId(sp);
+  const document = list.find((row) => row.id === selected);
+  const forDisplay = (date: Date) => localDate(date, utcOffset).split("-").reverse().join(".");
+  const workCount = document?.lines.filter((line) => line.kind === "WORK").length ?? 0;
+
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle>Рекомендации клиентам</PageTitle>
+      <PageTitle>Рекомендации</PageTitle>
       <PreviewPane
-        selected={preview}
-        panel={
-          sel ? (
-            <>
-              <PreviewTitle
-                title={sel.name}
-                sub={`${formatDate(sel.createdAt)} · ${recStatusLabel(sel.status)}`}
-                href={sel.order ? `/app/orders/${sel.order.id}` : `/app/clients/${sel.clientId}`}
-                open={sel.order ? `Открыть ${orderNo(sel.order.number, sel.order.numberPrefix)}` : "Открыть клиента"}
-              />
-              <PreviewRow label="Клиент">
-                <Link href={`/app/clients/${sel.clientId}`} className="text-blue-600 hover:underline">
-                  {sel.client.name}
-                </Link>
-              </PreviewRow>
-              <PreviewRow label="Телефон">{sel.client.phone}</PreviewRow>
-              <PreviewRow label="Автомобиль">{sel.vehicle ? vehicleTitle(sel.vehicle) : null}</PreviewRow>
-              <PreviewRow label="Количество">{formatQty(Number(sel.qty))}</PreviewRow>
-              <PreviewRow label="Сумма">{sel.price ? formatRub(Math.round(Number(sel.qty) * sel.price)) : null}</PreviewRow>
-              <PreviewRow label="Комментарий">{sel.comment}</PreviewRow>
-              <ActionForm action={setRecStatusAction.bind(null, sel.id, sel.status === "OPEN" ? "DECLINED" : "OPEN")} className="mt-3">
-                <Submit variant="ghost">{sel.status === "OPEN" ? "Клиент отказался" : "Вернуть в открытые"}</Submit>
-              </ActionForm>
-            </>
-          ) : (
-            <PreviewHint what="рекомендацию" open="заказ-наряд, из которого она пришла" />
-          )
-        }
+        selected={selected}
+        panel={document ? (
+          <>
+            <PreviewTitle title={vehicleTitle(document.vehicle)} sub="Состояние документа" href={`${PATH}/${document.id}`} open="Открыть рекомендации" />
+            <PreviewRow label="Клиент">{document.vehicle.client.name}</PreviewRow>
+            <PreviewRow label="VIN">{document.vehicle.vin}</PreviewRow>
+            <PreviewRow label="Обновлено">{forDisplay(document.updatedAt)}</PreviewRow>
+            <PreviewRow label="Менеджер">{document.manager?.name ?? "Не указан"}</PreviewRow>
+            <PreviewRow label="Работы">{workCount}</PreviewRow>
+            <PreviewRow label="Запчасти">{document.lines.length - workCount}</PreviewRow>
+            <PreviewRow label="Состояние">{document.lines.length > 0 ? "Есть позиции" : "Пусто"}</PreviewRow>
+          </>
+        ) : <PreviewHint what="автомобиль" open="документ рекомендаций по автомобилю" />}
         list={
           <Card>
-            <p className="mb-3 text-sm text-slate-600">
-              Работы и товары, которые предложили клиенту, но он не стал делать. Перенести рекомендацию в наряд можно из заказ-наряда этого клиента.
-            </p>
-            <LiveForm className="mb-3 flex flex-wrap items-center gap-2">
-              <Input name="q" defaultValue={sp.q} placeholder="Работа, товар, клиент, телефон или госномер" className="min-w-80" />
-              <Select name="status" defaultValue={status ?? "ALL"}>
-                {REC_STATUSES.map((x) => (
-                  <option key={x.value} value={x.value}>
-                    {x.label}
-                  </option>
-                ))}
-                <option value="ALL">Все</option>
-              </Select>
-              <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Найти</button>
-              <Link href="/app/recommendations/print" target="_blank" className="ml-auto text-sm text-blue-600 hover:underline">
-                Печать открытых
-              </Link>
+            <LiveForm className="mb-4 flex flex-wrap items-end gap-2">
+              <Field label="Обновлено с"><Input type="date" name="from" defaultValue={sp.from} /></Field>
+              <Field label="Обновлено по"><Input type="date" name="to" defaultValue={sp.to} /></Field>
+              <Field label="Поиск" className="min-w-52 flex-1"><Input name="q" defaultValue={sp.q} placeholder="Автомобиль, VIN, клиент или позиция" /></Field>
+              <Field label="Менеджер">
+                <Select name="managerId" defaultValue={sp.managerId ?? ""}>
+                  <option value="">Все</option>
+                  <option value="none">Не указан</option>
+                  {[...managerOptions].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Состояние">
+                <Select name="state" defaultValue={state}>
+                  <option value="all">Все</option><option value="present">Есть позиции</option><option value="empty">Пусто</option>
+                </Select>
+              </Field>
+              <button className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white">Найти</button>
+              <Link href={PATH} className="px-1 py-1.5 text-sm text-blue-700 hover:underline">Сбросить</Link>
+              <Link href={`${PATH}/print`} target="_blank" className="px-1 py-1.5 text-sm text-blue-700 hover:underline">Печать открытых</Link>
             </LiveForm>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className={th}>Дата</th>
-                    <th className={th}>Клиент</th>
-                    <th className={th}>Автомобиль</th>
-                    <th className={th}>Рекомендация</th>
-                    <th className={`${th} text-right`}>Сумма</th>
-                    <th className={th}>Статус</th>
-                  </tr>
-                </thead>
+                <thead><tr className="border-b">
+                  <th className={th}>Автомобиль</th><th className={th}>Клиент</th><th className={th}>Обновлено</th><th className={th}>Менеджер</th>
+                  <th className={th}>Позиций</th><th className={th}>Состояние</th>
+                </tr></thead>
                 <tbody>
-                  {list.map((r) => (
-                    <ListRow key={r.id} previewHref={previewHref(PATH, sp, r.id)} openHref={r.order ? `/app/orders/${r.order.id}` : `/app/clients/${r.clientId}`} selected={preview === r.id}>
-                      <td className={`${td} whitespace-nowrap`}>{formatDate(r.createdAt)}</td>
-                      <td className={td}>
-                        <span className="text-blue-600">
-                          {r.client.name}
-                        </span>
-                        <div className="text-xs text-slate-500">{r.client.phone}</div>
-                      </td>
-                      <td className={td}>{r.vehicle ? vehicleTitle(r.vehicle) : ""}</td>
-                      <td className={td}>
-                        {r.name}
-                        {Number(r.qty) !== 1 && ` × ${formatQty(Number(r.qty))}`}
-                        {r.comment && <div className="text-xs text-slate-500">{r.comment}</div>}
-                        {r.order && (
-                          <span className="text-xs text-blue-600">
-                            из {orderNo(r.order.number, r.order.numberPrefix)}
-                          </span>
-                        )}
-                      </td>
-                      <td className={`${td} text-right whitespace-nowrap`}>{r.price ? formatRub(Math.round(Number(r.qty) * r.price)) : ""}</td>
-                      <td className={td}>
-                        <Badge tone={r.status === "OPEN" ? "amber" : r.status === "DONE" ? "green" : "slate"}>{recStatusLabel(r.status)}</Badge>
-                      </td>
+                  {list.map((row) => (
+                    <ListRow key={row.id} previewHref={previewHref(PATH, sp, row.id)} openHref={`${PATH}/${row.id}`} selected={selected === row.id}>
+                      <td className={`${td} text-blue-700`}>{vehicleTitle(row.vehicle)}</td>
+                      <td className={td}>{row.vehicle.client.name}</td>
+                      <td className={td}>{forDisplay(row.updatedAt)}</td>
+                      <td className={td}>{row.manager?.name ?? "—"}</td>
+                      <td className={td}>{row.lines.length}</td>
+                      <td className={td}><Badge tone={row.lines.length ? "blue" : "slate"}>{row.lines.length ? "Есть позиции" : "Пусто"}</Badge></td>
                     </ListRow>
                   ))}
-                  {list.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className={`${td} text-slate-500`}>
-                        Ничего не найдено
-                      </td>
-                    </tr>
-                  )}
+                  {!list.length && <tr><td colSpan={6} className={`${td} text-slate-500`}>Ничего не найдено</td></tr>}
                 </tbody>
               </table>
             </div>

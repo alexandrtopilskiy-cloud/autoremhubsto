@@ -9,8 +9,6 @@ import { MAX_BANK_ACCOUNTS, MAX_CONTACTS } from "@/lib/client-codes";
 import { CLIENT_KINDS, getClient } from "@/lib/services/clients";
 import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
 import { OrderProgressBadge } from "../../orders/order-progress-badge";
-import { listRecommendations } from "@/lib/services/recommendations";
-import { formatRub } from "@/lib/money";
 import {
   addBankAccountAction,
   addContactAction,
@@ -65,11 +63,10 @@ export default async function ClientPage({
   const carId = firstParam(sp.car);
   const car = tab === "cars" ? client.vehicles.find((vehicle) => vehicle.id === carId) : undefined;
   const newCar = tab === "cars" && canEdit && carId === "new";
-  const [lists, categories, carCatalog, recs, odometers] = await Promise.all([
+  const [lists, categories, carCatalog, odometers] = await Promise.all([
     dicts(s.companyId, tab === "main" ? ["CLIENT_SOURCE"] : car || newCar ? ["COLOR"] : []),
     tab === "main" ? listCategories(s.companyId) : [],
     car || newCar ? carModelsByMake(s.companyId) : {},
-    tab === "history" ? listRecommendations(s.companyId, { clientId: client.id, status: "OPEN" }) : [],
     latestVehicleMileages(s.companyId, tab === "cars" ? client.vehicles.map((vehicle) => vehicle.id) : []),
   ]);
   const counts: Partial<Record<Tab, number>> = {
@@ -272,25 +269,6 @@ export default async function ClientPage({
             </table>
           </Card>
 
-          {recs.length > 0 && (
-            <Card title={`Невыполненные рекомендации · ${recs.length}`}>
-              <ul className="flex flex-col gap-1 text-sm">
-                {recs.map((r) => (
-                  <li key={r.id}>
-                    {formatDate(r.createdAt)} · {r.vehicle ? `${vehicleTitle(r.vehicle)} · ` : ""}
-                    <b>{r.name}</b>
-                    {r.price > 0 && ` · ${formatRub(Math.round(Number(r.qty) * r.price))}`}
-                    {r.order && (
-                      <Link href={`/app/orders/${r.order.id}`} className="text-blue-600 hover:underline">
-                        {" "}
-                        · из {orderNo(r.order.number, r.order.numberPrefix)}
-                      </Link>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
         </>
       )}
     </div>
