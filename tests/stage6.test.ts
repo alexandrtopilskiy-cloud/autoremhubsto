@@ -18,6 +18,8 @@ import {
   addRecommendationLine,
   changeRecommendationLines,
   listRecommendationDocuments,
+  recommendationOrderChoices,
+  transferRecommendationsToOrder,
   vehicleRecommendations,
 } from "@/lib/services/recommendations";
 import { createEmployee } from "@/lib/services/staff";
@@ -87,6 +89,53 @@ describe("калькуляции", () => {
 });
 
 describe("рекомендации", () => {
+  it("переносит вместе работы и запчасти в существующий или новый ЗН выбранного автомобиля", async () => {
+    const { a, b, c, v, oil } = await setup();
+    const open = await createOrder(a, { clientId: c.id, vehicleId: v.id });
+    const completed = await createOrder(a, { clientId: c.id, vehicleId: v.id });
+    await addWork(a, completed.id, { name: "Осмотр", normHours: 1, price: 10000 });
+    await postOrder(a, completed.id);
+    const otherCar = await addVehicle(a, c.id, { make: "Kia", model: "Sportage" });
+    const other = await createOrder(a, { clientId: c.id, vehicleId: otherCar.id });
+    const line = await addRecommendationLine(a, { kind: "WORK", name: "Диагностика", qty: 1, price: 120000 }, { orderId: open.id });
+    const item = await addItemFromCatalog(a, open.id, { refId: oil.id, qty: 2 });
+    const [part] = await changeOrderLines(a, open.id, "ITEM", "RECOMMEND", [item.id]);
+    const documentId = line.documentId;
+    const ids = [line.id, part.id];
+    const stock = await stockBalances(a);
+
+    expect((await recommendationOrderChoices(a, documentId)).map((order) => order.id)).toEqual([open.id]);
+    await expect(recommendationOrderChoices(b, documentId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(transferRecommendationsToOrder(a, documentId, completed.id, ids)).rejects.toThrow("проведён");
+    await expect(transferRecommendationsToOrder(a, documentId, other.id, ids)).rejects.toThrow("другому автомобилю");
+    await expect(transferRecommendationsToOrder(a, documentId, null, [...ids, "missing"])).rejects.toBeInstanceOf(NotFoundError);
+    expect((await recommendationOrderChoices(a, documentId)).map((order) => order.id)).toEqual([open.id]);
+    expect((await vehicleRecommendations(a, v.id))?.lines).toHaveLength(2);
+
+    await expect(transferRecommendationsToOrder(a, documentId, open.id, ids)).resolves.toBe(open.id);
+    const order = await getOrder(a, open.id);
+    expect(order.works.map((work) => work.name)).toEqual([line.name]);
+    expect(order.items.map((part) => part.productId)).toEqual([oil.id]);
+    expect((await vehicleRecommendations(a, v.id))?.lines).toHaveLength(0);
+
+    const [work] = await changeOrderLines(a, open.id, "WORK", "RECOMMEND", [order.works[0].id]);
+    const [replenished] = await changeOrderLines(a, open.id, "ITEM", "RECOMMEND", [order.items[0].id]);
+    const selected = [work.id, replenished.id];
+    const results = await Promise.allSettled([
+      transferRecommendationsToOrder(a, documentId, null, selected),
+      transferRecommendationsToOrder(a, documentId, null, selected),
+    ]);
+    const created = results.filter((result) => result.status === "fulfilled");
+    expect(created).toHaveLength(1);
+    const newOrder = await getOrder(a, created[0].value);
+    expect(newOrder).toMatchObject({ clientId: c.id, vehicleId: v.id, status: "DRAFT" });
+    expect(newOrder.works.map((work) => work.name)).toEqual([line.name]);
+    expect(newOrder.items.map((part) => part.productId)).toEqual([oil.id]);
+    expect(await recommendationOrderChoices(a, documentId)).toHaveLength(2);
+    expect((await vehicleRecommendations(a, v.id))?.lines).toHaveLength(0);
+    expect(await stockBalances(a)).toEqual(stock);
+  });
+
   it("пополняет один документ автомобиля из разных ЗН и переносит выбранные строки без складских движений", async () => {
     const { a, b, c, v, oil } = await setup();
     const manager = await createEmployee(a, { name: "Ирина", kind: "MANAGER" });

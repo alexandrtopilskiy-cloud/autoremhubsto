@@ -3,7 +3,8 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { NotFoundError, UserError } from "../errors";
 import { addDays, isDateStr, localToUtc } from "../time";
-import { lockEditableOrder } from "./orders";
+import { ownVehicle } from "../tenant";
+import { createOrderInTransaction, lockEditableOrder } from "./orders";
 
 type Tx = Prisma.TransactionClient;
 type NewLine = Omit<Prisma.RecommendationLineCreateManyInput, "documentId" | "position">;
@@ -20,10 +21,12 @@ const lineInput = z.object({
   comment: z.string().trim().optional().transform((value) => value || null),
 });
 
+const lineIdsSchema = z.array(z.string().min(1)).min(1, "Выберите хотя бы одну строку");
+const orderTargetSchema = z.string().min(1, "Выберите заказ-наряд").nullable();
 const selectionSchema = z.object({
   kind: z.enum(["WORK", "ITEM"]),
   operation: z.enum(["REMOVE", "COPY", "MOVE"]),
-  ids: z.array(z.string().min(1)).min(1, "Выберите хотя бы одну строку"),
+  ids: lineIdsSchema,
 });
 export type RecommendationOperation = z.infer<typeof selectionSchema>["operation"];
 
@@ -36,6 +39,22 @@ export function recommendationDocument(companyId: string, id: string) {
   return prisma.recommendationDocument.findFirst({
     where: { companyId, id },
     include: { vehicle: true, manager: { select: { name: true } }, lines: orderedLines },
+  });
+}
+
+export async function recommendationOrderChoices(companyId: string, documentId: string) {
+  const document = await prisma.recommendationDocument.findFirst({
+    where: { id: documentId, companyId },
+    select: { vehicleId: true },
+  });
+  if (!document) throw new NotFoundError("Рекомендация");
+  return prisma.workOrder.findMany({
+    where: { companyId, vehicleId: document.vehicleId, status: "DRAFT" },
+    select: {
+      id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, reason: true,
+      appointment: { select: { startAt: true, endAt: true, stage: true } },
+    },
+    orderBy: [{ acceptedAt: "desc" }, { number: "desc" }, { id: "asc" }],
   });
 }
 
@@ -94,7 +113,14 @@ async function lockDocument(tx: Tx, companyId: string, id: string, vehicleId?: s
   const document = rows[0];
   if (!document) throw new NotFoundError("Документ рекомендаций");
   if (vehicleId && document.vehicleId !== vehicleId) throw new UserError("Рекомендации относятся к другому автомобилю");
-  return document.id;
+  return document;
+}
+
+async function selectedLines(tx: Tx, documentId: string, ids: string[], kind?: LineKind) {
+  const where = { documentId, kind, id: { in: ids } };
+  const lines = await tx.recommendationLine.findMany({ where, ...orderedLines });
+  if (lines.length !== ids.length) throw new NotFoundError("Строка рекомендаций");
+  return { where, lines };
 }
 
 async function appendLines(tx: Tx, documentId: string, kind: LineKind, lines: NewLine[]) {
@@ -125,7 +151,7 @@ export async function addRecommendationLine(companyId: string, input: unknown, t
       const [result] = await appendOrderRecommendations(tx, companyId, order, line.kind, [line]);
       return result;
     }
-    const documentId = await lockDocument(tx, companyId, target.documentId);
+    const { id: documentId } = await lockDocument(tx, companyId, target.documentId);
     const [result] = await appendLines(tx, documentId, line.kind, [line]);
     await tx.recommendationDocument.update({ where: { id: documentId }, data: { updatedAt: new Date() } });
     return result;
@@ -140,10 +166,8 @@ export async function changeRecommendationLines(
   return prisma.$transaction(async (tx) => {
     const order = target.orderId ? await lockEditableOrder(tx, companyId, target.orderId) : null;
     if (data.operation === "MOVE" && !order) throw new UserError("Выберите заказ-наряд");
-    const documentId = await lockDocument(tx, companyId, target.documentId, order ? vehicleIdFor(order) : undefined);
-    const where = { documentId, kind: data.kind, id: { in: uniqueIds } };
-    const lines = await tx.recommendationLine.findMany({ where, ...orderedLines });
-    if (lines.length !== uniqueIds.length) throw new NotFoundError("Строка рекомендаций");
+    const { id: documentId } = await lockDocument(tx, companyId, target.documentId, order ? vehicleIdFor(order) : undefined);
+    const { where, lines } = await selectedLines(tx, documentId, uniqueIds, data.kind);
 
     if (data.operation === "COPY") {
       await appendLines(tx, documentId, data.kind, lines);
@@ -152,6 +176,28 @@ export async function changeRecommendationLines(
       await tx.recommendationLine.deleteMany({ where });
     }
     await tx.recommendationDocument.update({ where: { id: documentId }, data: { updatedAt: new Date() } });
+  });
+}
+
+export async function transferRecommendationsToOrder(companyId: string, documentId: string, targetOrderId: string | null, ids: string[]) {
+  const orderId = orderTargetSchema.parse(targetOrderId);
+  const uniqueIds = [...new Set(lineIdsSchema.parse(ids))];
+  return prisma.$transaction(async (tx) => {
+    const existing = orderId === null ? null : await lockEditableOrder(tx, companyId, orderId);
+    const document = await lockDocument(tx, companyId, documentId, existing ? vehicleIdFor(existing) : undefined);
+    const { where, lines } = await selectedLines(tx, document.id, uniqueIds);
+    let order = existing;
+    if (!order) {
+      const vehicle = await ownVehicle(tx, companyId, document.vehicleId);
+      order = await createOrderInTransaction(tx, companyId, { clientId: vehicle.clientId, vehicleId: vehicle.id });
+    }
+    for (const kind of ["WORK", "ITEM"] as const) {
+      const group = lines.filter((line) => line.kind === kind);
+      if (group.length) await insertInOrder(tx, order.id, kind, group);
+    }
+    await tx.recommendationLine.deleteMany({ where });
+    await tx.recommendationDocument.update({ where: { id: document.id }, data: { updatedAt: new Date() } });
+    return order.id;
   });
 }
 

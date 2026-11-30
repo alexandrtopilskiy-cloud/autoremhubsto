@@ -94,19 +94,21 @@ export async function editableOrder(tx: Tx, companyId: string, orderId: string) 
   return o;
 }
 
-export async function createOrder(companyId: string, input: unknown, booking?: BookingFields) {
+export async function createOrderInTransaction(tx: Tx, companyId: string, input: unknown, booking?: BookingFields) {
   const data = orderHeaderSchema.parse(input);
-  return prisma.$transaction(async (tx) => {
-    await checkRefs(tx, companyId, data);
-    const organizationId =
-      data.organizationId ??
-      (await tx.organization.findFirst({ where: { companyId }, orderBy: { createdAt: "asc" } }))?.id ??
-      null;
-    const number = await nextNumber(tx, companyId, "workOrder");
-    const order = await tx.workOrder.create({ data: { ...data, organizationId, companyId, number } });
-    if (booking) await saveOrderBooking(tx, order, booking);
-    return order;
-  });
+  await checkRefs(tx, companyId, data);
+  const organizationId =
+    data.organizationId ??
+    (await tx.organization.findFirst({ where: { companyId }, orderBy: { createdAt: "asc" } }))?.id ??
+    null;
+  const number = await nextNumber(tx, companyId, "workOrder");
+  const order = await tx.workOrder.create({ data: { ...data, organizationId, companyId, number } });
+  if (booking) await saveOrderBooking(tx, order, booking);
+  return order;
+}
+
+export async function createOrder(companyId: string, input: unknown, booking?: BookingFields) {
+  return prisma.$transaction((tx) => createOrderInTransaction(tx, companyId, input, booking));
 }
 
 export async function updateOrderHeader(companyId: string, orderId: string, input: unknown, booking?: BookingFields) {
