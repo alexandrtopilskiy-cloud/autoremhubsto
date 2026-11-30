@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import type { LineKind, RecommendationStatus } from "@prisma/client";
+import type { LineKind } from "@prisma/client";
 import { requireSession, type SessionCtx } from "@/lib/auth";
 import { fields, num, rub, run, type FormState } from "@/lib/actions";
 import { guarded } from "@/lib/guard";
@@ -27,12 +27,6 @@ import {
   updateItemLine,
 } from "@/lib/services/orders";
 import { cancelRequest, issueRequest, removeRequestLine, requestPart } from "@/lib/services/parts-requests";
-import {
-  addRecommendation,
-  lineToRecommendation,
-  recommendationToOrder,
-  setRecommendationStatus,
-} from "@/lib/services/recommendations";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
 import { readBookingFields } from "@/lib/services/order-booking";
@@ -184,28 +178,17 @@ export async function saveOrderLineAction(orderId: string, kind: LineKind, lineI
 }
 
 export async function changeOrderLinesAction(orderId: string, kind: LineKind, operation: OrderLineOperation, lineIds: string[]) {
-  return onOrder(orderId, (companyId) => changeOrderLines(companyId, orderId, kind, operation, lineIds));
-}
-
-// --- рекомендации ---
-
-export async function addRecommendationAction(orderId: string, _: FormState, fd: FormData) {
-  return onOrder(orderId, (c, s) => {
-    if (fd.get("price")) assertFlag(s.perms, "prices");
-    return addRecommendation(c, orderId, { ...fields(fd), qty: num(fd, "qty"), price: fd.get("price") ? rub(fd, "price", "Цена") : 0 });
-  });
+  const result = await onOrder(orderId, (companyId) => changeOrderLines(companyId, orderId, kind, operation, lineIds));
+  if (result?.ok && operation === "RECOMMEND") {
+    revalidatePath("/app/recommendations");
+    revalidatePath("/app/recommendations/[id]", "page");
+    revalidatePath("/app/orders/[id]", "page");
+  }
+  return result;
 }
 
 export async function lineToRecommendationAction(orderId: string, kind: LineKind, lineId: string) {
-  return onOrder(orderId, (c) => lineToRecommendation(c, orderId, kind, lineId));
-}
-
-export async function recommendationToOrderAction(orderId: string, recId: string) {
-  return onOrder(orderId, (c) => recommendationToOrder(c, recId, orderId));
-}
-
-export async function setRecommendationStatusAction(orderId: string, recId: string, status: RecommendationStatus) {
-  return onOrder(orderId, (c) => setRecommendationStatus(c, recId, status));
+  return changeOrderLinesAction(orderId, kind, "RECOMMEND", [lineId]);
 }
 
 // --- требования на запчасти ---

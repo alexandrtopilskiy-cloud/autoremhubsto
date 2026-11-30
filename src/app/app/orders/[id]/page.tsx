@@ -14,7 +14,8 @@ import { listCashboxes } from "@/lib/services/cash";
 import { stockBalances } from "@/lib/services/stock";
 import { clientOrderStats, getOrder, orderSummary } from "@/lib/services/orders";
 import { orderPartsRequests, requestStatusLabel } from "@/lib/services/parts-requests";
-import { listRecommendations, recStatusLabel } from "@/lib/services/recommendations";
+import { vehicleRecommendations } from "@/lib/services/recommendations";
+import { RecommendationSections } from "@/app/app/recommendations/sections";
 import { can } from "@/lib/permissions";
 import { Attachments } from "@/components/attachments";
 import { ContactLinks } from "@/components/contact-links";
@@ -24,15 +25,12 @@ import { InspectionEditor } from "./inspection-editor";
 import { OrderLineTables } from "./order-line-tables";
 import {
   addPaymentAction,
-  addRecommendationAction,
   saveInspectionAction,
   cancelRequestAction,
   issueRequestAction,
   postAction,
-  recommendationToOrderAction,
   removeRequestLineAction,
   requestPartAction,
-  setRecommendationStatusAction,
   unpostAction,
   updateHeaderAction,
 } from "../actions";
@@ -55,6 +53,7 @@ const TABS = [
   { key: "info", label: "Информация и запись" },
   { key: "inspection", label: "Акт осмотра" },
   { key: "lines", label: "Работы и запчасти" },
+  { key: "recommendations", label: "Рекомендации" },
   { key: "payment", label: "Оплата" },
   { key: "client", label: "Свод по клиенту" },
 ] as const;
@@ -85,19 +84,17 @@ export default async function OrderPage({
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
-  const [managers, executors, products, cashboxes, summary, recs, requests, stats] = await Promise.all([
+  const [managers, executors, products, cashboxes, summary, recommendations, requests, stats] = await Promise.all([
     listEmployees(s.companyId, "MANAGER"),
     listEmployees(s.companyId, "EXECUTOR"),
     tab === "lines" ? stockBalances(s.companyId) : [],
     listCashboxes(s.companyId).then((b) => b.filter((x) => !x.hidden)),
     orderSummary(s.companyId, id),
-    listRecommendations(s.companyId, { clientId: o.clientId }),
+    vehicleRecommendations(s.companyId, o.vehicleId),
     orderPartsRequests(s.companyId, id),
     clientOrderStats(s.companyId, o.clientId),
   ]);
   const [inspection, lists] = await Promise.all([getInspection(s.companyId, id), dicts(s.companyId, ["DAMAGE_TYPE", "KIT_ITEM", "REPAIR_KIND"])]);
-  // открытые рекомендации клиента и всё, что записано из этого наряда
-  const shownRecs = recs.filter((r) => r.status === "OPEN" || r.orderId === o.id || r.doneOrderId === o.id);
   const issuer = can(s.perms, "stock", "EDIT");
   const cashier = can(s.perms, "cash", "CREATE");
   const car = o.vehicle ? vehicleTitle(o.vehicle) : "автомобиль";
@@ -130,7 +127,7 @@ export default async function OrderPage({
     if (executor && !lineExecutors.has(executor.id)) lineExecutors.set(executor.id, { id: executor.id, name: executor.name });
   }
   const t = o.totals;
-  const counts: Partial<Record<Tab, number>> = { inspection: inspection.damages.length, lines: o.works.length + o.items.length };
+  const counts: Partial<Record<Tab, number>> = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
@@ -322,6 +319,12 @@ export default async function OrderPage({
 
       {tab === "lines" && (
         <>
+          {!!recommendations?.lines.length && (
+            <div className="flex flex-wrap items-center gap-x-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <span>По этому автомобилю есть рекомендации · {recommendations.lines.length}</span>
+              <Link href={`/app/orders/${o.id}?tab=recommendations`} className="font-medium underline">Открыть рекомендации</Link>
+            </div>
+          )}
           <OrderLineTables key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
             canPrice={s.perms.flags.prices} canDiscount={s.perms.flags.discounts}
             executors={[...lineExecutors.values()]} workGroups={workGroups.map(({ id, name }) => ({ id, name }))}
@@ -429,6 +432,17 @@ export default async function OrderPage({
           </Card>
         </>
       )}
+
+      {tab === "recommendations" && (o.vehicle ? (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-medium">{vehicleTitle(o.vehicle)}</span>
+            {recommendations && <Link href={`/app/recommendations/${recommendations.id}`} className="text-sm text-blue-700 hover:underline">Открыть документ автомобиля</Link>}
+          </div>
+          <RecommendationSections document={recommendations} orderId={o.id} editable={linesEditable}
+            canPrice={s.perms.flags.prices} />
+        </>
+      ) : <Card><p className="text-sm text-slate-600">Выберите автомобиль в заказ-наряде, чтобы открыть его рекомендации.</p></Card>)}
 
       {tab === "payment" && (
         <>
@@ -587,71 +601,6 @@ export default async function OrderPage({
             </div>
           </Card>
 
-          <Card title="Рекомендации клиенту">
-            {shownRecs.length > 0 && (
-              <table className="mb-3 w-full text-sm">
-                <tbody>
-                  {shownRecs.map((r) => (
-                    <tr key={r.id} className="border-b last:border-0">
-                      <td className={td}>
-                        {r.name}
-                        {r.comment && <span className="text-slate-500"> · {r.comment}</span>}
-                        <div className="text-xs text-slate-500">
-                          {r.kind === "WORK" ? "Работа" : "Товар"} · {formatDate(r.createdAt)}
-                          {r.order && r.order.id !== o.id && <> · из {orderNo(r.order.number, r.order.numberPrefix)}</>}
-                        </div>
-                      </td>
-                      <td className={`${td} text-right whitespace-nowrap`}>
-                        {formatQty(Number(r.qty))} × {formatRub(r.price)}
-                      </td>
-                      <td className={td}>
-                        <Badge tone={r.status === "OPEN" ? "amber" : r.status === "DONE" ? "green" : "slate"}>{recStatusLabel(r.status)}</Badge>
-                      </td>
-                      <td className={`${td} text-right`}>
-                        {r.status === "OPEN" ? (
-                          <div className="flex justify-end gap-2">
-                            {!posted && (
-                              <ActionForm action={recommendationToOrderAction.bind(null, o.id, r.id)}>
-                                <button className="text-blue-600 hover:underline">В наряд</button>
-                              </ActionForm>
-                            )}
-                            <ActionForm action={setRecommendationStatusAction.bind(null, o.id, r.id, "DECLINED")}>
-                              <button className="text-slate-500 hover:underline">Отказ</button>
-                            </ActionForm>
-                          </div>
-                        ) : (
-                          <ActionForm action={setRecommendationStatusAction.bind(null, o.id, r.id, "OPEN")}>
-                            <button className="text-slate-500 hover:underline">Вернуть</button>
-                          </ActionForm>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <ActionForm action={addRecommendationAction.bind(null, o.id)} reset className="flex flex-wrap items-end gap-3">
-              <Field label="Что рекомендуем">
-                <Select name="kind" defaultValue="WORK">
-                  <option value="WORK">Работа</option>
-                  <option value="ITEM">Товар</option>
-                </Select>
-              </Field>
-              <Field label="Наименование" className="min-w-64 flex-1">
-                <Input name="name" required />
-              </Field>
-              <Field label="Кол-во">
-                <Input name="qty" defaultValue="1" inputMode="decimal" className="w-20" />
-              </Field>
-              <Field label="Цена, ₽">
-                <Input name="price" inputMode="decimal" className="w-28" />
-              </Field>
-              <Field label="Комментарий" className="min-w-48">
-                <Input name="comment" />
-              </Field>
-              <Submit variant="ghost">Добавить</Submit>
-            </ActionForm>
-          </Card>
         </>
       )}
     </div>

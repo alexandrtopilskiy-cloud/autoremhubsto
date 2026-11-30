@@ -2,14 +2,13 @@ import { describe, expect, it } from "vitest";
 import { registerCompany } from "@/lib/services/accounts";
 import { addOperation, cashJournal, listCashboxes } from "@/lib/services/cash";
 import { createProduct, deleteProduct } from "@/lib/services/catalog";
-import { createClient } from "@/lib/services/clients";
+import { addVehicle, createClient } from "@/lib/services/clients";
 import { addEstimateLine, createEstimate, estimateToOrder, getEstimate, listEstimates } from "@/lib/services/estimates";
 import { addDamage, getInspection } from "@/lib/services/inspections";
 import { addItemFromCatalog, addPayment, addWork, createOrder, getOrder, listOrders, postOrder, unpostOrder } from "@/lib/services/orders";
-import { addRecommendation, listRecommendations } from "@/lib/services/recommendations";
+import { addRecommendationLine, vehicleRecommendations } from "@/lib/services/recommendations";
 import { listTrash, moveToTrash, purgeFromTrash, restoreFromTrash } from "@/lib/services/trash";
 import { addSaleLine, addSalePayment, createSale, getSale, listSales } from "@/lib/services/warehouse";
-import { prisma } from "@/lib/db";
 import { NotFoundError, UserError } from "@/lib/errors";
 
 async function companies() {
@@ -22,20 +21,20 @@ describe("корзина", () => {
   it("заказ-наряд уходит в корзину со строками и актом осмотра и возвращается с тем же номером", async () => {
     const { a, b } = await companies();
     const c = await createClient(a, { name: "Иванов" });
+    const vehicle = await addVehicle(a, c.id, { make: "Kia", model: "Rio" });
     const oil = await createProduct(a, { name: "Масло", price: 90000 });
-    const o = await createOrder(a, { clientId: c.id });
+    const o = await createOrder(a, { clientId: c.id, vehicleId: vehicle.id });
     await addWork(a, o.id, { name: "Замена масла", normHours: 1, price: 150000 });
     await addItemFromCatalog(a, o.id, { refId: oil.id, qty: 4 });
     await addDamage(a, o.id, { zone: "hood", type: "A — Царапина" });
-    const rec = await addRecommendation(a, o.id, { kind: "WORK", name: "Замена колодок", price: 200000 });
+    const rec = await addRecommendationLine(a, { kind: "WORK", name: "Замена колодок", qty: 1, price: 200000 }, { orderId: o.id });
     const before = await getOrder(a, o.id);
 
     await expect(moveToTrash(b, "ORDER", o.id)).rejects.toBeInstanceOf(NotFoundError);
     await moveToTrash(a, "ORDER", o.id, { id: "u1", name: "Анна" });
     expect(await listOrders(a)).toHaveLength(0);
     await expect(getOrder(a, o.id)).rejects.toBeInstanceOf(NotFoundError);
-    // ссылка из рекомендации обнуляется, сама рекомендация остаётся
-    expect((await prisma.recommendation.findUniqueOrThrow({ where: { id: rec.id } })).orderId).toBeNull();
+    expect((await vehicleRecommendations(a, vehicle.id))?.lines.map((line) => line.id)).toEqual([rec.id]);
 
     const trash = await listTrash(a);
     expect(trash.map((t) => [t.kind, t.title, t.deletedByName])).toEqual([["ORDER", `Заказ-наряд ЗН-${o.number}`, "Анна"]]);
@@ -51,7 +50,7 @@ describe("корзина", () => {
       before.items.map((i) => [i.name, i.qty.toString(), i.productId]),
     );
     expect((await getInspection(a, o.id)).damages).toHaveLength(1);
-    expect((await listRecommendations(a, { clientId: c.id }))[0].orderId).toBe(o.id);
+    expect((await vehicleRecommendations(a, vehicle.id))?.lines.map((line) => line.id)).toEqual([rec.id]);
     expect(await listTrash(a)).toHaveLength(0);
   });
 

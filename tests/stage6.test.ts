@@ -12,18 +12,19 @@ import {
   estimateToOrder,
   getEstimate,
 } from "@/lib/services/estimates";
-import { addItem, addWork, createOrder, getOrder, orderSummary, postOrder } from "@/lib/services/orders";
+import { addItem, addItemFromCatalog, addWork, createOrder, getOrder, orderSummary, postOrder } from "@/lib/services/orders";
 import { cancelRequest, issueRequest, listPartsRequests, requestPart } from "@/lib/services/parts-requests";
 import {
-  addRecommendation,
-  lineToRecommendation,
-  listRecommendations,
-  recommendationToOrder,
+  addRecommendationLine,
+  changeRecommendationLines,
+  listRecommendationDocuments,
+  vehicleRecommendations,
 } from "@/lib/services/recommendations";
 import { createEmployee } from "@/lib/services/staff";
-import { addReceiptLine, createReceipt, postReceipt } from "@/lib/services/stock";
+import { addReceiptLine, createReceipt, postReceipt, stockBalances } from "@/lib/services/stock";
 import { updateCompany } from "@/lib/services/settings";
 import { NotFoundError } from "@/lib/errors";
+import { changeOrderLines } from "@/lib/services/order-line-bulk";
 
 const ALL = { from: new Date(0), to: new Date(Date.now() + 86_400_000) };
 
@@ -86,27 +87,56 @@ describe("калькуляции", () => {
 });
 
 describe("рекомендации", () => {
-  it("отказ от строки, поиск и перенос в новый заказ-наряд", async () => {
-    const { a, b, c } = await setup();
-    const o1 = await createOrder(a, { clientId: c.id });
-    const brake = await addWork(a, o1.id, { name: "Замена колодок", normHours: 1, price: 200000 });
-    await addRecommendation(a, o1.id, { kind: "ITEM", name: "Щётки стеклоочистителя", qty: 2, price: 80000 });
-    await lineToRecommendation(a, o1.id, "WORK", brake.id);
-    expect((await getOrder(a, o1.id)).works).toHaveLength(0);
-    expect(await listRecommendations(a, { q: "колод" })).toHaveLength(1);
-    expect(await listRecommendations(a, { clientId: c.id, status: "OPEN" })).toHaveLength(2);
-    expect(await listRecommendations(b)).toHaveLength(0);
+  it("пополняет один документ автомобиля из разных ЗН и переносит выбранные строки без складских движений", async () => {
+    const { a, b, c, v, oil } = await setup();
+    const manager = await createEmployee(a, { name: "Ирина", kind: "MANAGER" });
+    const o1 = await createOrder(a, { clientId: c.id, vehicleId: v.id, managerId: manager.id });
+    const o2 = await createOrder(a, { clientId: c.id, vehicleId: v.id });
+    const otherCar = await addVehicle(a, c.id, { make: "Kia", model: "Sportage" });
+    const other = await createOrder(a, { clientId: c.id, vehicleId: otherCar.id });
+    const withoutCar = await createOrder(a, { clientId: c.id });
+    const brake = await addWork(a, o1.id, { name: "Замена колодок", normHours: 1, price: 200000, discount: 10 });
+    const polish = await addWork(a, o2.id, { name: "Полировка", normHours: 2, price: 50000 });
+    const stock = await stockBalances(a);
 
-    const rec = (await listRecommendations(a, { q: "колод" }))[0];
-    const other = await createClient(a, { name: "Петров" });
-    const foreign = await createOrder(a, { clientId: other.id });
-    await expect(recommendationToOrder(a, rec.id, foreign.id)).rejects.toThrow("другого клиента");
-    const o2 = await createOrder(a, { clientId: c.id });
-    await recommendationToOrder(a, rec.id, o2.id);
-    const w = (await getOrder(a, o2.id)).works[0];
-    expect(w).toMatchObject({ name: "Замена колодок", price: 200000, discount: 10 });
-    await expect(recommendationToOrder(a, rec.id, o2.id)).rejects.toThrow("закрыта");
-    expect(await listRecommendations(a, { status: "OPEN" })).toHaveLength(1);
+    await Promise.all([
+      changeOrderLines(a, o1.id, "WORK", "RECOMMEND", [brake.id]),
+      changeOrderLines(a, o2.id, "WORK", "RECOMMEND", [polish.id]),
+    ]);
+    const document = (await vehicleRecommendations(a, v.id))!;
+    expect(document.lines.map((line) => line.name).sort()).toEqual(["Замена колодок", "Полировка"]);
+    expect(document.lines.map((line) => line.position)).toEqual([0, 1]);
+    expect(await getOrder(a, o1.id)).toMatchObject({ works: [] });
+    expect(await getOrder(a, o2.id)).toMatchObject({ works: [] });
+    expect(await listRecommendationDocuments(a, { q: "Rio колод", managerId: manager.id })).toHaveLength(1);
+    expect(await listRecommendationDocuments(a, { q: "Rio Иванов" })).toEqual([
+      expect.objectContaining({ vehicle: expect.objectContaining({ client: { name: c.name } }) }),
+    ]);
+    expect(await listRecommendationDocuments(a, { to: "2000-01-01" })).toHaveLength(0);
+    expect(await listRecommendationDocuments(b)).toHaveLength(0);
+    expect(await vehicleRecommendations(a, otherCar.id)).toBeNull();
+
+    const item = await addItemFromCatalog(a, o1.id, { refId: oil.id, qty: 2 });
+    const [part] = await changeOrderLines(a, o1.id, "ITEM", "RECOMMEND", [item.id]);
+    const manual = await addRecommendationLine(a, { kind: "ITEM", name: "Щётки", qty: 2, price: 80000 }, { documentId: document.id });
+    expect(manual.documentId).toBe(document.id);
+    expect(await getOrder(a, o1.id)).toMatchObject({ items: [] });
+    expect(await stockBalances(a)).toEqual(stock);
+
+    await expect(changeRecommendationLines(a, { documentId: document.id, orderId: other.id }, "ITEM", "MOVE", [part.id])).rejects.toThrow("другому автомобилю");
+    await expect(changeRecommendationLines(a, { documentId: document.id, orderId: withoutCar.id }, "ITEM", "MOVE", [part.id])).rejects.toThrow("Выберите автомобиль");
+    await expect(changeRecommendationLines(b, { documentId: document.id }, "ITEM", "REMOVE", [part.id])).rejects.toBeInstanceOf(NotFoundError);
+
+    await changeRecommendationLines(a, { documentId: document.id, orderId: o2.id }, "ITEM", "COPY", [manual.id]);
+    const added = (await vehicleRecommendations(a, v.id))!.lines.filter((line) => line.kind === "ITEM");
+    expect(added.map((line) => line.name)).toEqual([oil.name, "Щётки", "Щётки"]);
+    await changeRecommendationLines(a, { documentId: document.id }, "ITEM", "REMOVE", added.slice(1).map((line) => line.id));
+    await changeRecommendationLines(a, { documentId: document.id, orderId: o2.id }, "ITEM", "MOVE", [part.id, part.id]);
+    const returned = await getOrder(a, o2.id);
+    expect(returned.items[0]).toMatchObject({ productId: oil.id, price: item.price, discount: item.discount, unit: "л" });
+    expect(Number(returned.items[0].qty)).toBe(2);
+    expect((await vehicleRecommendations(a, v.id))!.lines.every((line) => line.kind === "WORK")).toBe(true);
+    expect(await stockBalances(a)).toEqual(stock);
   });
 });
 

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
-import { createClient } from "@/lib/services/clients";
+import { addVehicle, createClient } from "@/lib/services/clients";
 import { applyReplica } from "@/lib/services/desktop-merge";
 import { changeOrderLines } from "@/lib/services/order-line-bulk";
 import { readReplica, replicaDigest } from "@/lib/services/offline-replica";
@@ -12,7 +12,8 @@ async function fixture() {
     companyName: "Тест СТО", name: "Владелец", email: "order-lines@example.test", password: "password123",
   });
   const client = await createClient(companyId, { name: "Клиент", hourPrice: 240000, discount: 10, partsDiscount: 5 });
-  const order = await createOrder(companyId, { clientId: client.id });
+  const vehicle = await addVehicle(companyId, client.id, { make: "Kia", model: "Rio" });
+  const order = await createOrder(companyId, { clientId: client.id, vehicleId: vehicle.id });
   const work = await prisma.work.create({ data: { companyId, name: "Диагностика", normHours: 0.75 } });
   const part = await prisma.product.create({ data: { companyId, name: "Жидкость", brand: "Тест", unit: "л", price: 80000 } });
   return { companyId, client, order, work, part };
@@ -87,7 +88,7 @@ it("копирует выбранные строки, переносит их в
   const recs = await changeOrderLines(companyId, order.id, "WORK", "RECOMMEND", [first.id, second.id]);
   expect(recs).toHaveLength(2);
   expect(recs.map(rec => Number(rec.qty)).sort()).toEqual([1.5, 2.25]);
-  expect(recs.every(rec => rec.orderId === order.id && rec.clientId === client.id)).toBe(true);
+  expect(recs.every(rec => rec.documentId === recs[0].documentId && rec.workId === work.id)).toBe(true);
   expect((await getOrder(companyId, order.id)).works.map(line => line.id)).toEqual(copied.works.slice(2).map(line => line.id));
 
   await prisma.workOrder.update({ where: { id: order.id }, data: { status: "POSTED" } });

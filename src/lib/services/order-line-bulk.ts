@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { NotFoundError } from "../errors";
 import { lockEditableOrder } from "./orders";
+import { appendOrderRecommendations } from "./recommendations";
 
 export type OrderLineOperation = "REMOVE" | "COPY" | "RECOMMEND";
 
@@ -41,12 +42,16 @@ export async function changeOrderLines(
       return [];
     }
 
-    const recommendations = data.operation === "RECOMMEND" ? await tx.recommendation.createManyAndReturn({
-      data: selection.lines.map((line) => ({
-        companyId, clientId: order.clientId, vehicleId: order.vehicleId, orderId, kind: selection.kind,
-        name: line.name, qty: "normHours" in line ? line.normHours : line.qty, price: line.price,
+    const recommendations = data.operation !== "RECOMMEND" ? [] : await appendOrderRecommendations(
+      tx, companyId, order, selection.kind, selection.lines.map((line) => ({
+        kind: selection.kind, name: line.name, price: line.price, discount: line.discount, discountSum: line.discountSum,
+        ...("normHours" in line
+          ? { qty: line.normHours, workId: line.workId, unitNormHours: line.unitNormHours,
+            multiplicity: line.multiplicity, executorPercent: line.executorPercent }
+          : { qty: line.qty, productId: line.productId, article: line.article, brand: line.brand, unit: line.unit,
+            cost: line.cost, comment: line.note }),
       })),
-    }) : [];
+    );
     if (selection.kind === "WORK") await tx.workOrderWork.deleteMany({ where });
     else await tx.workOrderItem.deleteMany({ where });
     return recommendations;
