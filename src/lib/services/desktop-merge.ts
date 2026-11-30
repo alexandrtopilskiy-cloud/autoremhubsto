@@ -138,6 +138,13 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
     if (table === "User") defaults.passwordHash = "!";
     const updates = fields.filter(f => !keys.includes(f.name) && f.name !== "passwordHash" && !replicaServerOnlyColumns(table).includes(f.name))
       .map(f => Prisma.raw(`"${f.name}" = EXCLUDED."${f.name}"`));
+    // Legacy clients can rename a customer without sending structured names.
+    if (table === "Client") {
+      for (const column of replicaServerOnlyColumns(table)) {
+        const field = Prisma.raw(`"${column}"`);
+        updates.push(Prisma.sql`${field} = CASE WHEN ${id}."name" = EXCLUDED."name" AND ${id}."kind" = EXCLUDED."kind" THEN ${id}.${field} END`);
+      }
+    }
     // The installed client can edit effective hours and product links without knowing the new fields.
     if (table === "WorkOrderWork") {
       for (const column of replicaServerOnlyColumns(table)) {

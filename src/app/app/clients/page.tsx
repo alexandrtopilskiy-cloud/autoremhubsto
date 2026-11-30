@@ -10,7 +10,8 @@ import { CLIENT_KINDS, contactName } from "@/lib/services/clients";
 import { CLIENT_FILTERS, CLIENT_SORTS, clientPreview, clientSources, searchClients } from "@/lib/services/lists";
 import { stageLabel } from "@/lib/services/orders";
 import { createClientAction } from "./actions";
-import { ClientFields, ContactFields } from "./client-fields";
+import { ClientEmailField, ClientPricingFields, ContactFields } from "./client-fields";
+import { ClientIdentityFields } from "./client-identity-fields";
 import { ListRow, PreviewPane, SearchBox } from "@/components/preview-pane";
 import { ClampList } from "@/components/clamp-list";
 import { listCategories } from "@/lib/services/prices";
@@ -132,9 +133,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
       <NewPanel>
         <Card title="Новый клиент">
           <ActionForm action={createClientAction} className="flex flex-col gap-3">
-            <ClientFields categories={categories} sources={lists.CLIENT_SOURCE} nameHint="Пусто — из ФИО контакта" />
+            <ClientIdentityFields />
             <h3 className="mt-2 w-full font-semibold">Контакт</h3>
             <ContactFields prefix="c_" />
+            <ClientEmailField />
+            <ClientPricingFields categories={categories} sources={lists.CLIENT_SOURCE} />
             <p className="w-full text-xs text-slate-500">
               ID клиенту и контакту присваиваются сами. Остальные контакты, банковские счета и автомобили добавляются в карточке.
             </p>

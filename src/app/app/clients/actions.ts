@@ -1,9 +1,12 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth";
 import { fields, run, type FormState } from "@/lib/actions";
-import { UserError } from "@/lib/errors";
+import { NotFoundError, UserError } from "@/lib/errors";
+import { prisma } from "@/lib/db";
+import { ownClient } from "@/lib/tenant";
 import { parseRub } from "@/lib/money";
 import {
   addBankAccount,
@@ -20,6 +23,7 @@ import {
   updateVehicle,
 } from "@/lib/services/clients";
 import { guarded } from "@/lib/guard";
+import { saveClientStatColumns } from "@/lib/services/client-statistics";
 import { assertCan, assertFlag, checkDiscount } from "@/lib/permissions";
 
 /** Поля карточки клиента: стоимость нормочаса в рублях → копейки, пусто — как у категории или СТО. */
@@ -83,16 +87,33 @@ export async function deleteContactAction(clientId: string, id: string) {
   await guarded("clients", "EDIT", `/app/clients/${clientId}`, (c) => deleteContact(c, id));
 }
 
+async function checkBankClient(companyId: string, clientId: string, accountId?: string) {
+  const client = await ownClient(prisma, companyId, clientId);
+  if (client.kind === "PERSON") throw new UserError("Банковские счета доступны для ИП и юридических лиц");
+  if (accountId && !await prisma.clientBankAccount.findFirst({ where: { id: accountId, clientId }, select: { id: true } })) {
+    throw new NotFoundError("Банковский счёт");
+  }
+}
+
 export async function addBankAccountAction(clientId: string, _: FormState, fd: FormData): Promise<FormState> {
-  return guarded("clients", "EDIT", `/app/clients/${clientId}`, (c) => addBankAccount(c, clientId, fields(fd)));
+  return guarded("clients", "EDIT", `/app/clients/${clientId}`, async (c) => {
+    await checkBankClient(c, clientId);
+    return addBankAccount(c, clientId, fields(fd));
+  });
 }
 
 export async function updateBankAccountAction(clientId: string, id: string, _: FormState, fd: FormData): Promise<FormState> {
-  return guarded("clients", "EDIT", `/app/clients/${clientId}`, (c) => updateBankAccount(c, id, fields(fd)));
+  return guarded("clients", "EDIT", `/app/clients/${clientId}`, async (c) => {
+    await checkBankClient(c, clientId, id);
+    return updateBankAccount(c, id, fields(fd));
+  });
 }
 
 export async function deleteBankAccountAction(clientId: string, id: string) {
-  await guarded("clients", "EDIT", `/app/clients/${clientId}`, (c) => deleteBankAccount(c, id));
+  await guarded("clients", "EDIT", `/app/clients/${clientId}`, async (c) => {
+    await checkBankClient(c, clientId, id);
+    await deleteBankAccount(c, id);
+  });
 }
 
 export async function addVehicleAction(clientId: string, _: FormState, fd: FormData): Promise<FormState> {
@@ -101,4 +122,12 @@ export async function addVehicleAction(clientId: string, _: FormState, fd: FormD
 
 export async function updateVehicleAction(clientId: string, id: string, _: FormState, fd: FormData): Promise<FormState> {
   return guarded("clients", "EDIT", `/app/clients/${clientId}`, (c) => updateVehicle(c, id, fields(fd)));
+}
+
+export async function saveClientStatColumnsAction(clientId: string, _: FormState, fd: FormData) {
+  return guarded("orders", "VIEW", `/app/clients/${clientId}`, async (companyId, s) => {
+    assertCan(s.perms, "clients", "VIEW");
+    await saveClientStatColumns(companyId, s.userId, fd.getAll("column"), fd.get("reset") === "1");
+    revalidatePath("/app/clients/[id]", "page");
+  });
 }
