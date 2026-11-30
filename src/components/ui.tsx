@@ -84,9 +84,10 @@ export function NewPanel({ children }: { children: ReactNode }) {
   );
 }
 
-export function Badge({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "blue" | "amber" }) {
+export function Badge({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "blue" | "amber" | "red" }) {
   const t = {
     slate: "bg-slate-100 text-slate-700",
+    red: "bg-red-100 text-red-800",
     green: "bg-green-100 text-green-800",
     blue: "bg-blue-100 text-blue-800",
     amber: "bg-amber-100 text-amber-800",

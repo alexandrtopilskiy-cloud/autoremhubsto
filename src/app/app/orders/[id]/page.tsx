@@ -12,7 +12,7 @@ import { listEmployees } from "@/lib/services/employees";
 import { prisma } from "@/lib/db";
 import { listCashboxes } from "@/lib/services/cash";
 import { stockBalances } from "@/lib/services/stock";
-import { clientOrderStats, getOrder, orderSummary, STAGES, stageLabel } from "@/lib/services/orders";
+import { clientOrderStats, getOrder, orderSummary } from "@/lib/services/orders";
 import { orderPartsRequests, requestStatusLabel } from "@/lib/services/parts-requests";
 import { listRecommendations, recStatusLabel } from "@/lib/services/recommendations";
 import { can } from "@/lib/permissions";
@@ -33,12 +33,18 @@ import {
   removeRequestLineAction,
   requestPartAction,
   setRecommendationStatusAction,
-  setStageAction,
   unpostAction,
   updateHeaderAction,
 } from "../actions";
 import { DictList } from "@/components/dict-list";
 import { DocToolbar } from "@/components/doc-toolbar";
+import { listWorkplaces } from "@/lib/services/appointments";
+import { getCompany } from "@/lib/services/settings";
+import { localDate, localTime } from "@/lib/time";
+import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
+import { OrderVehicleFields } from "../order-vehicle-fields";
+import { OrderBookingFields } from "../order-booking-fields";
+import { OrderProgressBadge } from "../order-progress-badge";
 
 const METHODS = { CASH: "Наличные", CARD: "Карта", BANK_TRANSFER: "Безнал", SBP: "СБП" } as const;
 
@@ -46,7 +52,7 @@ const money = (kop: number) => (kop / 100).toFixed(2).replace(".", ",");
 
 /** Внутренние вкладки документа; выбранная хранится в адресе (?tab=), чтобы после сохранения форм оставаться на ней. */
 const TABS = [
-  { key: "info", label: "Информация" },
+  { key: "info", label: "Информация и запись" },
   { key: "inspection", label: "Акт осмотра" },
   { key: "lines", label: "Работы и запчасти" },
   { key: "payment", label: "Оплата" },
@@ -95,12 +101,20 @@ export default async function OrderPage({
   const issuer = can(s.perms, "stock", "EDIT");
   const cashier = can(s.perms, "cash", "CREATE");
   const car = o.vehicle ? vehicleTitle(o.vehicle) : "автомобиль";
-  const message =
-    o.stage === "READY"
-      ? `Здравствуйте, ${o.client.name}! ${car} готов, можно забирать. К оплате ${formatRub(Math.max(0, o.totals.due))}. ${s.companyName}`
-      : `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix)} (${car}). ${s.companyName}`;
+  const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix)} (${car}). ${s.companyName}`;
   const posted = o.status === "POSTED";
+  const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
+  const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
+  const appointment = o.appointment?.stage === "CANCELLED" ? null : o.appointment;
+  const [workplaces, odometers, offset] = await Promise.all([
+    tab === "info" && bookingEditable ? listWorkplaces(s.companyId) : [],
+    latestVehicleMileages(s.companyId, tab === "info" ? o.client.vehicles.map((v) => v.id) : [], { orderId: o.id, acceptedAt: o.acceptedAt }),
+    tab === "info" && appointment ? getCompany(s.companyId).then((company) => company.utcOffset) : 0,
+  ]);
+  const bookingWorkplaces = appointment && !workplaces.some((post) => post.id === appointment.workplaceId)
+    ? [...workplaces, appointment.workplace] : workplaces;
+  const timeInput = (instant: Date) => `${localDate(instant, offset)}T${localTime(instant, offset)}`;
   const canCreateLine = linesEditable && can(s.perms, "catalog", "CREATE");
   const productIds = o.items.flatMap((line) => line.productId ? [line.productId] : []);
   const [workGroups, productGroups, balances] = await Promise.all([
@@ -117,7 +131,7 @@ export default async function OrderPage({
   }
   const t = o.totals;
   const counts: Partial<Record<Tab, number>> = { inspection: inspection.damages.length, lines: o.works.length + o.items.length };
-  const lastVisit = stats.orders.find((x) => x.id !== o.id);
+  const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
     <div className="flex flex-col gap-4">
@@ -127,7 +141,7 @@ export default async function OrderPage({
         }
       >
         {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}{" "}
-        <Badge tone={posted ? "green" : "amber"}>{posted ? "Проведён" : "Черновик"}</Badge>
+        <OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={now} />
       </PageTitle>
 
       <nav className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200">
@@ -144,22 +158,6 @@ export default async function OrderPage({
           </Link>
         ))}
       </nav>
-
-      <div className="flex flex-wrap gap-1">
-        {STAGES.filter((x) => x.value !== "CLOSED").map((x) => (
-          <ActionForm key={x.value} action={setStageAction.bind(null, o.id, x.value)}>
-            <button
-              disabled={posted}
-              className={`rounded-full px-3 py-1 text-sm ${
-                o.stage === x.value ? "bg-blue-600 text-white" : "border border-slate-300 bg-white disabled:opacity-50"
-              }`}
-            >
-              {x.label}
-            </button>
-          </ActionForm>
-        ))}
-        {posted && <span className="rounded-full bg-green-600 px-3 py-1 text-sm text-white">{stageLabel("CLOSED")}</span>}
-      </div>
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
         <span>
@@ -198,7 +196,7 @@ export default async function OrderPage({
         <>
           <Card title="Клиент">
             <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
-              <dt className="text-slate-500">Имя</dt>
+              <dt className="text-slate-500">ФИО / наименование</dt>
               <dd>
                 <Link href={`/app/clients/${o.client.id}`} className="font-medium text-blue-600 hover:underline">
                   {o.client.name}
@@ -225,51 +223,44 @@ export default async function OrderPage({
                   <dd>{o.client.source}</dd>
                 </>
               )}
-              {o.vehicle?.vin && (
-                <>
-                  <dt className="text-slate-500">VIN</dt>
-                  <dd>{o.vehicle.vin}</dd>
-                </>
-              )}
             </dl>
           </Card>
 
-          <Card title="Автомобиль и обращение">
-            <ActionForm doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-wrap items-end gap-3">
-              <input type="hidden" name="clientId" value={o.clientId} />
-              <input type="hidden" name="organizationId" value={o.organizationId ?? ""} />
-              <Field label="Автомобиль">
-                <Select name="vehicleId" defaultValue={o.vehicleId ?? ""} disabled={posted}>
-                  <option value="">Без автомобиля</option>
-                  {o.client.vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {vehicleTitle(v)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Пробег, км">
-                <Input name="mileage" type="number" min={0} defaultValue={o.mileage ?? ""} className="w-32" disabled={posted} />
-              </Field>
-              <Field label="Менеджер">
-                <Select name="managerId" defaultValue={o.managerId ?? ""} disabled={posted}>
-                  <option value="">Не указан</option>
-                  {(o.manager && !managers.some((e) => e.id === o.managerId) ? [o.manager, ...managers] : managers).map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Причина обращения" className="min-w-64 flex-1">
-                <Input name="reason" list="repair-kinds" defaultValue={o.reason ?? ""} disabled={posted} />
-                <DictList id="repair-kinds" items={lists.REPAIR_KIND} />
-              </Field>
-              <Field label="Комментарий" className="w-full">
-                <Input name="comment" defaultValue={o.comment ?? ""} disabled={posted} />
-              </Field>
-            </ActionForm>
-          </Card>
+          <ActionForm doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-col gap-3">
+            <input type="hidden" name="clientId" value={o.clientId} />
+            <input type="hidden" name="organizationId" value={o.organizationId ?? ""} />
+            <Card title="Автомобиль">
+              <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable}
+                vehicles={o.client.vehicles.map(({ id, make, model, year, vin, plate }) => ({
+                  id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
+                }))} />
+            </Card>
+            <Card title="Запись" actions={appointment && can(s.perms, "schedule", "VIEW") &&
+              <Link href={`/app/schedule/${appointment.id}`} className="text-sm text-blue-700 hover:underline">Открыть в календаре</Link>}>
+              <OrderBookingFields key={`${appointment?.startAt.valueOf()}:${appointment?.endAt.valueOf()}:${appointment?.workplaceId}`}
+                workplaces={bookingWorkplaces} disabled={!bookingEditable}
+                defaults={appointment ? { start: timeInput(appointment.startAt), end: timeInput(appointment.endAt), workplaceId: appointment.workplaceId } : undefined} />
+            </Card>
+            <Card title="Обращение">
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label="Ответственный">
+                  <Select name="managerId" defaultValue={o.managerId ?? ""} disabled={!linesEditable}>
+                    <option value="">Не указан</option>
+                    {(o.manager && !managers.some((e) => e.id === o.managerId) ? [o.manager, ...managers] : managers).map((e) => (
+                      <option key={e.id} value={e.id}>{e.name}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Причина обращения" className="min-w-48 flex-1">
+                  <Input name="reason" list="repair-kinds" defaultValue={o.reason ?? ""} disabled={!linesEditable} />
+                  <DictList id="repair-kinds" items={lists.REPAIR_KIND} />
+                </Field>
+                <Field label="Комментарий" className="w-full">
+                  <Input name="comment" defaultValue={o.comment ?? ""} disabled={!linesEditable} />
+                </Field>
+              </div>
+            </Card>
+          </ActionForm>
         </>
       )}
 
@@ -545,7 +536,7 @@ export default async function OrderPage({
             <Tile label="Долг по всем нарядам" tone={stats.due > 0 ? "red" : undefined}>
               {stats.due > 0 ? formatRub(stats.due) : "нет"}
             </Tile>
-            <Tile label="Прошлый визит" note={lastVisit?.mileage ? `пробег ${lastVisit.mileage.toLocaleString("ru-RU")} км` : undefined}>
+            <Tile label="Прошлый визит" note={lastVisit?.mileage != null ? `пробег ${lastVisit.mileage.toLocaleString("ru-RU")} км` : undefined}>
               {lastVisit ? formatDate(lastVisit.acceptedAt) : "—"}
             </Tile>
           </div>
@@ -566,7 +557,7 @@ export default async function OrderPage({
                     <th className={th}>Дата</th>
                     <th className={th}>Автомобиль</th>
                     <th className={th}>Причина</th>
-                    <th className={th}>Стадия</th>
+                    <th className={th}>Статус</th>
                     <th className={`${th} text-right`}>Сумма</th>
                     <th className={`${th} text-right`}>Долг</th>
                   </tr>
@@ -583,7 +574,7 @@ export default async function OrderPage({
                       <td className={td}>{x.vehicle ? vehicleTitle(x.vehicle) : ""}</td>
                       <td className={td}>{x.reason}</td>
                       <td className={td}>
-                        <Badge tone={x.stage === "CLOSED" ? "green" : x.stage === "READY" ? "blue" : "slate"}>{stageLabel(x.stage)}</Badge>
+                        <OrderProgressBadge source={{ status: x.status, appointment: x.appointment }} renderedAt={now} />
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{formatRub(x.totals.total)}</td>
                       <td className={`${td} text-right whitespace-nowrap ${x.totals.due > 0 ? "text-red-600" : ""}`}>

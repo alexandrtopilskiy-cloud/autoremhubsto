@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Vehicle } from "@prisma/client";
 import { Card, Input, td, th } from "@/components/ui";
-import { vehicleTitle } from "@/lib/format";
+import { formatDate, vehicleTitle } from "@/lib/format";
 
 function engine(v: Vehicle) {
   return [v.engineCode, v.engineType, v.engineVolume && `${v.engineVolume} л`, v.power && `${v.power} л.с.`]
@@ -23,8 +23,9 @@ const columns = [
 type FilterKey = (typeof columns)[number]["key"];
 const button = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50";
 
-export function ClientVehicleList({ vehicles, href, initialId, canEdit }: {
+export function ClientVehicleList({ vehicles, href, initialId, canEdit, odometers }: {
   vehicles: Vehicle[]; href: string; initialId?: string; canEdit: boolean;
+  odometers: Record<string, { mileage: number; acceptedAt: Date } | undefined>;
 }) {
   const router = useRouter();
   const [filters, setFilters] = useState<Partial<Record<FilterKey, string>>>({});
@@ -35,6 +36,7 @@ export function ClientVehicleList({ vehicles, href, initialId, canEdit }: {
     return terms.every((term) => cell.includes(term));
   }));
   const selected = rows.find((v) => v.id === selectedId);
+  const recorded = selected ? odometers[selected.id] : undefined;
   const formHref = (id: string) => `${href}&car=${encodeURIComponent(id)}`;
 
   return (
@@ -79,8 +81,9 @@ export function ClientVehicleList({ vehicles, href, initialId, canEdit }: {
                 {[
                   ["Госномер", selected.plate], ["VIN", selected.vin], ["Год", selected.year],
                   ["Двигатель", engine(selected)], ["КПП", selected.transmission], ["Цвет", selected.color],
+                  ["Последний пробег", recorded && `${recorded.mileage.toLocaleString("ru-RU")} км от ${formatDate(recorded.acceptedAt)}`],
                 ].map(([label, value]) => (
-                  <div key={label} className="contents"><dt className="text-slate-500">{label}</dt><dd className="break-all">{value || "—"}</dd></div>
+                  <div key={label} className="contents"><dt className="text-slate-500">{label}</dt><dd className="break-words">{value || "—"}</dd></div>
                 ))}
               </dl>
               <Link href={formHref(selected.id)} scroll={false} className={`${button} mt-4 inline-block`}>Открыть карточку автомобиля</Link>

@@ -14,6 +14,8 @@ import { createOrderFromAppointmentAction, setAppointmentStageAction, updateAppo
 import { ContactLinks } from "@/components/contact-links";
 import { AppointmentFields } from "../appointment-fields";
 import { dicts } from "@/lib/services/dictionaries";
+import { can } from "@/lib/permissions";
+import { OrderProgressBadge } from "../../orders/order-progress-badge";
 
 export default async function AppointmentPage({ params }: { params: Promise<{ id: string }> }) {
   const s = await requireSession();
@@ -31,6 +33,9 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
   ]);
   const tz = company.utcOffset;
   const date = localDate(a.startAt, tz);
+  const endDate = localDate(a.endAt, tz);
+  const editable = can(s.perms, "schedule", "EDIT") && !s.cloudReadOnly && a.order?.status !== "POSTED";
+  const clientChoices = a.client && !clients.some((client) => client.id === a.clientId) ? [a.client, ...clients] : clients;
   const who = a.client?.name ?? a.contactName;
   const phone = a.client?.phone ?? a.contactPhone;
   const reminder = `Здравствуйте${who ? `, ${who}` : ""}! Напоминаем о записи в ${company.name} ${dateLabel(date)} в ${localTime(a.startAt, tz)}.`;
@@ -49,13 +54,14 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
           ) : null
         }
       >
-        Запись на {dateLabel(date)}, {localTime(a.startAt, tz)}–{localTime(a.endAt, tz)} · {a.workplace.name}
+        Запись на {dateLabel(date)}, {localTime(a.startAt, tz)}–{endDate !== date && `${dateLabel(endDate)} `}{localTime(a.endAt, tz)} · {a.workplace.name}
       </PageTitle>
       <div className="flex flex-wrap gap-1">
-        {APPOINTMENT_STAGES.map((x) => (
+        {a.order && <OrderProgressBadge source={{ status: a.order.status, appointment: a }} renderedAt={Date.now()} />}
+        {editable && APPOINTMENT_STAGES.filter((x) => !a.order || (a.stage === "CANCELLED" ? x.value === "NEW" : x.value === "CANCELLED")).map((x) => (
           <ActionForm key={x.value} action={setAppointmentStageAction.bind(null, a.id, x.value)}>
             <button className={`rounded-full border px-3 py-1 text-sm ${a.stage === x.value ? `${x.color} font-semibold ring-2 ring-offset-1` : "border-slate-300 bg-white"}`}>
-              {x.label}
+              {a.order ? x.value === "CANCELLED" ? "Отменить запись" : "Восстановить запись" : x.label}
             </button>
           </ActionForm>
         ))}
@@ -68,14 +74,16 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
       )}
       <Card title="Запись">
         <ActionForm action={updateAppointmentAction.bind(null, a.id)} className="flex flex-wrap items-end gap-3">
-          <AppointmentFields
+          <fieldset disabled={!editable} className="flex flex-wrap items-end gap-3">
+          <AppointmentFields linked={!!a.order}
             reasons={lists.REPAIR_KIND}
             workplaces={workplaces}
-            clients={clients}
+            clients={clientChoices}
             employees={employees}
             d={{
               workplaceId: a.workplaceId,
               date,
+              endDate,
               start: localTime(a.startAt, tz),
               end: localTime(a.endAt, tz),
               clientId: a.clientId,
@@ -87,7 +95,8 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
               masterId: a.masterId,
             }}
           />
-          <Submit variant="ghost">Сохранить</Submit>
+          </fieldset>
+          {editable && <Submit variant="ghost">Сохранить</Submit>}
         </ActionForm>
       </Card>
       <Link href={`/app/schedule?date=${date}`} className="text-sm text-blue-600">

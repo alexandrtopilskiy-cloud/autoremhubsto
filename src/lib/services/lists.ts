@@ -6,6 +6,7 @@ import { docNumber, paginate, periodWhere, sortBy, type ListQuery } from "../lis
 import { ESTIMATE_STATUSES } from "./estimates";
 import { syncEstimateTotals, syncOrderTotals, syncReceiptTotals, syncSaleTotals } from "./doc-totals";
 import { STAGES } from "./orders";
+import { orderProgressWhere } from "../order-progress";
 
 /** Страница списка из базы: сначала количество, затем строки страницы (номер страницы не больше последней). */
 async function pageOf<T>(q: Pick<ListQuery, "page" | "per">, count: () => Promise<number>, rows: (skip: number, take: number) => Promise<T[]>) {
@@ -82,30 +83,48 @@ export const ORDER_SORTS = ["number", "date", "client", "total", "due"] as const
 export const ORDER_FILTERS = ["stage", "status", "org", "manager", "debt"] as const;
 export type OrderQuery = ListQuery<(typeof ORDER_SORTS)[number]>;
 
-export async function searchOrders(companyId: string, q: OrderQuery, tz: number) {
-  const n = q.q ? docNumber(q.q) : null;
+async function orderSearchTerms(companyId: string, query: string): Promise<Prisma.WorkOrderWhereInput[]> {
+  const number = docNumber(query);
+  const words = number === null ? query.split(/\s+/).filter(Boolean).slice(0, 12) : [query];
+  return Promise.all(words.map(async (word) => {
+    const rawDigits = /^[+()0-9-]+$/.test(word) ? word.replace(/\D/g, "") : "";
+    const digits = /^[78]\d{10}$/.test(rawDigits) ? rawDigits.slice(1) : rawDigits;
+    const phone = digits.length > 2 ? await prisma.$queryRaw<{ id: string }[]>`
+      SELECT c.id FROM "Client" c WHERE c."companyId" = ${companyId}
+        AND (regexp_replace(c.phone, '[^0-9]', '', 'g') LIKE ${`%${digits}%`}
+          OR EXISTS (SELECT 1 FROM "ClientContact" k WHERE k."clientId" = c.id
+            AND regexp_replace(k.phone, '[^0-9]', '', 'g') LIKE ${`%${digits}%`}))
+    ` : [];
+    return { OR: [
+      ...(number !== null ? [{ number }] : []),
+      ...(phone.length ? [{ clientId: { in: phone.map((client) => client.id) } }] : []),
+      { client: { name: ci(word) } },
+      { client: { phone: { contains: word } } },
+      { client: { contacts: { some: { phone: { contains: word } } } } },
+      { vehicle: { plate: { contains: plate(word) } } },
+      { vehicle: { vin: { contains: word.toUpperCase() } } },
+      { vehicle: { make: ci(word) } },
+      { vehicle: { model: ci(word) } },
+      { reason: ci(word) },
+    ] };
+  }));
+}
+
+export async function searchOrders(companyId: string, q: OrderQuery, tz: number, now = new Date()) {
   const { stage, status, org, manager, debt } = q.f;
+  const period = periodWhere(q, tz);
   const where: Prisma.WorkOrderWhereInput = {
     companyId,
     ...(STAGES.some((s) => s.value === stage) ? { stage: stage as OrderStage } : {}),
-    ...(status === "DRAFT" || status === "POSTED" ? { status: status as DocStatus } : {}),
+    ...(status === "DRAFT" || status === "POSTED" ? { status: status as DocStatus } : orderProgressWhere(status, now)),
     ...(org ? { organizationId: org === "none" ? null : org } : {}),
     ...(manager ? { managerId: manager === "none" ? null : manager } : {}),
-    ...(periodWhere(q, tz) ? { acceptedAt: periodWhere(q, tz) } : {}),
-    ...(q.q
-      ? {
-          OR: [
-            ...(n !== null ? [{ number: n }] : []),
-            { client: { OR: clientMatch(q.q) } },
-            { vehicle: { plate: { contains: plate(q.q) } } },
-            { vehicle: { vin: { contains: q.q.toUpperCase() } } },
-            { reason: ci(q.q) },
-          ],
-        }
-      : {}),
+    ...(period ? { acceptedAt: period } : {}),
+    ...(q.q ? { AND: await orderSearchTerms(companyId, q.q) } : {}),
   };
   await syncOrderTotals(companyId);
   if (debt === "1") where.due = { gt: 0 };
+  if (debt === "0") where.due = { lte: 0 };
   const dir = q.dir;
   const orderBy: Prisma.WorkOrderOrderByWithRelationInput[] = [
     q.sort === "date"
@@ -129,7 +148,7 @@ export async function searchOrders(companyId: string, q: OrderQuery, tz: number)
   const page = Math.min(q.page, pages);
   const rows = await prisma.workOrder.findMany({
     where,
-    include: { client: true, vehicle: true },
+    include: { client: true, vehicle: true, appointment: true },
     orderBy,
     skip: (page - 1) * q.per,
     take: q.per,
@@ -296,7 +315,7 @@ export async function clientPreview(companyId: string, id: string) {
   const orders = (
     await prisma.workOrder.findMany({
       where: { companyId, clientId: id },
-      select: { id: true, number: true, numberPrefix: true, acceptedAt: true, stage: true, worksTotal: true, itemsTotal: true, total: true, paid: true, due: true },
+      select: { id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, appointment: { select: { stage: true, startAt: true, endAt: true } }, worksTotal: true, itemsTotal: true, total: true, paid: true, due: true },
       orderBy: { number: "desc" },
     })
   ).map((o) => ({
@@ -304,7 +323,8 @@ export async function clientPreview(companyId: string, id: string) {
     number: o.number,
     numberPrefix: o.numberPrefix,
     acceptedAt: o.acceptedAt,
-    stage: o.stage,
+    status: o.status,
+    appointment: o.appointment,
     totals: { works: o.worksTotal, items: o.itemsTotal, total: o.total, paid: o.paid, due: o.due },
   }));
   return {
@@ -415,4 +435,17 @@ export async function searchEverywhere(
       : none,
   ]);
   return { clients, orders, estimates, sales, products };
+}
+
+/** Draft orders with a vehicle and no active booking can be picked from an empty slot. */
+export async function findBookableOrders(companyId: string, query = "") {
+  const search = query.trim().slice(0, 200);
+  return prisma.workOrder.findMany({
+    where: { companyId, vehicleId: { not: null }, ...orderProgressWhere("CREATED", new Date()),
+      ...(search ? { AND: await orderSearchTerms(companyId, search) } : {}) },
+    select: { id: true, number: true, numberPrefix: true, client: { select: { name: true } },
+      vehicle: { select: { make: true, model: true, plate: true, year: true } } },
+    orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
+    take: 50,
+  });
 }

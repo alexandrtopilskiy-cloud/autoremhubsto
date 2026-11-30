@@ -9,8 +9,6 @@ import {
   addMonths,
   dateLabel,
   isDateStr,
-  localDate,
-  localMinutes,
   localTime,
   localToUtc,
   minutesToTime,
@@ -50,6 +48,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     workplaceId: wp?.id,
   });
   const workMinutes = company.dayEnd - company.dayStart;
+  const inDay = (a: Appt, d: string) =>
+    a.startAt < localToUtc(addDays(d, 1), "00:00", tz) && a.endAt > localToUtc(d, "00:00", tz);
   const workday = (d: string) => ({
     start: localToUtc(d, minutesToTime(company.dayStart), tz),
     end: localToUtc(d, minutesToTime(company.dayEnd), tz),
@@ -119,7 +119,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                 </div>
               ))}
               {weeks.flat().map((d) => {
-                const list = appts.filter((a) => localDate(a.startAt, tz) === d);
+                const list = appts.filter((a) => inDay(a, d));
                 const load = dayLoad(appts, workplaces.map((w) => w.id), workday(d), workMinutes);
                 const other = d.slice(0, 7) !== date.slice(0, 7);
                 return (
@@ -181,7 +181,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                   <tr key={w.id} className="align-top">
                     <td className="border-b p-2 font-medium">{w.name}</td>
                     {Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => {
-                      const list = appts.filter((a) => a.workplaceId === w.id && localDate(a.startAt, tz) === d);
+                      const list = appts.filter((a) => a.workplaceId === w.id && inDay(a, d));
                       return (
                         <td key={d} className="border-b border-l p-1">
                           <div className="flex flex-col gap-1">
@@ -233,10 +233,11 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                     );
                   })}
                   {appts
-                    .filter((a) => a.workplaceId === w.id)
+                    .filter((a) => a.workplaceId === w.id && a.stage !== "CANCELLED")
                     .map((a) => {
-                      const top = Math.max(0, localMinutes(a.startAt, tz) - company.dayStart);
-                      const bottom = Math.min(workMinutes, localMinutes(a.endAt, tz) - company.dayStart);
+                      const day = workday(date);
+                      const top = Math.max(0, (a.startAt.valueOf() - day.start.valueOf()) / 60_000);
+                      const bottom = Math.min(workMinutes, (a.endAt.valueOf() - day.start.valueOf()) / 60_000);
                       if (bottom <= 0 || top >= workMinutes) return null;
                       return (
                         <Link

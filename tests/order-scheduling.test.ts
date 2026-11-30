@@ -1,0 +1,71 @@
+import { expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import { orderProgress } from "@/lib/order-progress";
+import { registerCompany } from "@/lib/services/accounts";
+import { bookExistingOrder, createWorkplace, updateAppointment } from "@/lib/services/appointments";
+import { addVehicle, createClient } from "@/lib/services/clients";
+import { ORDER_FILTERS, ORDER_SORTS, searchOrders } from "@/lib/services/lists";
+import { createOrder, updateOrderHeader } from "@/lib/services/orders";
+import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
+import { parseListQuery } from "@/lib/list-query";
+
+async function fixture() {
+  const { company } = await registerCompany({
+    name: "Владелец", companyName: "Тест расписания", email: "schedule-order@example.test", password: "password123",
+  });
+  const client = await createClient(company.id, { name: "Иванов Сергей", phone: "+7 (999) 123-45-67" });
+  const vehicle = await addVehicle(company.id, client.id, { make: "Toyota", model: "Camry", plate: "А555ВА78", vin: "JT000000000000001" });
+  const post = await createWorkplace(company.id, { name: "Пост 1" });
+  return { companyId: company.id, clientId: client.id, vehicleId: vehicle.id, workplaceId: post.id };
+}
+
+it("синхронизирует заказ-наряд с записью и допускает только одно бронирование занятого интервала", async () => {
+  const { companyId, workplaceId, clientId, vehicleId } = await fixture();
+  const data = { clientId, vehicleId };
+  const slot = { workplaceId, bookingStart: "2026-11-30T23:30", bookingEnd: "2026-12-01T10:00" };
+  const order = await createOrder(companyId, data, slot);
+  const booking = await prisma.appointment.findUniqueOrThrow({ where: { orderId: order.id } });
+  expect(booking).toMatchObject({ clientId, vehicleId, startAt: new Date("2026-11-30T20:30:00Z"), endAt: new Date("2026-12-01T07:00:00Z") });
+  await expect(createOrder(companyId, data, slot)).rejects.toThrow("уже занято");
+  expect(await prisma.workOrder.count({ where: { companyId } })).toBe(1);
+
+  await updateAppointment(companyId, booking.id, { workplaceId, date: "2026-12-01", start: "10:00", end: "11:00", clientId });
+  expect((await prisma.appointment.findUniqueOrThrow({ where: { id: booking.id } })).vehicleId).toBe(vehicleId);
+  await updateOrderHeader(companyId, order.id, data, {});
+  expect((await prisma.appointment.findUniqueOrThrow({ where: { id: booking.id } })).stage).toBe("CANCELLED");
+
+  const second = await createOrder(companyId, data);
+  const results = await Promise.allSettled([
+    bookExistingOrder(companyId, order.id, slot),
+    bookExistingOrder(companyId, second.id, slot),
+  ]);
+  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(await prisma.appointment.count({ where: { companyId, stage: { not: "CANCELLED" } } })).toBe(1);
+});
+
+it("согласует фильтр статуса с границами времени, ищет по фрагментам и показывает последний пробег по дате", async () => {
+  const { companyId, workplaceId, clientId, vehicleId } = await fixture();
+  const data = { clientId, vehicleId };
+  const created = await createOrder(companyId, { ...data, mileage: 42000 });
+  const visiting = await createOrder(companyId, { ...data, mileage: 40000 },
+    { workplaceId, bookingStart: "2026-11-30T10:00", bookingEnd: "2026-11-30T11:00" });
+  const done = await createOrder(companyId, data);
+  await prisma.workOrder.update({ where: { id: done.id }, data: { status: "POSTED", stage: "CLOSED" } });
+  await prisma.workOrder.update({ where: { id: created.id }, data: { acceptedAt: new Date("2026-11-28T12:00Z") } });
+  expect((await latestVehicleMileages(companyId, [vehicleId]))[vehicleId]?.mileage).toBe(40000);
+  const source = { status: "DRAFT" as const, appointment: await prisma.appointment.findUnique({ where: { orderId: visiting.id } }) };
+  const options = { sorts: ORDER_SORTS, sort: "number" as const, filters: ORDER_FILTERS };
+  for (const [time, progress] of [
+    ["2026-11-30T06:59:59Z", "BOOKED"], ["2026-11-30T07:00:00Z", "ACTIVE"],
+    ["2026-11-30T09:00:00Z", "ACTIVE"], ["2026-11-30T09:00:00.001Z", "OVERDUE"],
+  ]) {
+    const now = new Date(time);
+    expect(orderProgress(source, now)).toBe(progress);
+    const query = parseListQuery({ q: "иван CAM 89991234567", status: progress }, options);
+    expect((await searchOrders(companyId, query, 180, now)).rows.map((row) => row.id)).toEqual([visiting.id]);
+  }
+  const createdQuery = parseListQuery({ status: "CREATED" }, options);
+  expect((await searchOrders(companyId, createdQuery, 180)).rows.map((row) => row.id)).toEqual([created.id]);
+  const doneQuery = parseListQuery({ status: "DONE" }, options);
+  expect((await searchOrders(companyId, doneQuery, 180)).rows.map((row) => row.id)).toEqual([done.id]);
+});

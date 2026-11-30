@@ -9,6 +9,7 @@ import { ownClient, ownEmployee, ownOrder, ownOrganization, ownVehicle } from ".
 import { defaultCashbox } from "./cash";
 import { averageCosts, returnOrderToStock, writeOffOrder } from "./stock";
 import { pricing } from "./prices";
+import { saveOrderBooking, type BookingFields } from "./order-booking";
 
 export const STAGES: { value: OrderStage; label: string }[] = [
   { value: "NEW", label: "Новый" },
@@ -93,7 +94,7 @@ export async function editableOrder(tx: Tx, companyId: string, orderId: string) 
   return o;
 }
 
-export async function createOrder(companyId: string, input: unknown) {
+export async function createOrder(companyId: string, input: unknown, booking?: BookingFields) {
   const data = orderHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await checkRefs(tx, companyId, data);
@@ -102,16 +103,20 @@ export async function createOrder(companyId: string, input: unknown) {
       (await tx.organization.findFirst({ where: { companyId }, orderBy: { createdAt: "asc" } }))?.id ??
       null;
     const number = await nextNumber(tx, companyId, "workOrder");
-    return tx.workOrder.create({ data: { ...data, organizationId, companyId, number } });
+    const order = await tx.workOrder.create({ data: { ...data, organizationId, companyId, number } });
+    if (booking) await saveOrderBooking(tx, order, booking);
+    return order;
   });
 }
 
-export async function updateOrderHeader(companyId: string, orderId: string, input: unknown) {
+export async function updateOrderHeader(companyId: string, orderId: string, input: unknown, booking?: BookingFields) {
   const data = orderHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await editableOrder(tx, companyId, orderId);
+    await lockEditableOrder(tx, companyId, orderId);
     await checkRefs(tx, companyId, data);
-    return tx.workOrder.update({ where: { id: orderId }, data });
+    const order = await tx.workOrder.update({ where: { id: orderId }, data });
+    await saveOrderBooking(tx, order, booking);
+    return order;
   });
 }
 
@@ -146,7 +151,7 @@ export async function clientOrderStats(companyId: string, clientId: string) {
   const orders = (
     await prisma.workOrder.findMany({
       where: { companyId, clientId },
-      include: { vehicle: true, works: true, items: true, payments: true },
+      include: { vehicle: true, appointment: true, works: true, items: true, payments: true },
       orderBy: { acceptedAt: "desc" },
     })
   ).map((o) => ({ ...o, totals: totalsOf(o) }));
@@ -185,6 +190,7 @@ export async function getOrder(companyId: string, orderId: string) {
       vehicle: true,
       organization: true,
       manager: true,
+      appointment: { include: { workplace: true } },
       works: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { executor: true, work: { include: { group: true } } } },
       items: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { product: { include: { group: true } } } },
       payments: { orderBy: { paidAt: "asc" }, include: { cashbox: true } },

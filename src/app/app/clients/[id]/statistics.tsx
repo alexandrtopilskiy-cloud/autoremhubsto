@@ -5,7 +5,7 @@ import { Card, td, th } from "@/components/ui";
 import { formatDate, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { CLIENT_STAT_COLUMNS, clientStatColumns, clientStatistics, type ClientStatColumn } from "@/lib/services/client-statistics";
-import { stageLabel } from "@/lib/services/orders";
+import { OrderProgressBadge } from "../../orders/order-progress-badge";
 import { saveClientStatColumnsAction } from "../actions";
 import { ClientStatisticsFilters } from "./statistics-filters";
 
@@ -75,7 +75,7 @@ export async function ClientStatistics({ companyId, userId, clientId, vehicles, 
                   started: formatDate(order.acceptedAt), closed: formatDate(order.closedAt),
                   works: formatRub(order.totals.works), items: formatRub(order.totals.items), total: formatRub(order.totals.total),
                   discount: formatRub(order.discount), vehicle: order.vehicle ? vehicleTitle(order.vehicle) : null,
-                  stage: stageLabel(order.stage), status: order.status === "POSTED" ? "Проведён" : "Черновик",
+                  status: <OrderProgressBadge source={{ status: order.status, appointment: order.appointment }} renderedAt={Date.now()} />,
                   paid: formatRub(order.totals.paid), due: formatRub(order.totals.due),
                   mileage: order.mileage?.toLocaleString("ru-RU"), manager: order.manager?.name,
                   reason: order.reason, comment: order.comment,

@@ -4,9 +4,10 @@ import { prisma } from "../db";
 import { contactCode } from "../client-codes";
 import { createWithCode } from "./clients";
 import { NotFoundError, UserError } from "../errors";
-import { isDateStr, isTimeStr, localMinutes, localToUtc } from "../time";
+import { isDateStr, isTimeStr, localDate, localMinutes, localToUtc } from "../time";
 import { ownClient, ownEmployee, ownVehicle } from "../tenant";
-import { createOrder } from "./orders";
+import { createOrder, lockEditableOrder } from "./orders";
+import { checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
 
 type Tx = Prisma.TransactionClient;
 
@@ -66,6 +67,7 @@ export const appointmentSchema = z
     date: z.string().refine(isDateStr, "Укажите дату"),
     start: z.string().refine(isTimeStr, "Укажите время начала"),
     end: z.string().refine(isTimeStr, "Укажите время окончания"),
+    endDate: z.string().refine((date) => !date || isDateStr(date), "Укажите дату окончания").optional(),
     clientId: optId,
     vehicleId: optId,
     contactName: optText,
@@ -74,7 +76,6 @@ export const appointmentSchema = z
     amount: z.coerce.number().int().min(0).default(0),
     masterId: optId,
   })
-  .refine((d) => d.end > d.start, { message: "Окончание должно быть позже начала" })
   .refine((d) => d.clientId || d.contactName || d.contactPhone, { message: "Укажите клиента или имя и телефон" });
 
 async function checkAppointment(
@@ -84,8 +85,6 @@ async function checkAppointment(
   selfId?: string,
 ): Promise<{ startAt: Date; endAt: Date }> {
   const company = await tx.company.findUniqueOrThrow({ where: { id: companyId } });
-  const wp = await tx.workplace.findFirst({ where: { id: d.workplaceId, companyId } });
-  if (!wp) throw new NotFoundError("Пост");
   if (d.clientId) await ownClient(tx, companyId, d.clientId);
   if (d.vehicleId) {
     const v = await ownVehicle(tx, companyId, d.vehicleId);
@@ -93,18 +92,12 @@ async function checkAppointment(
   }
   if (d.masterId) await ownEmployee(tx, companyId, d.masterId);
   const startAt = localToUtc(d.date, d.start, company.utcOffset);
-  const endAt = localToUtc(d.date, d.end, company.utcOffset);
-  const clash = await tx.appointment.findFirst({
-    where: {
-      companyId,
-      workplaceId: d.workplaceId,
-      stage: { not: "CANCELLED" },
-      startAt: { lt: endAt },
-      endAt: { gt: startAt },
-      ...(selfId ? { id: { not: selfId } } : {}),
-    },
-  });
-  if (clash) throw new UserError(`На посту «${wp.name}» это время уже занято`);
+  const endDate = d.endDate || d.date;
+  const endAt = localToUtc(endDate, d.end, company.utcOffset);
+  if (localDate(startAt, company.utcOffset) !== d.date || localDate(endAt, company.utcOffset) !== endDate) {
+    throw new UserError("Проверьте даты записи");
+  }
+  await checkBookingSlot(tx, companyId, d.workplaceId, startAt, endAt, selfId);
   return { startAt, endAt };
 }
 
@@ -124,6 +117,7 @@ function toData(d: z.infer<typeof appointmentSchema>) {
 export async function createAppointment(companyId: string, input: unknown) {
   const d = appointmentSchema.parse(input);
   return prisma.$transaction(async (tx) => {
+    await lockSchedule(tx, companyId);
     const t = await checkAppointment(tx, companyId, d);
     return tx.appointment.create({ data: { ...toData(d), ...t, companyId } });
   });
@@ -138,22 +132,33 @@ async function ownAppointment(tx: Tx | typeof prisma, companyId: string, id: str
 export async function updateAppointment(companyId: string, id: string, input: unknown) {
   const d = appointmentSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await ownAppointment(tx, companyId, id);
-    const t = await checkAppointment(tx, companyId, d, id);
-    return tx.appointment.update({ where: { id }, data: { ...toData(d), ...t } });
+    const existing = await ownAppointment(tx, companyId, id);
+    const order = existing.orderId ? await lockEditableOrder(tx, companyId, existing.orderId) : null;
+    await lockSchedule(tx, companyId);
+    const data = order ? { ...d, clientId: order.clientId, vehicleId: order.vehicleId } : d;
+    const t = await checkAppointment(tx, companyId, data, id);
+    return tx.appointment.update({ where: { id }, data: { ...toData(data), ...t } });
   });
 }
 
 export async function setAppointmentStage(companyId: string, id: string, stage: AppointmentStage) {
-  const a = await ownAppointment(prisma, companyId, id);
-  if (stage !== "CANCELLED" && a.stage === "CANCELLED") {
-    // Возврат из отказа: время могли занять.
-    const clash = await prisma.appointment.findFirst({
-      where: { companyId, workplaceId: a.workplaceId, stage: { not: "CANCELLED" }, startAt: { lt: a.endAt }, endAt: { gt: a.startAt }, id: { not: id } },
-    });
-    if (clash) throw new UserError("Это время на посту уже занято другой записью");
-  }
-  return prisma.appointment.update({ where: { id }, data: { stage } });
+  return prisma.$transaction(async (tx) => {
+    const existing = await ownAppointment(tx, companyId, id);
+    if (existing.orderId) await lockEditableOrder(tx, companyId, existing.orderId);
+    await lockSchedule(tx, companyId);
+    const a = await ownAppointment(tx, companyId, id);
+    if (stage !== "CANCELLED" && a.stage === "CANCELLED") {
+      await checkBookingSlot(tx, companyId, a.workplaceId, a.startAt, a.endAt, id);
+    }
+    return tx.appointment.update({ where: { id }, data: { stage } });
+  });
+}
+
+export async function bookExistingOrder(companyId: string, orderId: string, booking: BookingFields) {
+  return prisma.$transaction(async (tx) => {
+    const order = await lockEditableOrder(tx, companyId, orderId);
+    await saveOrderBooking(tx, order, booking, true);
+  });
 }
 
 export async function getAppointment(companyId: string, id: string) {
