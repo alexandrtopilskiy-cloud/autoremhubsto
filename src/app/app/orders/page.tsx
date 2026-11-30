@@ -1,20 +1,23 @@
 import Link from "next/link";
-import { FilterSelect, ListFilters, Pager, PreviewHead, PreviewRow, SortTh } from "@/components/list-view";
-import { Badge, PageTitle, td, th } from "@/components/ui";
+import { FilterSelect, Pager, PreviewHead, PreviewRow, SortTh } from "@/components/list-view";
+import { Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { requireSession } from "@/lib/auth";
 import { formatDate, orderNo, vehicleTitle } from "@/lib/format";
-import { listHref, parseListQuery } from "@/lib/list-query";
+import { listHref, parseListQuery, PER_PAGE } from "@/lib/list-query";
 import { formatRub } from "@/lib/money";
-import { listEmployees, listOrganizations } from "@/lib/services/employees";
+import { listEmployees } from "@/lib/services/employees";
 import { ORDER_FILTERS, ORDER_SORTS, searchOrders, type OrderQuery } from "@/lib/services/lists";
-import { getOrder, STAGES, stageLabel } from "@/lib/services/orders";
+import { getOrder } from "@/lib/services/orders";
 import { getCompany } from "@/lib/services/settings";
 import { can } from "@/lib/permissions";
 import { TrashButton } from "@/components/trash-button";
 import { IconLink } from "@/components/icon-button";
 import { trashDocAction } from "@/app/app/trash-actions";
 import { previewSession } from "@/lib/preview";
+import { LiveForm } from "@/components/busy";
+import { ORDER_PROGRESS } from "@/lib/order-progress";
+import { OrderProgressBadge } from "./order-progress-badge";
 
 const PATH = "/app/orders";
 
@@ -24,8 +27,7 @@ async function Preview({ companyId, id, query }: { companyId: string; id: string
   return (
     <>
       <PreviewHead title={`${orderNo(o.number, o.numberPrefix)} от ${formatDate(o.acceptedAt)}`} href={`/app/orders/${o.id}`} close={listHref(PATH, query, { preview: "" })} />
-      <PreviewRow label="Стадия">{stageLabel(o.stage)}</PreviewRow>
-      <PreviewRow label="Статус">{o.status === "POSTED" ? "Проведён" : "Черновик"}</PreviewRow>
+      <PreviewRow label="Статус"><OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={Date.now()} /></PreviewRow>
       <PreviewRow label="Клиент">
         <Link href={`/app/clients/${o.clientId}`} className="text-blue-600 hover:underline">
           {o.client.name}
@@ -72,9 +74,9 @@ async function loadPreview(query: OrderQuery, id: string) {
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const s = await requireSession();
   const query = parseListQuery(await searchParams, { sorts: ORDER_SORTS, sort: "number", filters: ORDER_FILTERS });
-  const [list, orgs, employees] = await Promise.all([
-    getCompany(s.companyId).then((c) => searchOrders(s.companyId, query, c.utcOffset)),
-    listOrganizations(s.companyId),
+  const now = new Date();
+  const [list, employees] = await Promise.all([
+    getCompany(s.companyId).then((c) => searchOrders(s.companyId, query, c.utcOffset, now)),
     listEmployees(s.companyId, "MANAGER"),
   ]);
   const { f } = query;
@@ -96,33 +98,30 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         }
         list={
           <>
-            <ListFilters path={PATH} query={query} placeholder="Номер, клиент, телефон, госномер, VIN или причина">
-              <FilterSelect name="stage" label="Стадия" value={f.stage} options={STAGES} />
-              <FilterSelect
-                name="status"
-                label="Статус"
-                value={f.status}
-                options={[
-                  { value: "DRAFT", label: "Черновик" },
-                  { value: "POSTED", label: "Проведён" },
-                ]}
-              />
-              {orgs.length > 1 && (
-                <FilterSelect
-                  name="org"
-                  label="Предприятие"
-                  value={f.org}
-                  options={[...orgs.map((o) => ({ value: o.id, label: o.name })), { value: "none", label: "Не указано" }]}
-                />
-              )}
-              <FilterSelect
-                name="manager"
-                label="Ответственный"
-                value={f.manager}
-                options={[...employees.map((e) => ({ value: e.id, label: e.name })), { value: "none", label: "Не указан" }]}
-              />
-              <FilterSelect name="debt" label="Долг" value={f.debt} options={[{ value: "1", label: "Только с долгом" }]} />
-            </ListFilters>
+            <LiveForm action={PATH} className="mb-3 grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+              <input type="hidden" name="sort" value={query.sort} />
+              <input type="hidden" name="dir" value={query.dir} />
+              <div className="grid gap-2 sm:grid-cols-[minmax(9rem,11rem)_minmax(9rem,11rem)_minmax(0,1fr)]">
+                <Field label="Дата с"><Input type="date" name="from" defaultValue={query.from} /></Field>
+                <Field label="Дата по"><Input type="date" name="to" defaultValue={query.to} /></Field>
+                <Field label="Поиск">
+                  <Input name="q" defaultValue={query.q} placeholder="VIN, госномер, марка, модель, клиент или телефон" />
+                </Field>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <FilterSelect name="debt" label="Задолженность" value={f.debt}
+                  options={[{ value: "1", label: "Есть задолженность" }, { value: "0", label: "Без задолженности" }]} />
+                <FilterSelect name="status" label="Статус" value={f.status}
+                  options={Object.entries(ORDER_PROGRESS).filter(([value]) => value !== "APPROVAL").map(([value, label]) => ({ value, label }))} />
+                <FilterSelect name="manager" label="Ответственный" value={f.manager}
+                  options={[...employees.map((e) => ({ value: e.id, label: e.name })), { value: "none", label: "Не указан" }]} />
+                <Select name="per" defaultValue={query.per} aria-label="Строк на странице">
+                  {PER_PAGE.map((per) => <option key={per} value={per}>{per} строк</option>)}
+                </Select>
+                <button className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Найти</button>
+                <Link href={PATH} scroll={false} className="px-2 py-1.5 text-sm text-blue-700 hover:underline">Сбросить</Link>
+              </div>
+            </LiveForm>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -137,7 +136,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       Клиент
                     </SortTh>
                     <th className={th}>Автомобиль</th>
-                    <th className={th}>Стадия</th>
+                    <th className={th}>Статус</th>
                     <SortTh path={PATH} query={query} sort="total" right>
                       Сумма
                     </SortTh>
@@ -159,7 +158,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       <td className={td}>{o.client.name}</td>
                       <td className={td}>{o.vehicle ? vehicleTitle(o.vehicle) : ""}</td>
                       <td className={td}>
-                        <Badge tone={o.stage === "CLOSED" ? "green" : o.stage === "READY" ? "blue" : "slate"}>{stageLabel(o.stage)}</Badge>
+                        <OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={now.valueOf()} />
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{formatRub(o.totals.total)}</td>
                       <td className={`${td} text-right whitespace-nowrap ${o.totals.due > 0 ? "text-red-600" : ""}`}>

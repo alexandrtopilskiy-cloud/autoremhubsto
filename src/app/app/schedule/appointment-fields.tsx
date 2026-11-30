@@ -10,6 +10,7 @@ export type AppointmentDefaults = {
   date: string;
   start?: string;
   end?: string;
+  endDate?: string;
   clientId?: string | null;
   vehicleId?: string | null;
   contactName?: string | null;
@@ -25,12 +26,14 @@ export function AppointmentFields({
   clients,
   employees,
   reasons = [],
+  linked = false,
 }: {
   d: AppointmentDefaults;
   workplaces: Opt[];
   clients: ClientOpt[];
   employees: Opt[];
   reasons?: string[];
+  linked?: boolean;
 }) {
   return (
     <>
@@ -43,14 +46,17 @@ export function AppointmentFields({
           ))}
         </Select>
       </Field>
-      <Field label="Дата">
+      <Field label="Дата начала">
         <Input type="date" name="date" defaultValue={d.date} required />
       </Field>
       <Field label="Начало">
-        <Input type="time" name="start" step={900} defaultValue={d.start ?? "10:00"} required />
+        <Input type="time" name="start" step={60} defaultValue={d.start ?? "10:00"} required />
+      </Field>
+      <Field label="Дата окончания">
+        <Input type="date" name="endDate" defaultValue={d.endDate ?? ""} />
       </Field>
       <Field label="Окончание">
-        <Input type="time" name="end" step={900} defaultValue={d.end ?? "11:00"} required />
+        <Input type="time" name="end" step={60} defaultValue={d.end ?? "11:00"} required />
       </Field>
       <Field label="Мастер">
         <Select name="masterId" defaultValue={d.masterId ?? ""}>
@@ -62,8 +68,12 @@ export function AppointmentFields({
           ))}
         </Select>
       </Field>
+      {linked && <>
+        <input type="hidden" name="clientId" value={d.clientId ?? ""} />
+        <input type="hidden" name="vehicleId" value={d.vehicleId ?? ""} />
+      </>}
       <Field label="Клиент из базы" className="min-w-56">
-        <Select name="clientId" defaultValue={d.clientId ?? ""}>
+        <Select name="clientId" defaultValue={d.clientId ?? ""} disabled={linked}>
           <option value="">Новый клиент</option>
           {clients.map((c) => (
             <option key={c.id} value={c.id}>
@@ -73,7 +83,7 @@ export function AppointmentFields({
         </Select>
       </Field>
       <Field label="Автомобиль" className="min-w-56">
-        <Select name="vehicleId" defaultValue={d.vehicleId ?? ""}>
+        <Select name="vehicleId" defaultValue={d.vehicleId ?? ""} disabled={linked}>
           <option value="">Не указан</option>
           {clients
             .filter((c) => c.vehicles.length > 0)

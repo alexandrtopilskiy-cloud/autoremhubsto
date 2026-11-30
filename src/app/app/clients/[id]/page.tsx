@@ -7,7 +7,8 @@ import { NotFoundError } from "@/lib/errors";
 import { formatDate, orderNo, vehicleTitle } from "@/lib/format";
 import { MAX_BANK_ACCOUNTS, MAX_CONTACTS } from "@/lib/client-codes";
 import { CLIENT_KINDS, getClient } from "@/lib/services/clients";
-import { stageLabel } from "@/lib/services/orders";
+import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
+import { OrderProgressBadge } from "../../orders/order-progress-badge";
 import { listRecommendations } from "@/lib/services/recommendations";
 import { formatRub } from "@/lib/money";
 import {
@@ -64,11 +65,12 @@ export default async function ClientPage({
   const carId = firstParam(sp.car);
   const car = tab === "cars" ? client.vehicles.find((vehicle) => vehicle.id === carId) : undefined;
   const newCar = tab === "cars" && canEdit && carId === "new";
-  const [lists, categories, carCatalog, recs] = await Promise.all([
+  const [lists, categories, carCatalog, recs, odometers] = await Promise.all([
     dicts(s.companyId, tab === "main" ? ["CLIENT_SOURCE"] : car || newCar ? ["COLOR"] : []),
     tab === "main" ? listCategories(s.companyId) : [],
     car || newCar ? carModelsByMake(s.companyId) : {},
     tab === "history" ? listRecommendations(s.companyId, { clientId: client.id, status: "OPEN" }) : [],
+    latestVehicleMileages(s.companyId, tab === "cars" ? client.vehicles.map((vehicle) => vehicle.id) : []),
   ]);
   const counts: Partial<Record<Tab, number>> = {
     bank: client.bankAccounts.length,
@@ -77,6 +79,7 @@ export default async function ClientPage({
   };
   const href = (t: Tab) => `/app/clients/${client.id}?tab=${t}`;
   const mainForm = `client-main-${client.id}`;
+  const latestReading = car ? odometers[car.id] : undefined;
   const kind = CLIENT_KINDS.find((k) => k.value === client.kind);
 
   return (
@@ -209,8 +212,13 @@ export default async function ClientPage({
 
       {tab === "cars" && (
         <>
-          <ClientVehicleList key={client.id} vehicles={client.vehicles} href={href("cars")} initialId={car?.id} canEdit={canEdit} />
+          <ClientVehicleList key={client.id} vehicles={client.vehicles} href={href("cars")} initialId={car?.id} canEdit={canEdit} odometers={odometers} />
           {car && <ClientVehicleDialog key={car.id} title={vehicleTitle(car)} href={href("cars")}>
+            <p className="rounded-md bg-slate-50 px-3 py-2 text-sm">
+              Последний пробег: <b>{latestReading
+                ? `${latestReading.mileage.toLocaleString("ru-RU")} км от ${formatDate(latestReading.acceptedAt)}`
+                : "нет данных"}</b>
+            </p>
             <ActionForm action={updateVehicleAction.bind(null, client.id, car.id)} className="space-y-3">
               <fieldset disabled={!canEdit}><VehicleFields v={car} colors={lists.COLOR} catalog={carCatalog} /></fieldset>
               {canEdit && <Submit>Сохранить автомобиль</Submit>}
@@ -237,7 +245,7 @@ export default async function ClientPage({
                   <th className={th}>Номер</th>
                   <th className={th}>Дата</th>
                   <th className={th}>Автомобиль</th>
-                  <th className={th}>Стадия</th>
+                  <th className={th}>Статус</th>
                 </tr>
               </thead>
               <tbody>
@@ -250,7 +258,7 @@ export default async function ClientPage({
                     </td>
                     <td className={td}>{formatDate(o.acceptedAt)}</td>
                     <td className={td}>{o.vehicle ? vehicleTitle(o.vehicle) : ""}</td>
-                    <td className={td}>{stageLabel(o.stage)}</td>
+                    <td className={td}><OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={Date.now()} /></td>
                   </tr>
                 ))}
                 {client.workOrders.length === 0 && (

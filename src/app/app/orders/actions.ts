@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import type { LineKind, OrderStage, RecommendationStatus } from "@prisma/client";
+import { revalidatePath } from "next/cache";
+import type { LineKind, RecommendationStatus } from "@prisma/client";
 import { requireSession, type SessionCtx } from "@/lib/auth";
 import { fields, num, rub, run, type FormState } from "@/lib/actions";
 import { guarded } from "@/lib/guard";
@@ -20,7 +21,6 @@ import {
   postOrder,
   removeItem,
   removeWork,
-  setStage,
   unpostOrder,
   updateOrderHeader,
   updateWorkLine,
@@ -35,15 +35,21 @@ import {
 } from "@/lib/services/recommendations";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
+import { readBookingFields } from "@/lib/services/order-booking";
 
 export async function createOrderAction(_: FormState, fd: FormData): Promise<FormState> {
   const s = await requireSession();
   let id: string | undefined;
   const res = await run(async () => {
     assertCan(s.perms, "orders", "CREATE");
-    id = (await createOrder(s.companyId, fields(fd))).id;
+    const data = fields(fd);
+    if (!data.vehicleId) throw new UserError("Выберите автомобиль");
+    const booking = readBookingFields(data);
+    if (booking && Object.values(booking).some(Boolean)) assertCan(s.perms, "schedule", "CREATE");
+    id = (await createOrder(s.companyId, data, booking)).id;
   });
   if (!id) return res;
+  revalidatePath("/app/schedule");
   redirect(`/app/orders/${id}`);
 }
 
@@ -58,7 +64,14 @@ async function onOrder(
 }
 
 export async function updateHeaderAction(orderId: string, _: FormState, fd: FormData) {
-  return onOrder(orderId, (c) => updateOrderHeader(c, orderId, fields(fd)));
+  const res = await onOrder(orderId, async (c, s) => {
+    const data = fields(fd);
+    const booking = readBookingFields(data);
+    if (booking) assertCan(s.perms, "schedule", "EDIT");
+    return updateOrderHeader(c, orderId, data, booking);
+  });
+  if (res?.ok) revalidatePath("/app/schedule");
+  return res;
 }
 
 export async function addWorkAction(orderId: string, _: FormState, fd: FormData) {
@@ -98,9 +111,6 @@ export async function removeItemAction(orderId: string, lineId: string) {
   return onOrder(orderId, (c) => removeItem(c, orderId, lineId));
 }
 
-export async function setStageAction(orderId: string, stage: OrderStage) {
-  return onOrder(orderId, (c) => setStage(c, orderId, stage));
-}
 
 export async function postAction(orderId: string) {
   return onOrder(orderId, (c) => postOrder(c, orderId), "FULL");

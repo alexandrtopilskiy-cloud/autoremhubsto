@@ -8,7 +8,7 @@ import { listHref, parseListQuery, PER_PAGE } from "@/lib/list-query";
 import { formatRub } from "@/lib/money";
 import { CLIENT_KINDS, contactName } from "@/lib/services/clients";
 import { CLIENT_FILTERS, CLIENT_SORTS, clientPreview, clientSources, searchClients } from "@/lib/services/lists";
-import { stageLabel } from "@/lib/services/orders";
+import { OrderProgressBadge } from "../orders/order-progress-badge";
 import { createClientAction } from "./actions";
 import { ClientEmailField, ClientPricingFields, ContactFields } from "./client-fields";
 import { ClientIdentityFields } from "./client-identity-fields";
@@ -81,7 +81,7 @@ async function Preview({ companyId, id }: { companyId: string; id: string }) {
                 {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}
               </Link>
               <span className="text-slate-500">
-                {stageLabel(o.stage)} · {formatRub(o.totals.total)}
+                <OrderProgressBadge source={o} renderedAt={Date.now()} /> · {formatRub(o.totals.total)}
               </span>
             </li>
           ))}

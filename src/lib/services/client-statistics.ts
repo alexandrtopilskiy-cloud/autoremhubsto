@@ -13,7 +13,6 @@ export const CLIENT_STAT_COLUMNS = {
   total: "Сумма итого",
   discount: "Сумма скидки",
   vehicle: "Автомобиль",
-  stage: "Стадия",
   status: "Статус",
   paid: "Оплачено",
   due: "К оплате",
@@ -46,7 +45,7 @@ export async function clientStatColumns(companyId: string, userId: string): Prom
     select: { clientStatsPreference: { select: { columns: true } } },
   });
   const stored = member?.clientStatsPreference?.columns;
-  const selected = stored ? columns.filter((column) => stored.includes(column)) : [];
+  const selected = stored ? columns.filter((column) => (stored.includes(column) || (column === "status" && stored.includes("stage")))) : [];
   return selected.length ? selected : defaults;
 }
 
@@ -88,6 +87,7 @@ export async function clientStatistics(companyId: string, clientId: string, filt
     include: {
       vehicle: { select: { make: true, model: true, year: true, plate: true } },
       manager: { select: { name: true } },
+      appointment: { select: { startAt: true, endAt: true, stage: true } },
       works: { select: { normHours: true, price: true, discount: true, discountSum: true } },
       items: { select: { qty: true, price: true, discount: true, discountSum: true } },
       payments: { select: { amount: true } },
