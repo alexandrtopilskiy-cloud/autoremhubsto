@@ -73,6 +73,7 @@ it("выбирает статистику по дате и нескольким 
   const report = await clientStatistics(company.id, client.id, filter);
   expect(report.rows.map((row) => row.id)).toEqual([secondOrder.id, firstOrder.id]);
   expect(report.rows[1]).toMatchObject({ totals: { works: 27000, items: 8500, total: 35500 }, discount: 4500 });
+  expect(report.sums).toEqual({ works: 27000, items: 8500, total: 35500, discount: 4500, paid: 0, due: 35500 });
   expect((await clientStatistics(company.id, client.id, { ...filter, from: "", to: "", vehicleIds: [] })).total).toBe(3);
   expect((await clientStatistics(company.id, client.id, { ...filter, from: "2026-02-30" })).error).toBeTruthy();
   await expect(clientStatistics(other.company.id, client.id, filter)).rejects.toThrow();

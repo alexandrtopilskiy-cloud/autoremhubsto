@@ -11,14 +11,18 @@ import {
   createAppointment,
   createOrderFromAppointment,
   createWorkplace,
+  rescheduleAppointment,
   setAppointmentStage,
   updateAppointment,
   updateWorkplace,
 } from "@/lib/services/appointments";
 import { guarded } from "@/lib/guard";
-import { assertCan } from "@/lib/permissions";
+import { assertCan, can } from "@/lib/permissions";
 import { readBookingFields } from "@/lib/services/order-booking";
 import { UserError } from "@/lib/errors";
+import { findBookableOrders } from "@/lib/services/lists";
+import { formatDate, orderNo } from "@/lib/format";
+import { ORDER_PROGRESS, orderProgress } from "@/lib/order-progress";
 
 const input = (fd: FormData) => ({ ...fields(fd), amount: parseRub(fd.get("amount")?.toString()) ?? 0 });
 
@@ -71,12 +75,43 @@ export async function bookExistingOrderAction(_: FormState, fd: FormData) {
   const res = await guarded("schedule", "CREATE", "/app/schedule", async (companyId, session) => {
     assertCan(session.perms, "orders", "EDIT");
     const booking = readBookingFields(data);
-    if (!data.orderId || !booking) throw new UserError("Выберите заказ-наряд и укажите время записи");
-    await bookExistingOrder(companyId, data.orderId, booking);
+    if (!data.orderId || !data.clientId || !data.vehicleId || !booking) throw new UserError("Выберите заказ-наряд и укажите время записи");
+    await bookExistingOrder(companyId, data.orderId, booking, { clientId: data.clientId, vehicleId: data.vehicleId });
   });
   if (res?.ok) {
     revalidatePath("/app/orders");
     redirect(`/app/schedule?date=${data.bookingStart.slice(0, 10)}`);
   }
   return res;
+}
+
+
+export async function bookingOrdersAction(clientId: string, vehicleId: string) {
+  const session = await requireSession();
+  let orders: { id: string; label: string; booked: boolean }[] = [];
+  const result = await run(async () => {
+    assertCan(session.perms, "schedule", "CREATE");
+    assertCan(session.perms, "orders", "EDIT");
+    const now = new Date();
+    orders = (await findBookableOrders(session.companyId, clientId, vehicleId)).map((order) => {
+      const status = orderProgress(order, now);
+      return {
+        id: order.id, booked: status !== "CREATED",
+        label: [orderNo(order.number, order.numberPrefix), formatDate(order.acceptedAt), ORDER_PROGRESS[status], order.reason].filter(Boolean).join(" · "),
+      };
+    });
+  });
+  return { orders, error: result?.error };
+}
+
+export async function rescheduleAppointmentAction(id: string, input: unknown) {
+  const result = await guarded("schedule", "EDIT", "/app/schedule", (companyId, session) =>
+    rescheduleAppointment(companyId, id, input, can(session.perms, "orders", "EDIT")),
+  );
+  if (result?.ok) {
+    revalidatePath("/app/orders");
+    revalidatePath("/app/orders/[id]", "page");
+    revalidatePath("/app/schedule/[id]", "page");
+  }
+  return result;
 }

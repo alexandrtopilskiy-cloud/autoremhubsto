@@ -285,7 +285,12 @@ function TabBar({ active, onMenu }: { active?: MenuLink; onMenu: () => void }) {
     }
     if (!activeHref || !activeLabel || !key) return;
     setTabs(() => {
-      const list = read<Tab[]>(STORE, []);
+      const saved = read<unknown>(STORE, []);
+      const list = Array.isArray(saved) ? saved.filter((tab): tab is Tab =>
+        tab && typeof tab.key === "string" && tab.key.startsWith("/app/") &&
+        typeof tab.href === "string" && tab.href.startsWith("/app/") &&
+        typeof tab.label === "string" && (!tab.doc || tab.doc === true),
+      ) : [];
       const i = list.findIndex((t) => t.key === key);
       const fallback = key.endsWith("/new") ? `${activeLabel}: новый` : activeLabel;
       const label = key === activeHref ? activeLabel : (tabTitles.get(pathname) ?? (i >= 0 ? list[i].label : fallback));

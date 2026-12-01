@@ -60,5 +60,5 @@ export async function authenticate(input: unknown) {
   }
   const m = user.memberships[0];
   if (!m) throw new UserError("У пользователя нет доступа ни к одной СТО");
-  return { userId: user.id, companyId: m.companyId };
+  return { userId: user.id, companyId: m.companyId, verifiedPasswordHash: user.passwordHash };
 }

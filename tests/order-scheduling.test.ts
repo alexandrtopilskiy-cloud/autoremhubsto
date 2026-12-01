@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { orderProgress } from "@/lib/order-progress";
 import { registerCompany } from "@/lib/services/accounts";
-import { bookExistingOrder, createWorkplace, updateAppointment } from "@/lib/services/appointments";
+import { bookExistingOrder, createWorkplace, updateAppointment, rescheduleAppointment } from "@/lib/services/appointments";
 import { addVehicle, createClient } from "@/lib/services/clients";
-import { ORDER_FILTERS, ORDER_SORTS, searchOrders } from "@/lib/services/lists";
+import { ORDER_FILTERS, ORDER_SORTS, searchOrders, findBookableOrders } from "@/lib/services/lists";
 import { createOrder, updateOrderHeader } from "@/lib/services/orders";
 import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
 import { parseListQuery } from "@/lib/list-query";
@@ -68,4 +68,30 @@ it("согласует фильтр статуса с границами вре�
   expect((await searchOrders(companyId, createdQuery, 180)).rows.map((row) => row.id)).toEqual([created.id]);
   const doneQuery = parseListQuery({ status: "DONE" }, options);
   expect((await searchOrders(companyId, doneQuery, 180)).rows.map((row) => row.id)).toEqual([done.id]);
+});
+
+it("показывает все незакрытые ЗН пары клиент и ТС и переносит ту же запись, проверяя коллизии и устаревшие данные", async () => {
+  const { companyId, workplaceId, clientId, vehicleId } = await fixture();
+  const data = { clientId, vehicleId };
+  const post = await createWorkplace(companyId, { name: "Пост 2" });
+  const slot = { workplaceId, bookingStart: "2026-12-01T10:00", bookingEnd: "2026-12-01T11:00" };
+  const order = await createOrder(companyId, data, slot);
+  const completed = await createOrder(companyId, data);
+  await prisma.workOrder.update({ where: { id: completed.id }, data: { status: "POSTED" } });
+  expect((await findBookableOrders(companyId, clientId, vehicleId)).map((row) => row.id)).toEqual([order.id]);
+  expect(await findBookableOrders(companyId, clientId, "another-car")).toEqual([]);
+  const appointment = await prisma.appointment.findUniqueOrThrow({ where: { orderId: order.id } });
+  await bookExistingOrder(companyId, order.id, { ...slot, workplaceId: post.id }, data);
+  const previous = { workplaceId: post.id, startAt: appointment.startAt.toISOString(), endAt: appointment.endAt.toISOString() };
+  const move = { workplaceId, startAt: "2026-12-01T06:45:00.000Z", endAt: "2026-12-01T08:15:00.000Z", previous };
+  await expect(rescheduleAppointment(companyId, appointment.id, move, false)).rejects.toThrow("Недостаточно прав");
+  await rescheduleAppointment(companyId, appointment.id, move, true);
+  expect(await prisma.appointment.findUnique({ where: { orderId: order.id } })).toMatchObject({
+    id: appointment.id, workplaceId, startAt: new Date(move.startAt), endAt: new Date(move.endAt),
+  });
+  await expect(rescheduleAppointment(companyId, appointment.id, move, true)).rejects.toThrow("уже изменилась");
+  await createOrder(companyId, data, { ...slot, workplaceId: post.id });
+  await expect(rescheduleAppointment(companyId, appointment.id, {
+    ...move, workplaceId: post.id, previous: { workplaceId, startAt: move.startAt, endAt: move.endAt },
+  }, true)).rejects.toThrow("уже занято");
 });

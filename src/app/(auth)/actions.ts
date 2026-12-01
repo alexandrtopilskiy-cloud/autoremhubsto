@@ -20,12 +20,12 @@ export async function registerAction(_: FormState, fd: FormData): Promise<FormSt
 }
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
-  let ids: { userId: string; companyId: string } | undefined;
+  let session: Awaited<ReturnType<typeof createSession>> | undefined;
   const res = await run(async () => {
-    ids = await authenticate(fields(fd));
+    const account = await authenticate(fields(fd));
+    session = await createSession(account.userId, account.companyId, account.verifiedPasswordHash);
   });
-  if (!ids) return res;
-  const s = await createSession(ids.userId, ids.companyId);
-  await setSessionCookie(s.token, s.expiresAt);
+  if (!session) return res;
+  await setSessionCookie(session.token, session.expiresAt);
   redirect("/app");
 }

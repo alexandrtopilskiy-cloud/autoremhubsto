@@ -6,7 +6,7 @@ import { wg } from "./work-group";
 import { createClient } from "@/lib/services/clients";
 import { addItemFromCatalog, addWorkFromCatalog, createOrder, getOrder } from "@/lib/services/orders";
 import { createOrganization, updateCompany } from "@/lib/services/settings";
-import { addMember, createEmployee, listMembers, removeMember, setMemberRole } from "@/lib/services/staff";
+import { addMember, changeMemberPassword, renameMemberAccount, createEmployee, listMembers, removeMember, setMemberRole } from "@/lib/services/staff";
 import { NotFoundError, UserError } from "@/lib/errors";
 
 async function setup() {
@@ -26,6 +26,27 @@ describe("настройки", () => {
 });
 
 describe("пользователи и роли", () => {
+  it("исправляет имя аккаунта, меняет пароль и завершает прежние сессии", async () => {
+    const { a, b, ownerA, ownerB } = await setup();
+    const email = "manager@example.test";
+    const member = await addMember(a, { email, name: "Test", password: "password3", role: "MANAGER" });
+    const oldLogin = await authenticate({ email, password: "password3" });
+    const { token } = await createSession(member.userId, a);
+    await expect(renameMemberAccount(b, ownerB, member.id, "Чужой пользователь")).rejects.toThrow("не найден");
+    await renameMemberAccount(a, ownerA, member.id, "Иванов Иван Иванович");
+    expect(await resolveSession(token)).toMatchObject({ userName: "Иванов Иван Иванович" });
+    const values = { password: "password4", confirmPassword: "password4" };
+    await expect(changeMemberPassword(a, member.userId, member.id, values)).rejects.toThrow("Текущий пароль");
+    await expect(changeMemberPassword(a, ownerA, member.id, { ...values, confirmPassword: "wrong" })).rejects.toThrow("Пароли не совпадают");
+    await changeMemberPassword(a, ownerA, member.id, values);
+    expect(await resolveSession(token)).toBeNull();
+    await expect(createSession(oldLogin.userId, oldLogin.companyId, oldLogin.verifiedPasswordHash)).rejects.toThrow("Неверный email или пароль");
+    await expect(authenticate({ email, password: "password3" })).rejects.toThrow("Неверный email или пароль");
+    expect(await authenticate({ email, password: values.password })).toMatchObject({ userId: member.userId, companyId: a });
+    await addMember(b, { email, name: "Иванов Иван Иванович", role: "MANAGER" });
+    await expect(changeMemberPassword(a, ownerA, member.id, values)).rejects.toThrow("нескольким СТО");
+  });
+
   it("добавление, смена роли, отзыв доступа завершает сессии", async () => {
     const { a, b, ownerA } = await setup();
     await expect(addMember(a, { email: "m@x.ru", name: "Михаил", role: "MANAGER" })).rejects.toThrow("пароль");

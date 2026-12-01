@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { UserError } from "../errors";
 import { ownClient } from "../tenant";
+import { formatDate, orderNo, vehicleTitle } from "../format";
+import { ORDER_PROGRESS, orderProgress } from "../order-progress";
 import { totalsOf } from "./orders";
 
 export const CLIENT_STAT_COLUMNS = {
@@ -26,6 +28,14 @@ export type ClientStatColumn = keyof typeof CLIENT_STAT_COLUMNS;
 const columns = Object.keys(CLIENT_STAT_COLUMNS) as ClientStatColumn[];
 const defaults: ClientStatColumn[] = ["order", "started", "closed", "works", "items", "total", "discount"];
 const perPage = 50;
+export const STAT_MONEY = ["works", "items", "total", "discount", "paid", "due"] as const;
+const emptySums = () => ({ works: 0, items: 0, total: 0, discount: 0, paid: 0, due: 0 });
+
+export function statisticsFilters(params: Record<string, string | string[] | undefined>) {
+  const first = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] ?? "" : value ?? "";
+  const vehicle = params.vehicle;
+  return { from: first(params.from), to: first(params.to), vehicleIds: [...new Set(typeof vehicle === "string" ? [vehicle] : vehicle ?? [])] };
+}
 const oneDay = 86400000;
 
 const timeZone = new Intl.DateTimeFormat("en", { timeZone: "Europe/Moscow", timeZoneName: "longOffset" });
@@ -64,27 +74,25 @@ export async function saveClientStatColumns(companyId: string, userId: string, i
 }
 
 export async function clientStatistics(companyId: string, clientId: string, filter: {
-  from: string; to: string; vehicleIds: string[]; page: number;
+  from: string; to: string; vehicleIds: string[]; page?: number;
 }) {
-  await ownClient(prisma, companyId, clientId);
+  const client = await ownClient(prisma, companyId, clientId);
   const start = filter.from ? calendarDay(filter.from) : null;
   const end = filter.to ? calendarDay(filter.to, true) : null;
   let error: string | undefined;
   if ((filter.from && !start) || (filter.to && !end)) error = "Проверьте даты периода";
   else if (start && end && start >= end) error = "Дата окончания периода должна быть не раньше даты начала";
-  if (error) return { rows: [], total: 0, page: 1, pages: 1, error };
+  if (error) return { client, rows: [], sums: emptySums(), total: 0, page: 1, pages: 1, error };
 
   const where: Prisma.WorkOrderWhereInput = { companyId, clientId };
   if (start || end) where.acceptedAt = { gte: start ?? undefined, lt: end ?? undefined };
   if (filter.vehicleIds.length) where.vehicleId = { in: filter.vehicleIds };
-  const total = await prisma.workOrder.count({ where });
-  const pages = Math.max(1, Math.ceil(total / perPage));
-  const page = Math.min(pages, Math.max(1, filter.page));
   const orders = await prisma.workOrder.findMany({
     where,
     orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
-    skip: (page - 1) * perPage, take: perPage,
-    include: {
+    select: {
+      id: true, number: true, numberPrefix: true, acceptedAt: true, closedAt: true, status: true,
+      mileage: true, reason: true, comment: true,
       vehicle: { select: { make: true, model: true, year: true, plate: true } },
       manager: { select: { name: true } },
       appointment: { select: { startAt: true, endAt: true, stage: true } },
@@ -99,5 +107,30 @@ export async function clientStatistics(companyId: string, clientId: string, filt
     const grossItems = items.reduce((sum, item) => sum + Math.round(Number(item.qty) * item.price), 0);
     return { ...order, totals, discount: grossWorks + grossItems - totals.total };
   });
-  return { rows, total, page, pages, error };
+  const sums = emptySums();
+  for (const row of rows) {
+    for (const key of STAT_MONEY) sums[key] += key === "discount" ? row.discount : row.totals[key];
+  }
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / perPage));
+  const page = Math.min(pages, Math.max(1, filter.page ?? 1));
+  return { client, rows: filter.page === undefined ? rows : rows.slice((page - 1) * perPage, page * perPage), sums, total, page, pages, error };
+}
+
+
+type StatisticsRow = Awaited<ReturnType<typeof clientStatistics>>["rows"][number];
+
+export function statisticCells(order: StatisticsRow, now: Date): Record<ClientStatColumn, string | number | null> {
+  return {
+    order: orderNo(order.number, order.numberPrefix), started: formatDate(order.acceptedAt), closed: formatDate(order.closedAt),
+    works: order.totals.works, items: order.totals.items, total: order.totals.total, discount: order.discount,
+    vehicle: order.vehicle ? vehicleTitle(order.vehicle) : null, status: ORDER_PROGRESS[orderProgress(order, now)],
+    paid: order.totals.paid, due: order.totals.due, mileage: order.mileage, manager: order.manager?.name ?? null,
+    reason: order.reason, comment: order.comment,
+  };
+}
+
+export function statisticTotals(columns: ClientStatColumn[], sums: ReturnType<typeof emptySums>) {
+  const labelColumn = columns.find((key) => !(key in sums));
+  return columns.map((key) => key in sums ? sums[key as keyof typeof sums] : key === labelColumn ? "ИТОГО" : null);
 }

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { can } from "@/lib/permissions";
 import { ActionForm, Submit } from "@/components/form";
 import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
@@ -7,7 +9,7 @@ import { requireSession } from "@/lib/auth";
 import { previewHref, previewId } from "@/lib/list-query";
 import { ROLES, roleLabel } from "@/lib/roles";
 import { listAllEmployees, listMembers, listRoles } from "@/lib/services/staff";
-import { addMemberAction, linkMemberEmployeeAction, removeMemberAction, setMemberRoleAction } from "../../manage-actions";
+import { addMemberAction, changeMemberPasswordAction, renameMemberAccountAction, linkMemberEmployeeAction, removeMemberAction, setMemberRoleAction } from "../../manage-actions";
 
 const builtIn = ROLES.filter((r) => r.value !== "OWNER");
 
@@ -16,6 +18,8 @@ const PATH = "/app/settings/users";
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const s = await requireSession();
+  if (!can(s.perms, "settings")) notFound();
+  const canEdit = !s.cloudReadOnly && can(s.perms, "settings", "EDIT");
   const sp = await searchParams;
   const preview = previewId(sp);
   const [members, roles, managers] = await Promise.all([listMembers(s.companyId), listRoles(s.companyId), listAllEmployees(s.companyId, "MANAGER")]);
@@ -33,11 +37,28 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             if (!m) return <PreviewHint what="пользователя" />;
             const locked = m.role === "OWNER" || m.userId === s.userId;
             const emp = linked(m.userId);
+            const own = m.userId === s.userId;
+            const canEditAccount = canEdit && (own || (m.role !== "OWNER" && m.user._count.memberships === 1 && (m.role !== "ADMIN" || s.role === "OWNER")));
             return (
               <>
                 <PreviewTitle title={m.user.name} sub={m.user.email} href={emp ? `/app/staff/${emp.id}` : undefined} open="Открыть карточку сотрудника" />
                 <PreviewRow label="Роль">{m.customRole?.name ?? roleLabel(m.role)}</PreviewRow>
                 <PreviewRow label="Сотрудник">{emp?.name ?? "не указан"}</PreviewRow>
+                {canEditAccount && <div key={m.id} className="mt-3 space-y-3">
+                  <ActionForm action={renameMemberAccountAction.bind(null, m.id)} className="flex flex-wrap items-end gap-2">
+                    <Field label="ФИО аккаунта"><Input name="name" defaultValue={m.user.name} minLength={2} maxLength={160} required /></Field>
+                    <Submit variant="ghost">Сохранить ФИО</Submit>
+                  </ActionForm>
+                  <details className="rounded border border-slate-200 p-2 text-sm">
+                    <summary className="cursor-pointer font-medium">Сменить пароль</summary>
+                    <ActionForm action={changeMemberPasswordAction.bind(null, m.id)} reset className="mt-2 space-y-2" successMessage="Пароль изменён">
+                      {own && <Field label="Текущий пароль"><Input name="currentPassword" type="password" autoComplete="current-password" required /></Field>}
+                      <Field label="Новый пароль"><Input name="password" type="password" autoComplete="new-password" minLength={8} required /></Field>
+                      <Field label="Подтверждение пароля"><Input name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required /></Field>
+                      <Submit>Сохранить пароль</Submit>
+                    </ActionForm>
+                  </details>
+                </div>}
                 <div className="mt-3 flex flex-col gap-3">
                   <ActionForm key={emp?.id ?? ""} action={linkMemberEmployeeAction.bind(null, m.id)} className="flex flex-wrap items-center gap-2">
                     <Select name="employeeId" defaultValue={emp?.id ?? ""} aria-label="Сотрудник" className="w-56">
@@ -77,7 +98,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             <table className="mb-4 w-full text-sm">
               <thead>
                 <tr className="border-b">
-                  <th className={th}>Имя</th>
+                  <th className={th}>ФИО</th>
                   <th className={th}>Email</th>
                   <th className={th}>Роль</th>
                   <th className={th}>Сотрудник</th>
@@ -99,7 +120,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           }
         />
         <ActionForm action={addMemberAction} reset className="flex flex-wrap items-end gap-3">
-          <Field label="Имя">
+          <Field label="ФИО">
             <Input name="name" required />
           </Field>
           <Field label="Email">
