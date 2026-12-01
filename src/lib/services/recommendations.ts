@@ -52,7 +52,7 @@ export async function recommendationOrderChoices(companyId: string, documentId: 
     where: { companyId, vehicleId: document.vehicleId, status: "DRAFT" },
     select: {
       id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, reason: true,
-      appointment: { select: { startAt: true, endAt: true, stage: true } },
+      appointments: { select: { startAt: true, endAt: true, stage: true } },
     },
     orderBy: [{ acceptedAt: "desc" }, { number: "desc" }, { id: "asc" }],
   });

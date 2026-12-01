@@ -21,6 +21,7 @@ export function ExistingOrderPicker({ clients, workplaces, slot }: {
   const request = useRef(0);
   const vehicles = clients.flatMap((owner) => owner.vehicles.map((car) => ({ ...car, owner })));
   const orders = options?.orders ?? [];
+  const selectedOrder = orders.find((order) => order.id === orderId);
   function select(owner?: Client, car?: Choice) {
     setClient(owner);
     setVehicle(car);
@@ -62,7 +63,7 @@ export function ExistingOrderPicker({ clients, workplaces, slot }: {
       </Select>
     </Field>
     {options?.error && <p role="alert" className="text-sm text-red-700">{options.error}</p>}
-    {orders.find((order) => order.id === orderId)?.booked && <p className="text-sm text-slate-600">Существующая запись этого ЗН будет перенесена.</p>}
+    {Boolean(selectedOrder?.bookingCount) && <p className="text-sm text-slate-600">К этому ЗН будет добавлена ещё одна запись.</p>}
     <OrderBookingFields workplaces={workplaces} defaults={slot} />
     {orderId && <Submit>Записать выбранный заказ-наряд</Submit>}
   </ActionForm>;

@@ -33,6 +33,7 @@ import {
   requestPartAction,
   unpostAction,
   updateHeaderAction,
+  saveOrderAppointmentAction,
 } from "../actions";
 import { DictList } from "@/components/dict-list";
 import { DocToolbar } from "@/components/doc-toolbar";
@@ -103,14 +104,13 @@ export default async function OrderPage({
   const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
   const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
-  const appointment = o.appointment?.stage === "CANCELLED" ? null : o.appointment;
+  const bookingCreatable = linesEditable && can(s.perms, "schedule", "CREATE");
+  const appointments = o.appointments.filter(({ stage }) => stage !== "CANCELLED");
   const [workplaces, odometers, offset] = await Promise.all([
-    tab === "info" && bookingEditable ? listWorkplaces(s.companyId) : [],
+    tab === "info" && (bookingEditable || bookingCreatable) ? listWorkplaces(s.companyId) : [],
     latestVehicleMileages(s.companyId, tab === "info" ? o.client.vehicles.map((v) => v.id) : [], { orderId: o.id, acceptedAt: o.acceptedAt }),
-    tab === "info" && appointment ? getCompany(s.companyId).then((company) => company.utcOffset) : 0,
+    tab === "info" && appointments.length ? getCompany(s.companyId).then((company) => company.utcOffset) : 0,
   ]);
-  const bookingWorkplaces = appointment && !workplaces.some((post) => post.id === appointment.workplaceId)
-    ? [...workplaces, appointment.workplace] : workplaces;
   const timeInput = (instant: Date) => `${localDate(instant, offset)}T${localTime(instant, offset)}`;
   const canCreateLine = linesEditable && can(s.perms, "catalog", "CREATE");
   const productIds = o.items.flatMap((line) => line.productId ? [line.productId] : []);
@@ -138,7 +138,7 @@ export default async function OrderPage({
         }
       >
         {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}{" "}
-        <OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={now} />
+        <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
       <nav className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200">
@@ -232,12 +232,6 @@ export default async function OrderPage({
                   id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
                 }))} />
             </Card>
-            <Card title="Запись" actions={appointment && can(s.perms, "schedule", "VIEW") &&
-              <Link href={`/app/schedule/${appointment.id}`} className="text-sm text-blue-700 hover:underline">Открыть в календаре</Link>}>
-              <OrderBookingFields key={`${appointment?.startAt.valueOf()}:${appointment?.endAt.valueOf()}:${appointment?.workplaceId}`}
-                workplaces={bookingWorkplaces} disabled={!bookingEditable}
-                defaults={appointment ? { start: timeInput(appointment.startAt), end: timeInput(appointment.endAt), workplaceId: appointment.workplaceId } : undefined} />
-            </Card>
             <Card title="Обращение">
               <div className="flex flex-wrap items-end gap-3">
                 <Field label="Ответственный">
@@ -258,6 +252,38 @@ export default async function OrderPage({
               </div>
             </Card>
           </ActionForm>
+          <Card title="Записи на ремонт">
+            <div className="space-y-4">
+              {!appointments.length && <p className="text-sm text-slate-500">Записей пока нет.</p>}
+              {appointments.map((appointment, index) => {
+                const defaults = { start: timeInput(appointment.startAt), end: timeInput(appointment.endAt), workplaceId: appointment.workplaceId };
+                const posts = workplaces.some(({ id }) => id === appointment.workplaceId) ? workplaces : [...workplaces, appointment.workplace];
+                return <section key={appointment.id} className="space-y-2 border-b border-slate-200 pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">Запись {index + 1}</h3>
+                    {can(s.perms, "schedule", "VIEW") &&
+                      <Link href={`/app/schedule/${appointment.id}`} className="text-sm text-blue-700 hover:underline">Открыть в календаре</Link>}
+                  </div>
+                  {bookingEditable ? (
+                    <ActionForm action={saveOrderAppointmentAction.bind(null, o.id, appointment.id)}
+                      className="space-y-2" successMessage="Запись сохранена">
+                      <OrderBookingFields key={`${defaults.start}:${defaults.end}:${defaults.workplaceId}`} workplaces={posts} defaults={defaults} />
+                      <Submit variant="ghost">Сохранить запись</Submit>
+                    </ActionForm>
+                  ) : <OrderBookingFields workplaces={posts} defaults={defaults} disabled />}
+                </section>;
+              })}
+              {bookingCreatable && (o.vehicleId ? (
+                <details key={appointments.map(({ id }) => id).join(":")}>
+                  <summary className="w-fit cursor-pointer text-sm font-medium text-blue-700">Добавить запись</summary>
+                  <ActionForm action={saveOrderAppointmentAction.bind(null, o.id, null)} className="mt-3 space-y-3">
+                    <OrderBookingFields workplaces={workplaces} />
+                    <Submit>Добавить в расписание</Submit>
+                  </ActionForm>
+                </details>
+              ) : <p className="text-sm text-slate-600">Сохраните автомобиль в заказ-наряде, чтобы добавить запись.</p>)}
+            </div>
+          </Card>
         </>
       )}
 
@@ -588,7 +614,7 @@ export default async function OrderPage({
                       <td className={td}>{x.vehicle ? vehicleTitle(x.vehicle) : ""}</td>
                       <td className={td}>{x.reason}</td>
                       <td className={td}>
-                        <OrderProgressBadge source={{ status: x.status, appointment: x.appointment }} renderedAt={now} />
+                        <OrderProgressBadge source={{ status: x.status, appointments: x.appointments }} renderedAt={now} />
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{formatRub(x.totals.total)}</td>
                       <td className={`${td} text-right whitespace-nowrap ${x.totals.due > 0 ? "text-red-600" : ""}`}>

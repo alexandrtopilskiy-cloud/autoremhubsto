@@ -27,7 +27,7 @@ async function Preview({ companyId, id, query }: { companyId: string; id: string
   return (
     <>
       <PreviewHead title={`${orderNo(o.number, o.numberPrefix)} от ${formatDate(o.acceptedAt)}`} href={`/app/orders/${o.id}`} close={listHref(PATH, query, { preview: "" })} />
-      <PreviewRow label="Статус"><OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={Date.now()} /></PreviewRow>
+      <PreviewRow label="Статус"><OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={Date.now()} /></PreviewRow>
       <PreviewRow label="Клиент">
         <Link href={`/app/clients/${o.clientId}`} className="text-blue-600 hover:underline">
           {o.client.name}
@@ -158,7 +158,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       <td className={td}>{o.client.name}</td>
                       <td className={td}>{o.vehicle ? vehicleTitle(o.vehicle) : ""}</td>
                       <td className={td}>
-                        <OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={now.valueOf()} />
+                        <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now.valueOf()} />
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{formatRub(o.totals.total)}</td>
                       <td className={`${td} text-right whitespace-nowrap ${o.totals.due > 0 ? "text-red-600" : ""}`}>

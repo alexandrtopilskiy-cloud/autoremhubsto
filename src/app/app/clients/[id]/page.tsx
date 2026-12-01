@@ -255,7 +255,7 @@ export default async function ClientPage({
                     </td>
                     <td className={td}>{formatDate(o.acceptedAt)}</td>
                     <td className={td}>{o.vehicle ? vehicleTitle(o.vehicle) : ""}</td>
-                    <td className={td}><OrderProgressBadge source={{ status: o.status, appointment: o.appointment }} renderedAt={Date.now()} /></td>
+                    <td className={td}><OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={Date.now()} /></td>
                   </tr>
                 ))}
                 {client.workOrders.length === 0 && (

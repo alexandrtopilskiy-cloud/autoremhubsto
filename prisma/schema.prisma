@@ -574,7 +574,7 @@ model WorkOrder {
   works           WorkOrderWork[]
   items           WorkOrderItem[]
   payments        Payment[]
-  appointment     Appointment?
+  appointments    Appointment[]
   estimate        Estimate?
   recommendations Recommendation[] @relation("RecommendationSource")
   partsRequests   PartsRequest[]
@@ -832,13 +832,14 @@ model Appointment {
   amount       Int              @default(0) // ориентировочная сумма, коп.
   masterId     String?
   master       Employee?        @relation(fields: [masterId], references: [id], onDelete: SetNull)
-  orderId      String?          @unique
+  orderId      String?
   order        WorkOrder?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
   createdAt    DateTime         @default(now())
 
   @@index([companyId, startAt])
   @@index([workplaceId, startAt])
   @@index([clientId])
+  @@index([orderId])
 }
 
 // Файл или фото к документу. Хранится в базе (до 10 МБ), выдаётся через /app/files/[id] с проверкой компании.

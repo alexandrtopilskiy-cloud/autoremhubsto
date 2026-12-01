@@ -29,6 +29,7 @@ import {
 import { cancelRequest, issueRequest, removeRequestLine, requestPart } from "@/lib/services/parts-requests";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
+import { bookExistingOrder, updateOrderAppointment } from "@/lib/services/appointments";
 import { readBookingFields } from "@/lib/services/order-booking";
 
 export async function createOrderAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -37,10 +38,16 @@ export async function createOrderAction(_: FormState, fd: FormData): Promise<For
   const res = await run(async () => {
     assertCan(s.perms, "orders", "CREATE");
     const data = fields(fd);
+    if (!data.clientId) throw new UserError("Выберите клиента");
     if (!data.vehicleId) throw new UserError("Выберите автомобиль");
-    const booking = readBookingFields(data);
-    if (booking && Object.values(booking).some(Boolean)) assertCan(s.perms, "schedule", "CREATE");
-    id = (await createOrder(s.companyId, data, booking)).id;
+    const starts = fd.getAll("bookingStart");
+    const ends = fd.getAll("bookingEnd");
+    const workplaces = fd.getAll("workplaceId");
+    const bookings = starts.map((value, index) => ({
+      bookingStart: String(value), bookingEnd: String(ends[index] ?? ""), workplaceId: String(workplaces[index] ?? ""),
+    })).filter(({ bookingStart, bookingEnd, workplaceId }) => bookingStart || bookingEnd || workplaceId);
+    if (bookings.length) assertCan(s.perms, "schedule", "CREATE");
+    id = (await createOrder(s.companyId, data, bookings)).id;
   });
   if (!id) return res;
   revalidatePath("/app/schedule");
@@ -58,13 +65,24 @@ async function onOrder(
 }
 
 export async function updateHeaderAction(orderId: string, _: FormState, fd: FormData) {
-  const res = await onOrder(orderId, async (c, s) => {
-    const data = fields(fd);
-    const booking = readBookingFields(data);
-    if (booking) assertCan(s.perms, "schedule", "EDIT");
-    return updateOrderHeader(c, orderId, data, booking);
-  });
+  const res = await onOrder(orderId, (c) => updateOrderHeader(c, orderId, fields(fd)));
   if (res?.ok) revalidatePath("/app/schedule");
+  return res;
+}
+
+export async function saveOrderAppointmentAction(orderId: string, appointmentId: string | null, _: FormState, fd: FormData) {
+  const res = await onOrder(orderId, async (companyId, session) => {
+    assertCan(session.perms, "schedule", appointmentId ? "EDIT" : "CREATE");
+    const booking = readBookingFields(fields(fd));
+    if (!booking) throw new UserError("Укажите начало, окончание записи и пост");
+    if (appointmentId) return updateOrderAppointment(companyId, orderId, appointmentId, booking);
+    return bookExistingOrder(companyId, orderId, booking);
+  });
+  if (res?.ok) {
+    revalidatePath("/app/orders");
+    revalidatePath("/app/schedule");
+    if (appointmentId) revalidatePath(`/app/schedule/${appointmentId}`);
+  }
   return res;
 }
 
