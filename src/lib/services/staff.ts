@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { hashPassword } from "../auth-core";
+import { hashPassword, verifyPassword } from "../auth-core";
 import { NotFoundError, UserError } from "../errors";
 import { parsePermissions, PRESETS } from "../permissions";
 import { ownEmployee } from "../tenant";
@@ -108,7 +108,7 @@ async function resolveRole(db: Prisma.TransactionClient | typeof prisma, company
 export function listMembers(companyId: string) {
   return prisma.membership.findMany({
     where: { companyId },
-    include: { user: { select: { id: true, name: true, email: true } }, customRole: true },
+    include: { user: { select: { id: true, name: true, email: true, _count: { select: { memberships: true } } } }, customRole: true },
     orderBy: { createdAt: "asc" },
   });
 }
@@ -125,7 +125,7 @@ export async function addMember(companyId: string, input: unknown) {
     if (!user) {
       if (!data.password || data.password.length < 8) throw new UserError("Задайте пароль не короче 8 символов");
       user = await tx.user.create({
-        data: { email: data.email, name: data.name, passwordHash: await hashPassword(data.password) },
+        data: { email: data.email, name: data.name, passwordHash: await hashPassword(newPassword.parse(data.password)) },
       });
     }
     const exists = await tx.membership.findUnique({ where: { userId_companyId: { userId: user.id, companyId } } });
@@ -140,6 +140,49 @@ async function ownMembership(companyId: string, id: string, actorUserId: string)
   if (m.userId === actorUserId) throw new UserError("Нельзя менять собственный доступ");
   if (m.role === "OWNER") throw new UserError("Доступ владельца менять нельзя");
   return m;
+}
+
+const newPassword = z.string().min(8, "Пароль не короче 8 символов")
+  .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Пароль должен занимать не более 72 байт");
+
+async function editableAccount(tx: Prisma.TransactionClient, companyId: string, membershipId: string, actorUserId: string) {
+  const member = await tx.membership.findFirst({
+    where: { id: membershipId, companyId },
+    include: { user: { select: { id: true, passwordHash: true, _count: { select: { memberships: true } } } } },
+  });
+  if (!member) throw new UserError("Пользователь не найден");
+  if (member.userId !== actorUserId) {
+    if (member.role === "OWNER") throw new UserError("Владелец меняет данные своего аккаунта самостоятельно");
+    if (member.user._count.memberships > 1) throw new UserError("Пользователь с доступом к нескольким СТО меняет данные своего аккаунта самостоятельно");
+    const actor = await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } } });
+    if (member.role === "ADMIN" && actor?.role !== "OWNER") throw new UserError("Данные администратора может изменить владелец СТО");
+  }
+  return member;
+}
+
+export async function renameMemberAccount(companyId: string, actorId: string, membershipId: string, input: unknown) {
+  const name = memberSchema.shape.name.max(160, "ФИО не длиннее 160 символов").parse(input);
+  await prisma.$transaction(async (tx) => {
+    const member = await editableAccount(tx, companyId, membershipId, actorId);
+    await tx.user.update({ where: { id: member.userId }, data: { name } });
+  });
+}
+
+export async function changeMemberPassword(companyId: string, actorId: string, membershipId: string, input: unknown) {
+  const data = z.object({ password: newPassword, confirmPassword: z.string(), currentPassword: z.string().optional() })
+    .refine((value) => value.password === value.confirmPassword, "Пароли не совпадают").parse(input);
+  const passwordHash = await hashPassword(data.password);
+  await prisma.$transaction(async (tx) => {
+    const member = await editableAccount(tx, companyId, membershipId, actorId);
+    if (member.userId === actorId && (!data.currentPassword || !await verifyPassword(data.currentPassword, member.user.passwordHash))) {
+      throw new UserError("Текущий пароль введён неверно");
+    }
+    const updated = await tx.user.updateMany({
+      where: { id: member.userId, passwordHash: member.user.passwordHash }, data: { passwordHash },
+    });
+    if (!updated.count) throw new UserError("Пароль уже изменился. Обновите страницу");
+    await tx.session.deleteMany({ where: { userId: member.userId } });
+  });
 }
 
 export async function setMemberRole(companyId: string, actorUserId: string, id: string, role: unknown) {

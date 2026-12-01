@@ -154,10 +154,44 @@ export async function setAppointmentStage(companyId: string, id: string, stage: 
   });
 }
 
-export async function bookExistingOrder(companyId: string, orderId: string, booking: BookingFields) {
+export async function bookExistingOrder(companyId: string, orderId: string, booking: BookingFields, selection?: { clientId: string; vehicleId: string }) {
   return prisma.$transaction(async (tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
-    await saveOrderBooking(tx, order, booking, true);
+    if (selection && (order.clientId !== selection.clientId || order.vehicleId !== selection.vehicleId)) {
+      throw new UserError("Заказ-наряд относится к другому клиенту или автомобилю");
+    }
+    if (!booking.bookingStart || !booking.bookingEnd || !booking.workplaceId) throw new UserError("Укажите начало, окончание записи и пост");
+    await saveOrderBooking(tx, order, booking, !selection);
+  });
+}
+
+const rescheduleSchema = z.object({
+  workplaceId: z.string().min(1),
+  startAt: z.string().datetime(),
+  endAt: z.string().datetime(),
+  previous: z.object({ workplaceId: z.string(), startAt: z.string().datetime(), endAt: z.string().datetime() }),
+});
+
+export async function rescheduleAppointment(companyId: string, id: string, input: unknown, canEditOrders: boolean) {
+  const data = rescheduleSchema.parse(input);
+  return prisma.$transaction(async (tx) => {
+    const existing = await ownAppointment(tx, companyId, id);
+    if (existing.orderId) {
+      if (!canEditOrders) throw new UserError("Недостаточно прав для изменения записи заказ-наряда");
+      await lockEditableOrder(tx, companyId, existing.orderId);
+    }
+    await lockSchedule(tx, companyId);
+    const current = await ownAppointment(tx, companyId, id);
+    if (current.orderId !== existing.orderId || current.workplaceId !== data.previous.workplaceId ||
+      current.startAt.toISOString() !== data.previous.startAt || current.endAt.toISOString() !== data.previous.endAt) {
+      throw new UserError("Запись уже изменилась. Обновите календарь");
+    }
+    if (current.stage === "DONE" || current.stage === "CANCELLED") throw new UserError("Эту запись нельзя переместить");
+    const startAt = new Date(data.startAt);
+    const endAt = new Date(data.endAt);
+    if (!await tx.workplace.findFirst({ where: { id: data.workplaceId, companyId, active: true } })) throw new UserError("Этот пост недоступен");
+    await checkBookingSlot(tx, companyId, data.workplaceId, startAt, endAt, id);
+    return tx.appointment.update({ where: { id }, data: { workplaceId: data.workplaceId, startAt, endAt } });
   });
 }
 
@@ -178,7 +212,7 @@ export function listAppointments(companyId: string, from: Date, to: Date, f: { w
       ...(f.workplaceId ? { workplaceId: f.workplaceId } : {}),
       ...(f.stage ? { stage: f.stage } : {}),
     },
-    include: { workplace: true, client: true, vehicle: true, master: true, order: { select: { id: true, number: true, numberPrefix: true } } },
+    include: { workplace: true, client: true, vehicle: true, master: true, order: { select: { id: true, number: true, numberPrefix: true, status: true } } },
     orderBy: { startAt: "asc" },
   });
 }

@@ -20,6 +20,8 @@ import {
 } from "@/lib/time";
 import { ScheduleTabs } from "./tabs";
 import { LiveForm } from "@/components/busy";
+import { can } from "@/lib/permissions";
+import { CalendarDrag } from "./calendar-drag";
 
 const SLOT = 30; // минут в строке сетки
 const ROW_PX = 40;
@@ -203,7 +205,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         </Card>
       ) : (
         <Card>
-          <div className="overflow-x-auto">
+          <CalendarDrag dayStart={workday(date).start.valueOf()} dayEnd={workday(date).end.valueOf()} pixelsPerMinute={ROW_PX / SLOT}>
             <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `56px repeat(${workplaces.length}, minmax(160px, 1fr))` }}>
               <div />
               {workplaces.map((w) => (
@@ -219,13 +221,16 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                 ))}
               </div>
               {workplaces.map((w) => (
-                <div key={w.id} className="relative border-l" style={{ height: Math.ceil(workMinutes / SLOT) * ROW_PX }}>
+                <div key={w.id} data-schedule-post={w.id} className="relative border-l" style={{ height: Math.ceil(workMinutes / SLOT) * ROW_PX }}>
                   {Array.from({ length: Math.ceil(workMinutes / SLOT) }, (_, i) => {
                     const start = company.dayStart + i * SLOT;
+                    const end = Math.min(start + 60, company.dayEnd);
+                    const slot = new URLSearchParams({ date, workplaceId: w.id, start: minutesToTime(start), end: minutesToTime(end % 1440) });
+                    if (end === 1440) slot.set("endDate", addDays(date, 1));
                     return (
                       <Link
                         key={i}
-                        href={`/app/schedule/new?date=${date}&workplaceId=${w.id}&start=${minutesToTime(start)}&end=${minutesToTime(Math.min(start + 60, company.dayEnd))}`}
+                        href={`/app/schedule/new?${slot}`}
                         className="block border-b border-dashed border-slate-100 hover:bg-blue-50"
                         style={{ height: ROW_PX }}
                         title={`Записать на ${minutesToTime(start)}`}
@@ -239,13 +244,22 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                       const top = Math.max(0, (a.startAt.valueOf() - day.start.valueOf()) / 60_000);
                       const bottom = Math.min(workMinutes, (a.endAt.valueOf() - day.start.valueOf()) / 60_000);
                       if (bottom <= 0 || top >= workMinutes) return null;
+                      const editable = !s.cloudReadOnly && can(s.perms, "schedule", "EDIT") && a.stage !== "DONE" &&
+                        (!a.order || a.order.status !== "POSTED" && can(s.perms, "orders", "EDIT"));
                       return (
                         <Link
                           key={a.id}
                           href={`/app/schedule/${a.id}`}
-                          className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${appointmentStage(a.stage).color}`}
+                          data-movable-appointment={editable ? a.id : undefined}
+                          data-workplace={a.workplaceId} data-start={a.startAt.valueOf()} data-end={a.endAt.valueOf()}
+                          draggable={editable ? false : undefined}
+                          className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${appointmentStage(a.stage).color} ${editable ? "touch-none cursor-grab select-none active:cursor-grabbing" : ""}`}
                           style={{ top: (top / SLOT) * ROW_PX + 1, height: Math.max(18, ((bottom - top) / SLOT) * ROW_PX - 2) }}
                         >
+                          {editable && a.startAt >= day.start && <span aria-hidden data-resize="start" title="Изменить время начала"
+                            className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize hover:bg-black/15" />}
+                          {editable && a.endAt <= day.end && <span aria-hidden data-resize="end" title="Изменить время окончания"
+                            className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize hover:bg-black/15" />}
                           <b>
                             {localTime(a.startAt, tz)}–{localTime(a.endAt, tz)}
                           </b>{" "}
@@ -270,7 +284,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                 );
               })}
             </div>
-          </div>
+          </CalendarDrag>
         </Card>
       )}
     </div>

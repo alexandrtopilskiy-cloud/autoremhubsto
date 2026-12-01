@@ -23,6 +23,8 @@ import {
 import { createOrganization, updateCompany, updateOrganization } from "@/lib/services/settings";
 import {
   addMember,
+  changeMemberPassword,
+  renameMemberAccount,
   createEmployee,
   createRole,
   linkMemberEmployee,
@@ -113,6 +115,14 @@ export async function updateEmployeeAction(id: string, _: FormState, fd: FormDat
 export async function addMemberAction(_: FormState, fd: FormData) {
   return manage("settings", "CREATE", USERS, (c) => addMember(c, fields(fd)));
 }
+export async function renameMemberAccountAction(id: string, _: FormState, fd: FormData) {
+  return manage("settings", "EDIT", USERS, (c, u) => renameMemberAccount(c, u, id, fd.get("name")));
+}
+
+export async function changeMemberPasswordAction(id: string, _: FormState, fd: FormData) {
+  return manage("settings", "EDIT", USERS, (c, u) => changeMemberPassword(c, u, id, fields(fd)));
+}
+
 export async function setMemberRoleAction(id: string, _: FormState, fd: FormData) {
   return manage("settings", "EDIT", USERS, (c, u) => setMemberRole(c, u, id, fd.get("role")));
 }

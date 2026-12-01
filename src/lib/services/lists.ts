@@ -438,14 +438,11 @@ export async function searchEverywhere(
 }
 
 /** Draft orders with a vehicle and no active booking can be picked from an empty slot. */
-export async function findBookableOrders(companyId: string, query = "") {
-  const search = query.trim().slice(0, 200);
+export function findBookableOrders(companyId: string, clientId: string, vehicleId: string) {
   return prisma.workOrder.findMany({
-    where: { companyId, vehicleId: { not: null }, ...orderProgressWhere("CREATED", new Date()),
-      ...(search ? { AND: await orderSearchTerms(companyId, search) } : {}) },
-    select: { id: true, number: true, numberPrefix: true, client: { select: { name: true } },
-      vehicle: { select: { make: true, model: true, plate: true, year: true } } },
+    where: { companyId, clientId, vehicleId, status: "DRAFT" },
+    select: { id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, reason: true,
+      appointment: { select: { startAt: true, endAt: true, stage: true } } },
     orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
-    take: 50,
   });
 }

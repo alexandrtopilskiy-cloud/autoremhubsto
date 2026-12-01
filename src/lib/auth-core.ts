@@ -5,6 +5,7 @@ import { prisma } from "./db";
 import { parsePermissions, PRESETS, viewOnlyPermissions, type Permissions } from "./permissions";
 import { isLocalRuntime } from "./local-runtime";
 import { roleLabel } from "./roles";
+import { UserError } from "./errors";
 
 export const SESSION_COOKIE = "sto_session";
 const SESSION_DAYS = 30;
@@ -22,10 +23,21 @@ function digest(token: string): string {
 }
 
 /** Создаёт сессию и возвращает токен для cookie. В базе хранится только его хэш. */
-export async function createSession(userId: string, companyId: string): Promise<{ token: string; expiresAt: Date }> {
+export async function createSession(userId: string, companyId: string, verifiedPasswordHash?: string): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
-  await prisma.session.create({ data: { id: digest(token), userId, companyId, expiresAt } });
+  const data = { id: digest(token), userId, companyId, expiresAt };
+  if (verifiedPasswordHash === undefined) {
+    await prisma.session.create({ data });
+  } else {
+    await prisma.$transaction(async (tx) => {
+      const users = await tx.$queryRaw<{ passwordHash: string }[]>`
+        SELECT "passwordHash" FROM "User" WHERE id = ${userId} FOR NO KEY UPDATE
+      `;
+      if (users[0]?.passwordHash !== verifiedPasswordHash) throw new UserError("Неверный email или пароль");
+      await tx.session.create({ data });
+    });
+  }
   return { token, expiresAt };
 }
 
@@ -69,7 +81,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
   const perms = local ? { ...basePerms, sections: { ...basePerms.sections, settings: "VIEW" as const } } : basePerms;
   return {
     userId: s.userId,
-    userName: s.user.name,
+    userName: s.user.name?.trim() || s.user.email,
     companyId: s.companyId,
     companyName: m.company.name,
     role: m.role,

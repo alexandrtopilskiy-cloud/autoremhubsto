@@ -15,6 +15,7 @@ export function ActionForm({
   children,
   className,
   reset = false,
+  successMessage,
   doc = false,
 }: {
   id?: string;
@@ -22,6 +23,7 @@ export function ActionForm({
   children: ReactNode;
   className?: string;
   reset?: boolean;
+  successMessage?: string;
   /** форма полей документа: её сохраняют кнопки панели документа (DocToolbar) */
   doc?: boolean;
 }) {
@@ -34,6 +36,7 @@ export function ActionForm({
   return (
     <form id={id} ref={ref} action={formAction} className={className} {...(doc ? { "data-doc-form": "" } : {})}>
       {children}
+      {state?.ok && successMessage && <p role="status" className="text-sm text-green-700">{successMessage}</p>}
       {state?.error && <p className="w-full text-sm text-red-600">{state.error}</p>}
     </form>
   );

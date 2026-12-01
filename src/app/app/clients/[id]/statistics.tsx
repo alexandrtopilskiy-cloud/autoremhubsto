@@ -1,10 +1,9 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { ActionForm, Submit } from "@/components/form";
 import { Card, td, th } from "@/components/ui";
-import { formatDate, orderNo, vehicleTitle } from "@/lib/format";
+import { vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
-import { CLIENT_STAT_COLUMNS, clientStatColumns, clientStatistics, type ClientStatColumn } from "@/lib/services/client-statistics";
+import { CLIENT_STAT_COLUMNS, clientStatColumns, clientStatistics, statisticCells, statisticTotals, STAT_MONEY, statisticsFilters, type ClientStatColumn } from "@/lib/services/client-statistics";
 import { OrderProgressBadge } from "../../orders/order-progress-badge";
 import { saveClientStatColumnsAction } from "../actions";
 import { ClientStatisticsFilters } from "./statistics-filters";
@@ -18,9 +17,7 @@ export async function ClientStatistics({ companyId, userId, clientId, vehicles, 
   params: Params;
 }) {
   const path = `/app/clients/${clientId}`;
-  const from = firstParam(params.from);
-  const to = firstParam(params.to);
-  const vehicleIds = [...new Set(Array.isArray(params.vehicle) ? params.vehicle : params.vehicle ? [params.vehicle] : [])];
+  const { from, to, vehicleIds } = statisticsFilters(params);
   const parsedPage = Number(firstParam(params.page));
   const page = Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
   const [report, selected] = await Promise.all([
@@ -33,9 +30,17 @@ export async function ClientStatistics({ companyId, userId, clientId, vehicles, 
   for (const id of vehicleIds) qs.append("vehicle", id);
   const pageHref = (number: number) => `${path}?${qs}&page=${number}`;
 
+  const totals = statisticTotals(selected, report.sums);
+  const now = new Date();
+  const money = new Set<ClientStatColumn>(STAT_MONEY);
   return (
     <div className="space-y-3">
-      <Card title="Статистика по клиенту">
+      <Card title="Статистика по клиенту" actions={!report.error && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <a href={`${path}/statistics/export?${qs}`} className="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Выгрузить в Excel</a>
+          <Link href={`${path}/statistics/print?${qs}`} target="_blank" className="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Печать</Link>
+        </div>
+      )}>
         <ClientStatisticsFilters key={qs.toString()} path={path} from={from} to={to} selected={vehicleIds}
           vehicles={vehicles.map((vehicle) => ({ id: vehicle.id, label: vehicleTitle(vehicle) }))} />
         <div className="mt-3 flex flex-wrap gap-3 text-sm text-slate-500">
@@ -70,24 +75,26 @@ export async function ClientStatistics({ companyId, userId, clientId, vehicles, 
             </thead>
             <tbody>
               {report.rows.map((order) => {
-                const cells: Record<ClientStatColumn, ReactNode> = {
-                  order: <Link href={`/app/orders/${order.id}`} className="whitespace-nowrap text-blue-700 hover:underline">{orderNo(order.number, order.numberPrefix)}</Link>,
-                  started: formatDate(order.acceptedAt), closed: formatDate(order.closedAt),
-                  works: formatRub(order.totals.works), items: formatRub(order.totals.items), total: formatRub(order.totals.total),
-                  discount: formatRub(order.discount), vehicle: order.vehicle ? vehicleTitle(order.vehicle) : null,
-                  status: <OrderProgressBadge source={{ status: order.status, appointment: order.appointment }} renderedAt={Date.now()} />,
-                  paid: formatRub(order.totals.paid), due: formatRub(order.totals.due),
-                  mileage: order.mileage?.toLocaleString("ru-RU"), manager: order.manager?.name,
-                  reason: order.reason, comment: order.comment,
-                };
+                const cells = statisticCells(order, now);
                 return <tr key={order.id} className="border-b border-slate-100 last:border-0">
-                  {selected.map((key) => <td key={key} className={td}>{cells[key] || "—"}</td>)}
+                  {selected.map((key) => (
+                    <td key={key} className={td}>{key === "order"
+                      ? <Link href={`/app/orders/${order.id}`} className="whitespace-nowrap text-blue-700 hover:underline">{cells.order}</Link>
+                      : key === "status" ? <OrderProgressBadge source={order} renderedAt={now.valueOf()} />
+                        : money.has(key) ? formatRub(Number(cells[key])) : cells[key] ?? "—"}</td>
+                  ))}
                 </tr>;
               })}
               {!report.rows.length && <tr><td colSpan={selected.length} className={`${td} text-slate-500`}>
                 {report.error ? "Уточните период отчёта" : "Заказ-нарядов по выбранным условиям нет"}
               </td></tr>}
             </tbody>
+            {!report.error && <tfoot className="border-t bg-slate-50 font-semibold">
+              {!totals.includes("ИТОГО") && <tr><th colSpan={selected.length} className={th}>ИТОГО</th></tr>}
+              <tr>{totals.map((value, i) => <td key={selected[i]} className={td}>
+                {typeof value === "number" ? formatRub(value) : value}
+              </td>)}</tr>
+            </tfoot>}
           </table>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-500">
