@@ -176,7 +176,7 @@ async function serveReplica(
     if (input.digest) await lockReserve(tx, companyId);
     const workstation = await tx.offlineWorkstation.findUnique({
       where: { companyId },
-      select: { publicKey: true, pairedAt: true, replicaCodeHash: true, replicaCodeExpiry: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true } } } } },
+      select: { publicKey: true, pairedAt: true, replicaCodeHash: true, replicaCodeExpiry: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
     });
     if (
       !workstation?.pairedAt || workstation.publicKey !== input.publicKey ||
