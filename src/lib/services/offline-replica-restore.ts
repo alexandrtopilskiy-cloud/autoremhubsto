@@ -70,6 +70,7 @@ export async function restoreReplica(
     if (table === "User") {
       await tx.$executeRaw`INSERT INTO ${identifier}
         SELECT (jsonb_populate_record(NULL::${identifier}, value || jsonb_build_object(
+          'platformAdmin', false,
           'passwordHash', CASE WHEN value->>'id' = ${account.userId} THEN ${localHash} ELSE '!' END
         ))).* FROM jsonb_array_elements(${"[" + rows.join(",") + "]"}::jsonb)`;
     } else {
