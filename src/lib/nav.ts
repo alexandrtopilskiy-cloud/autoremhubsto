@@ -1,6 +1,6 @@
 import { can, type Permissions, type Section } from "./permissions";
 
-export type MenuIcon = "service" | "schedule" | "clients" | "stock" | "money" | "reports" | "catalog" | "manage" | "help";
+export type MenuIcon = "service" | "schedule" | "clients" | "stock" | "money" | "reports" | "catalog" | "manage" | "help" | "user";
 export type MenuLink = { href: string; section?: Section; label: string };
 export type MenuItem = { key: string; label: string; icon: MenuIcon; href?: string; section?: Section; children?: MenuLink[] };
 

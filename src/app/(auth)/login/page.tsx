@@ -7,12 +7,15 @@ import { loginAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ "local-ready"?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ "local-ready"?: string; "password-changed"?: string }> }) {
   const local = isLocalRuntime();
-  const localReady = local ? (await searchParams)["local-ready"] : undefined;
+  const params = await searchParams;
+  const localReady = local ? params["local-ready"] : undefined;
   const needsSetup = local && !await prisma.company.findFirst({ select: { id: true } });
   return (
     <Card title="Вход">
+      {!local && params["password-changed"] === "1" &&
+        <p role="status" className="mb-3 text-sm text-green-700">Пароль изменён. Войдите с новым паролем.</p>}
       {!needsSetup && localReady && (
         <p className="mb-3 text-sm text-slate-600" role="status">
           {localReady === "1"

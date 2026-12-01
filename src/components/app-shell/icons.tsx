@@ -1,7 +1,7 @@
 import type { MenuIcon } from "@/lib/nav";
 
 // Простые контурные значки меню, 20×20.
-const paths: Record<MenuIcon | "search" | "user" | "logout" | "collapse" | "burger" | "close", string> = {
+const paths: Record<MenuIcon | "search" | "logout" | "collapse" | "burger" | "close", string> = {
   service: "M14.5 3.5a3.5 3.5 0 0 0-3.4 4.4L4 15l1 1 7.1-7.1a3.5 3.5 0 0 0 4.4-3.4l-2 2-2-2 2-2Z M4 4l3 3",
   schedule: "M4 5h12v11H4z M4 8.5h12 M7 3v3 M13 3v3 M7 11.5h2 M11 11.5h2 M7 14h2",
   clients: "M7.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z M3 16c0-2.5 2-4.5 4.5-4.5S12 13.5 12 16 M13 4.5a2.5 2.5 0 0 1 0 4.5 M14.5 11.8c1.5.6 2.5 2.2 2.5 4.2",
