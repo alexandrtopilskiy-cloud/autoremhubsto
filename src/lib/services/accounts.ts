@@ -53,12 +53,12 @@ export async function authenticate(input: unknown) {
   const data = loginSchema.parse(input);
   const user = await prisma.user.findUnique({
     where: { email: data.email },
-    include: { memberships: { orderBy: { createdAt: "asc" }, take: 1 } },
+    include: { memberships: { where: { platformBlockedAt: null, company: { platformBlockedAt: null } }, orderBy: { createdAt: "asc" }, take: 1 } },
   });
   if (!user || !(await verifyPassword(data.password, user.passwordHash))) {
     throw new UserError("Неверный email или пароль");
   }
   const m = user.memberships[0];
-  if (!m) throw new UserError("У пользователя нет доступа ни к одной СТО");
+  if (!m) throw new UserError("У пользователя нет доступной СТО");
   return { userId: user.id, companyId: m.companyId, verifiedPasswordHash: user.passwordHash };
 }

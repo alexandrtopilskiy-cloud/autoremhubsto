@@ -123,7 +123,7 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
         companyId: pending.companyId,
         pairingHash: hash,
         pairingExpiresAt: { gt: now },
-        reserve: { phase: "ONLINE" },
+        reserve: { phase: "ONLINE", company: { platformBlockedAt: null }, master: { platformBlockedAt: null } },
       },
       data: { pairingHash: null, pairingExpiresAt: null, publicKey, name: input.name, pairedAt: now },
     });

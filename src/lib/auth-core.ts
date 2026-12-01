@@ -27,17 +27,21 @@ export async function createSession(userId: string, companyId: string, verifiedP
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
   const data = { id: digest(token), userId, companyId, expiresAt };
-  if (verifiedPasswordHash === undefined) {
-    await prisma.session.create({ data });
-  } else {
-    await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+    if (verifiedPasswordHash !== undefined) {
       const users = await tx.$queryRaw<{ passwordHash: string }[]>`
         SELECT "passwordHash" FROM "User" WHERE id = ${userId} FOR NO KEY UPDATE
       `;
       if (users[0]?.passwordHash !== verifiedPasswordHash) throw new UserError("Неверный email или пароль");
-      await tx.session.create({ data });
+    }
+    const membership = await tx.membership.findFirst({
+      where: { userId, companyId, platformBlockedAt: null, company: { platformBlockedAt: null } },
+      select: { id: true },
     });
-  }
+    if (!membership) throw new UserError("Доступ к СТО недоступен");
+    await tx.session.create({ data });
+  });
   return { token, expiresAt };
 }
 
@@ -52,6 +56,7 @@ export type SessionCtx = {
   perms: Permissions;
   cloudReadOnly: boolean;
   isOfflineMaster: boolean;
+  isPlatformAdmin: boolean;
 };
 
 export async function resolveSession(token: string | undefined): Promise<SessionCtx | null> {
@@ -70,7 +75,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
     where: { userId_companyId: { userId: s.userId, companyId: s.companyId } },
     include: { company: { include: { offlineReserve: { select: { phase: true, masterMembershipId: true } }, desktopSync: { select: { leaseUntil: true, localMode: true } } } }, customRole: true },
   });
-  if (!m) return null;
+  if (!m || m.platformBlockedAt || m.company.platformBlockedAt) return null;
   const custom = m.role !== "OWNER" ? m.customRole : null;
   const phase = m.company.offlineReserve?.phase;
   const sync = m.company.desktopSync;
@@ -88,6 +93,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
     roleName: custom?.name ?? roleLabel(m.role),
     perms: cloudReadOnly ? viewOnlyPermissions(perms) : perms,
     cloudReadOnly,
+    isPlatformAdmin: !local && s.user.platformAdmin && s.user.email === "top87_87@mail.ru",
     isOfflineMaster: m.id === m.company.offlineReserve?.masterMembershipId,
   };
 }
