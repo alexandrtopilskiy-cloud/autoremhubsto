@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { can } from "@/lib/permissions";
+import { AccountPasswordFields } from "@/components/account-password-fields";
 import { ActionForm, Submit } from "@/components/form";
 import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { previewHref, previewId } from "@/lib/list-query";
-import { ROLES, roleLabel } from "@/lib/roles";
+import { memberAccountRestriction, ROLES, roleLabel } from "@/lib/roles";
 import { listAllEmployees, listMembers, listRoles } from "@/lib/services/staff";
 import { addMemberAction, changeMemberPasswordAction, renameMemberAccountAction, linkMemberEmployeeAction, removeMemberAction, setMemberRoleAction } from "../../manage-actions";
 
@@ -38,7 +39,8 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             const locked = m.role === "OWNER" || m.userId === s.userId;
             const emp = linked(m.userId);
             const own = m.userId === s.userId;
-            const canEditAccount = canEdit && (own || (m.role !== "OWNER" && m.user._count.memberships === 1 && (m.role !== "ADMIN" || s.role === "OWNER")));
+            const restriction = own ? null : memberAccountRestriction(s.role, m.role, m.user._count.memberships);
+            const canEditAccount = canEdit && !restriction;
             return (
               <>
                 <PreviewTitle title={m.user.name} sub={m.user.email} href={emp ? `/app/staff/${emp.id}` : undefined} open="Открыть карточку сотрудника" />
@@ -52,13 +54,12 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                   <details className="rounded border border-slate-200 p-2 text-sm">
                     <summary className="cursor-pointer font-medium">Сменить пароль</summary>
                     <ActionForm action={changeMemberPasswordAction.bind(null, m.id)} reset className="mt-2 space-y-2" successMessage="Пароль изменён">
-                      {own && <Field label="Текущий пароль"><Input name="currentPassword" type="password" autoComplete="current-password" required /></Field>}
-                      <Field label="Новый пароль"><Input name="password" type="password" autoComplete="new-password" minLength={8} required /></Field>
-                      <Field label="Подтверждение пароля"><Input name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required /></Field>
+                      <AccountPasswordFields own={own} />
                       <Submit>Сохранить пароль</Submit>
                     </ActionForm>
                   </details>
                 </div>}
+                {canEdit && restriction && <p className="mt-3 text-sm text-slate-600">{restriction}.</p>}
                 <div className="mt-3 flex flex-col gap-3">
                   <ActionForm key={emp?.id ?? ""} action={linkMemberEmployeeAction.bind(null, m.id)} className="flex flex-wrap items-center gap-2">
                     <Select name="employeeId" defaultValue={emp?.id ?? ""} aria-label="Сотрудник" className="w-56">

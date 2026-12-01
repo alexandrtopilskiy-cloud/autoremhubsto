@@ -43,8 +43,19 @@ describe("пользователи и роли", () => {
     await expect(createSession(oldLogin.userId, oldLogin.companyId, oldLogin.verifiedPasswordHash)).rejects.toThrow("Неверный email или пароль");
     await expect(authenticate({ email, password: "password3" })).rejects.toThrow("Неверный email или пароль");
     expect(await authenticate({ email, password: values.password })).toMatchObject({ userId: member.userId, companyId: a });
-    await addMember(b, { email, name: "Иванов Иван Иванович", role: "MANAGER" });
+    const otherMember = await addMember(b, { email, name: "Иванов Иван Иванович", role: "MANAGER" });
     await expect(changeMemberPassword(a, ownerA, member.id, values)).rejects.toThrow("нескольким СТО");
+    await expect(changeMemberPassword(b, ownerB, otherMember.id, values)).rejects.toThrow("нескольким СТО");
+
+    const firstSession = await createSession(member.userId, a);
+    const secondSession = await createSession(member.userId, b);
+    const ownChange = { currentPassword: values.password, password: "password5", confirmPassword: "password5" };
+    await expect(changeMemberPassword(b, member.userId, otherMember.id, { ...ownChange, currentPassword: "wrong" })).rejects.toThrow("Текущий пароль");
+    expect(await resolveSession(firstSession.token)).not.toBeNull();
+    await changeMemberPassword(b, member.userId, otherMember.id, ownChange);
+    expect(await resolveSession(firstSession.token)).toBeNull();
+    expect(await resolveSession(secondSession.token)).toBeNull();
+    expect(await authenticate({ email, password: ownChange.password })).toMatchObject({ userId: member.userId });
   });
 
   it("добавление, смена роли, отзыв доступа завершает сессии", async () => {

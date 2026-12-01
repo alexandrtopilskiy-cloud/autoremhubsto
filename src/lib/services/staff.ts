@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from "../auth-core";
 import { NotFoundError, UserError } from "../errors";
 import { parsePermissions, PRESETS } from "../permissions";
 import { ownEmployee } from "../tenant";
+import { memberAccountRestriction } from "../roles";
 
 const optText = z
   .string()
@@ -152,10 +153,11 @@ async function editableAccount(tx: Prisma.TransactionClient, companyId: string, 
   });
   if (!member) throw new UserError("Пользователь не найден");
   if (member.userId !== actorUserId) {
-    if (member.role === "OWNER") throw new UserError("Владелец меняет данные своего аккаунта самостоятельно");
-    if (member.user._count.memberships > 1) throw new UserError("Пользователь с доступом к нескольким СТО меняет данные своего аккаунта самостоятельно");
-    const actor = await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } } });
-    if (member.role === "ADMIN" && actor?.role !== "OWNER") throw new UserError("Данные администратора может изменить владелец СТО");
+    const actor = member.role === "ADMIN"
+      ? await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } }, select: { role: true } })
+      : null;
+    const restriction = memberAccountRestriction(actor?.role, member.role, member.user._count.memberships);
+    if (restriction) throw new UserError(restriction);
   }
   return member;
 }
