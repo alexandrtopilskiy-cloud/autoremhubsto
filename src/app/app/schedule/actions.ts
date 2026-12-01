@@ -80,6 +80,7 @@ export async function bookExistingOrderAction(_: FormState, fd: FormData) {
   });
   if (res?.ok) {
     revalidatePath("/app/orders");
+    revalidatePath(`/app/orders/${data.orderId}`);
     redirect(`/app/schedule?date=${data.bookingStart.slice(0, 10)}`);
   }
   return res;
@@ -88,7 +89,7 @@ export async function bookExistingOrderAction(_: FormState, fd: FormData) {
 
 export async function bookingOrdersAction(clientId: string, vehicleId: string) {
   const session = await requireSession();
-  let orders: { id: string; label: string; booked: boolean }[] = [];
+  let orders: { id: string; label: string; bookingCount: number }[] = [];
   const result = await run(async () => {
     assertCan(session.perms, "schedule", "CREATE");
     assertCan(session.perms, "orders", "EDIT");
@@ -96,7 +97,7 @@ export async function bookingOrdersAction(clientId: string, vehicleId: string) {
     orders = (await findBookableOrders(session.companyId, clientId, vehicleId)).map((order) => {
       const status = orderProgress(order, now);
       return {
-        id: order.id, booked: status !== "CREATED",
+        id: order.id, bookingCount: order.appointments.filter(({ stage }) => stage !== "CANCELLED").length,
         label: [orderNo(order.number, order.numberPrefix), formatDate(order.acceptedAt), ORDER_PROGRESS[status], order.reason].filter(Boolean).join(" · "),
       };
     });
@@ -104,10 +105,11 @@ export async function bookingOrdersAction(clientId: string, vehicleId: string) {
   return { orders, error: result?.error };
 }
 
-export async function rescheduleAppointmentAction(id: string, input: unknown) {
-  const result = await guarded("schedule", "EDIT", "/app/schedule", (companyId, session) =>
-    rescheduleAppointment(companyId, id, input, can(session.perms, "orders", "EDIT")),
-  );
+export async function rescheduleAppointmentAction(id: string, input: unknown, copy = false) {
+  const result = await guarded("schedule", "EDIT", "/app/schedule", (companyId, session) => {
+    if (copy) assertCan(session.perms, "schedule", "CREATE");
+    return rescheduleAppointment(companyId, id, input, can(session.perms, "orders", "EDIT"), copy === true);
+  });
   if (result?.ok) {
     revalidatePath("/app/orders");
     revalidatePath("/app/orders/[id]", "page");

@@ -7,7 +7,7 @@ import { rescheduleAppointmentAction } from "./actions";
 type Times = { workplaceId: string; startAt: number; endAt: number };
 type Drag = {
   id: string; mode: "move" | "start" | "end"; original: Times;
-  pointerId: number; x: number; y: number; target: Times; moved: boolean; card: HTMLElement;
+  pointerId: number; x: number; y: number; target: Times; moved: boolean; card: HTMLElement; copy: boolean;
 };
 const minute = 60_000;
 const snap = 15 * minute;
@@ -18,7 +18,7 @@ export function CalendarDrag({ children, dayStart, dayEnd, pixelsPerMinute }: {
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
-  const [preview, setPreview] = useState<{ left: number; width: number; top: number; height: number }>();
+  const [preview, setPreview] = useState<{ left: number; width: number; top: number; height: number; copy: boolean }>();
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -37,7 +37,7 @@ export function CalendarDrag({ children, dayStart, dayEnd, pixelsPerMinute }: {
     suppressClick.current = false;
     drag.current = {
       id: card.dataset.movableAppointment, mode: edge === "start" || edge === "end" ? edge : "move",
-      original, target: original, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, card,
+      original, target: original, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, card, copy: event.ctrlKey,
     };
   }
 
@@ -65,10 +65,12 @@ export function CalendarDrag({ children, dayStart, dayEnd, pixelsPerMinute }: {
     const newEnd = active.mode === "start" || !delta ? endAt : active.mode === "end"
       ? Math.min(dayEnd, Math.max(startAt + snap, endAt + delta))
       : endAt + newStart - startAt;
+    active.copy = active.mode === "move" && (active.copy || event.ctrlKey);
     active.target = { workplaceId: column.dataset.schedulePost, startAt: newStart, endAt: newEnd };
     const rect = column.getBoundingClientRect();
     const base = container.getBoundingClientRect();
     setPreview({
+      copy: active.copy,
       left: rect.left - base.left + 4, width: rect.width - 8,
       top: rect.top - base.top + (Math.max(newStart, dayStart) - dayStart) / minute * pixelsPerMinute,
       height: Math.max(12, (Math.min(newEnd, dayEnd) - Math.max(newStart, dayStart)) / minute * pixelsPerMinute),
@@ -85,11 +87,16 @@ export function CalendarDrag({ children, dayStart, dayEnd, pixelsPerMinute }: {
     window.setTimeout(() => { suppressClick.current = false; }, 0);
     const { target, original } = active;
     if (cancel || target.workplaceId === original.workplaceId && target.startAt === original.startAt && target.endAt === original.endAt) return;
+    const copy = active.mode === "move" && (active.copy || event.ctrlKey);
+    if (copy && !active.card.dataset.canCopyAppointment) {
+      setError("Копировать можно только запись заказ-наряда при наличии прав на создание записей.");
+      return;
+    }
     const serialize = (time: Times) => ({
       workplaceId: time.workplaceId, startAt: new Date(time.startAt).toISOString(), endAt: new Date(time.endAt).toISOString(),
     });
     start(async () => {
-      const result = await rescheduleAppointmentAction(active.id, { ...serialize(target), previous: serialize(original) });
+      const result = await rescheduleAppointmentAction(active.id, { ...serialize(target), previous: serialize(original) }, copy);
       if (result?.error) { setError(result.error); router.refresh(); }
     });
   }
@@ -110,7 +117,11 @@ export function CalendarDrag({ children, dayStart, dayEnd, pixelsPerMinute }: {
         onDragStart={(event) => { if ((event.target as HTMLElement).closest("[data-movable-appointment]")) event.preventDefault(); }}
         onClickCapture={stopDraggedClick}>
         {children}
-        {preview && <div aria-hidden className="pointer-events-none absolute z-20 rounded border-2 border-blue-600 bg-blue-200/60" style={preview} />}
+        {preview && <div aria-hidden
+          className={`pointer-events-none absolute z-20 rounded border-2 ${preview.copy ? "border-emerald-600 bg-emerald-100/80" : "border-blue-600 bg-blue-200/60"}`}
+          style={{ left: preview.left, top: preview.top, width: preview.width, height: preview.height }}>
+          {preview.copy && <span className="ml-1 text-xs font-medium text-emerald-900">+ Копия</span>}
+        </div>}
       </div>
     </div>
   </>;

@@ -229,7 +229,7 @@ export async function getClient(companyId: string, id: string) {
       vehicles: { orderBy: [{ code: "asc" }, { createdAt: "asc" }] },
       contacts: { orderBy: [{ sort: "asc" }, { code: "asc" }] },
       bankAccounts: { orderBy: [{ sort: "asc" }, { code: "asc" }] },
-      workOrders: { orderBy: { number: "desc" }, take: 50, include: { vehicle: true, appointment: true } },
+      workOrders: { orderBy: { number: "desc" }, take: 50, include: { vehicle: true, appointments: { select: { stage: true, startAt: true, endAt: true } } } },
     },
   });
 }

@@ -160,8 +160,14 @@ export async function bookExistingOrder(companyId: string, orderId: string, book
     if (selection && (order.clientId !== selection.clientId || order.vehicleId !== selection.vehicleId)) {
       throw new UserError("Заказ-наряд относится к другому клиенту или автомобилю");
     }
-    if (!booking.bookingStart || !booking.bookingEnd || !booking.workplaceId) throw new UserError("Укажите начало, окончание записи и пост");
-    await saveOrderBooking(tx, order, booking, !selection);
+    return saveOrderBooking(tx, order, booking);
+  });
+}
+
+export async function updateOrderAppointment(companyId: string, orderId: string, appointmentId: string, booking: BookingFields) {
+  return prisma.$transaction(async (tx) => {
+    const order = await lockEditableOrder(tx, companyId, orderId);
+    return saveOrderBooking(tx, order, booking, appointmentId);
   });
 }
 
@@ -172,10 +178,11 @@ const rescheduleSchema = z.object({
   previous: z.object({ workplaceId: z.string(), startAt: z.string().datetime(), endAt: z.string().datetime() }),
 });
 
-export async function rescheduleAppointment(companyId: string, id: string, input: unknown, canEditOrders: boolean) {
+export async function rescheduleAppointment(companyId: string, id: string, input: unknown, canEditOrders: boolean, copy = false) {
   const data = rescheduleSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const existing = await ownAppointment(tx, companyId, id);
+    if (copy && !existing.orderId) throw new UserError("Копировать можно только запись заказ-наряда");
     if (existing.orderId) {
       if (!canEditOrders) throw new UserError("Недостаточно прав для изменения записи заказ-наряда");
       await lockEditableOrder(tx, companyId, existing.orderId);
@@ -190,8 +197,18 @@ export async function rescheduleAppointment(companyId: string, id: string, input
     const startAt = new Date(data.startAt);
     const endAt = new Date(data.endAt);
     if (!await tx.workplace.findFirst({ where: { id: data.workplaceId, companyId, active: true } })) throw new UserError("Этот пост недоступен");
-    await checkBookingSlot(tx, companyId, data.workplaceId, startAt, endAt, id);
-    return tx.appointment.update({ where: { id }, data: { workplaceId: data.workplaceId, startAt, endAt } });
+    await checkBookingSlot(tx, companyId, data.workplaceId, startAt, endAt, copy ? undefined : id);
+    const slot = { workplaceId: data.workplaceId, startAt, endAt };
+    if (copy) {
+      const { orderId, clientId, vehicleId, contactName, contactPhone, reason, amount, masterId } = current;
+      if (endAt.valueOf() - startAt.valueOf() !== current.endAt.valueOf() - current.startAt.valueOf()) {
+        throw new UserError("При копировании длительность записи сохраняется");
+      }
+      return tx.appointment.create({
+        data: { ...slot, companyId, orderId, clientId, vehicleId, contactName, contactPhone, reason, amount, masterId },
+      });
+    }
+    return tx.appointment.update({ where: { id }, data: slot });
   });
 }
 
@@ -199,7 +216,7 @@ export async function getAppointment(companyId: string, id: string) {
   await ownAppointment(prisma, companyId, id);
   return prisma.appointment.findUniqueOrThrow({
     where: { id },
-    include: { workplace: true, client: { include: { vehicles: true } }, vehicle: true, master: true, order: true },
+    include: { workplace: true, client: { include: { vehicles: true } }, vehicle: true, master: true, order: { include: { appointments: { select: { startAt: true, endAt: true, stage: true } } } } },
   });
 }
 

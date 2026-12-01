@@ -57,7 +57,7 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
         Запись на {dateLabel(date)}, {localTime(a.startAt, tz)}–{endDate !== date && `${dateLabel(endDate)} `}{localTime(a.endAt, tz)} · {a.workplace.name}
       </PageTitle>
       <div className="flex flex-wrap gap-1">
-        {a.order && <OrderProgressBadge source={{ status: a.order.status, appointment: a }} renderedAt={Date.now()} />}
+        {a.order && <OrderProgressBadge source={{ status: a.order.status, appointments: a.order.appointments }} renderedAt={Date.now()} />}
         {editable && APPOINTMENT_STAGES.filter((x) => !a.order || (a.stage === "CANCELLED" ? x.value === "NEW" : x.value === "CANCELLED")).map((x) => (
           <ActionForm key={x.value} action={setAppointmentStageAction.bind(null, a.id, x.value)}>
             <button className={`rounded-full border px-3 py-1 text-sm ${a.stage === x.value ? `${x.color} font-semibold ring-2 ring-offset-1` : "border-slate-300 bg-white"}`}>

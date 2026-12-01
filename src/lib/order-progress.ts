@@ -12,27 +12,30 @@ export const ORDER_PROGRESS = {
 type Progress = keyof typeof ORDER_PROGRESS;
 type OrderProgressSource = {
   status: DocStatus;
-  appointment: { startAt: Date; endAt: Date; stage: AppointmentStage } | null;
+  appointments: { startAt: Date; endAt: Date; stage: AppointmentStage }[];
 };
 
-const overdueBefore = (now: Date) => new Date(now.valueOf() - 60 * 60_000);
+export const BOOKING_GRACE_MS = 60 * 60_000;
+const overdueBefore = (now: Date) => new Date(now.valueOf() - BOOKING_GRACE_MS);
 
 export function orderProgress(order: OrderProgressSource, now = new Date()): Progress {
   if (order.status === "POSTED") return "DONE";
-  const booking = order.appointment;
-  if (!booking || booking.stage === "CANCELLED") return "CREATED";
-  if (booking.startAt > now) return "BOOKED";
-  return booking.endAt < overdueBefore(now) ? "OVERDUE" : "ACTIVE";
+  const bookings = order.appointments.filter(({ stage }) => stage !== "CANCELLED");
+  const before = overdueBefore(now);
+  if (bookings.some(({ startAt, endAt }) => startAt <= now && endAt >= before)) return "ACTIVE";
+  if (bookings.some(({ startAt }) => startAt > now)) return "BOOKED";
+  return bookings.length ? "OVERDUE" : "CREATED";
 }
 
 export function orderProgressWhere(progress: string | undefined, now: Date): Prisma.WorkOrderWhereInput {
   const booking = { stage: { not: "CANCELLED" as const } };
-  const before = overdueBefore(now);
+  const future = { ...booking, startAt: { gt: now } };
+  const active = { ...booking, startAt: { lte: now }, endAt: { gte: overdueBefore(now) } };
   switch (progress) {
-    case "CREATED": return { status: "DRAFT", appointment: { isNot: booking } };
-    case "BOOKED": return { status: "DRAFT", appointment: { is: { ...booking, startAt: { gt: now } } } };
-    case "ACTIVE": return { status: "DRAFT", appointment: { is: { ...booking, startAt: { lte: now }, endAt: { gte: before } } } };
-    case "OVERDUE": return { status: "DRAFT", appointment: { is: { ...booking, startAt: { lte: now }, endAt: { lt: before } } } };
+    case "CREATED": return { status: "DRAFT", appointments: { none: booking } };
+    case "BOOKED": return { status: "DRAFT", appointments: { some: future, none: active } };
+    case "ACTIVE": return { status: "DRAFT", appointments: { some: active } };
+    case "OVERDUE": return { status: "DRAFT", appointments: { some: booking, none: { OR: [active, future] } } };
     case "DONE": return { status: "POSTED" };
     default: return {};
   }

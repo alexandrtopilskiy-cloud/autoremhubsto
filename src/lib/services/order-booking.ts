@@ -40,41 +40,29 @@ export async function checkBookingSlot(
 
 export async function saveOrderBooking(
   tx: Tx, order: Pick<WorkOrder, "id" | "companyId" | "clientId" | "vehicleId" | "reason">,
-  booking?: BookingFields, onlyUnbooked = false,
+  booking: BookingFields, appointmentId?: string,
 ) {
   const { id: orderId, companyId, clientId, vehicleId } = order;
-  const existing = await tx.appointment.findUnique({ where: { orderId } });
-  if (existing && existing.companyId !== companyId) throw new NotFoundError("Запись");
-  if (onlyUnbooked && existing && existing.stage !== "CANCELLED") throw new UserError("У заказ-наряда уже есть запись");
-
-  if (!booking) {
-    if (existing && (existing.clientId !== clientId || existing.vehicleId !== vehicleId)) {
-      await tx.appointment.update({ where: { id: existing.id }, data: { clientId, vehicleId } });
-    }
-    return;
-  }
+  await lockSchedule(tx, companyId);
+  const existing = appointmentId
+    ? await tx.appointment.findFirst({ where: { id: appointmentId, companyId, orderId, stage: { not: "CANCELLED" } } })
+    : null;
+  if (appointmentId && !existing) throw new NotFoundError("Запись");
 
   const { workplaceId, bookingStart, bookingEnd } = booking;
-  if (!workplaceId && !bookingStart && !bookingEnd) {
-    if (onlyUnbooked) throw new UserError("Укажите время записи и пост");
-    if (existing) await tx.appointment.update({ where: { id: existing.id }, data: { stage: "CANCELLED", clientId, vehicleId } });
-    return;
+  if (existing && !workplaceId && !bookingStart && !bookingEnd) {
+    return tx.appointment.update({ where: { id: existing.id }, data: { stage: "CANCELLED" } });
   }
   if (!workplaceId || !bookingStart || !bookingEnd) throw new UserError("Укажите начало, окончание записи и пост");
   if (!vehicleId) throw new UserError("Выберите автомобиль для записи");
 
-  await lockSchedule(tx, companyId);
   const { utcOffset } = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { utcOffset: true } });
   const startAt = localDateTime(bookingStart, utcOffset);
   const endAt = localDateTime(bookingEnd, utcOffset);
   await checkBookingSlot(tx, companyId, workplaceId, startAt, endAt, existing?.id);
   const data = { workplaceId, startAt, endAt, clientId, vehicleId };
-  if (existing) {
-    await tx.appointment.update({ where: { id: existing.id },
-      data: { ...data, ...(existing.stage === "CANCELLED" ? { stage: "NEW" as const } : {}) } });
-  } else {
-    await tx.appointment.create({ data: { ...data, companyId, orderId, reason: order.reason } });
-  }
+  if (existing) return tx.appointment.update({ where: { id: existing.id }, data });
+  return tx.appointment.create({ data: { ...data, companyId, orderId, reason: order.reason } });
 }
 
 export function slotBooking(params: { workplaceId?: string; date?: string; start?: string; end?: string; endDate?: string }) {

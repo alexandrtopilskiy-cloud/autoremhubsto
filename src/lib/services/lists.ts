@@ -148,7 +148,7 @@ export async function searchOrders(companyId: string, q: OrderQuery, tz: number,
   const page = Math.min(q.page, pages);
   const rows = await prisma.workOrder.findMany({
     where,
-    include: { client: true, vehicle: true, appointment: true },
+    include: { client: true, vehicle: true, appointments: { select: { stage: true, startAt: true, endAt: true } } },
     orderBy,
     skip: (page - 1) * q.per,
     take: q.per,
@@ -315,7 +315,7 @@ export async function clientPreview(companyId: string, id: string) {
   const orders = (
     await prisma.workOrder.findMany({
       where: { companyId, clientId: id },
-      select: { id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, appointment: { select: { stage: true, startAt: true, endAt: true } }, worksTotal: true, itemsTotal: true, total: true, paid: true, due: true },
+      select: { id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, appointments: { select: { stage: true, startAt: true, endAt: true } }, worksTotal: true, itemsTotal: true, total: true, paid: true, due: true },
       orderBy: { number: "desc" },
     })
   ).map((o) => ({
@@ -324,7 +324,7 @@ export async function clientPreview(companyId: string, id: string) {
     numberPrefix: o.numberPrefix,
     acceptedAt: o.acceptedAt,
     status: o.status,
-    appointment: o.appointment,
+    appointments: o.appointments,
     totals: { works: o.worksTotal, items: o.itemsTotal, total: o.total, paid: o.paid, due: o.due },
   }));
   return {
@@ -442,7 +442,7 @@ export function findBookableOrders(companyId: string, clientId: string, vehicleI
   return prisma.workOrder.findMany({
     where: { companyId, clientId, vehicleId, status: "DRAFT" },
     select: { id: true, number: true, numberPrefix: true, acceptedAt: true, status: true, reason: true,
-      appointment: { select: { startAt: true, endAt: true, stage: true } } },
+      appointments: { select: { startAt: true, endAt: true, stage: true } } },
     orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
   });
 }

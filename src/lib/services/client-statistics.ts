@@ -95,7 +95,7 @@ export async function clientStatistics(companyId: string, clientId: string, filt
       mileage: true, reason: true, comment: true,
       vehicle: { select: { make: true, model: true, year: true, plate: true } },
       manager: { select: { name: true } },
-      appointment: { select: { startAt: true, endAt: true, stage: true } },
+      appointments: { select: { startAt: true, endAt: true, stage: true } },
       works: { select: { normHours: true, price: true, discount: true, discountSum: true } },
       items: { select: { qty: true, price: true, discount: true, discountSum: true } },
       payments: { select: { amount: true } },

@@ -205,6 +205,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         </Card>
       ) : (
         <Card>
+          {!s.cloudReadOnly && can(s.perms, "schedule", "EDIT") && can(s.perms, "schedule", "CREATE") && can(s.perms, "orders", "EDIT") &&
+            <p className="mb-2 text-sm text-slate-600">Зажмите Ctrl при перетаскивании, чтобы скопировать запись ЗН на свободный слот.</p>}
           <CalendarDrag dayStart={workday(date).start.valueOf()} dayEnd={workday(date).end.valueOf()} pixelsPerMinute={ROW_PX / SLOT}>
             <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `56px repeat(${workplaces.length}, minmax(160px, 1fr))` }}>
               <div />
@@ -251,6 +253,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                           key={a.id}
                           href={`/app/schedule/${a.id}`}
                           data-movable-appointment={editable ? a.id : undefined}
+                          data-can-copy-appointment={editable && a.order && can(s.perms, "schedule", "CREATE") ? "true" : undefined}
                           data-workplace={a.workplaceId} data-start={a.startAt.valueOf()} data-end={a.endAt.valueOf()}
                           draggable={editable ? false : undefined}
                           className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${appointmentStage(a.stage).color} ${editable ? "touch-none cursor-grab select-none active:cursor-grabbing" : ""}`}
