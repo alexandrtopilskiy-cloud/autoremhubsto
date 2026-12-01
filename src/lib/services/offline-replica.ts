@@ -36,6 +36,8 @@ export const replicaFormat = 1;
 
 // Keep the v1 contract and digest readable by already installed Windows programs.
 const serverOnlyColumns: Record<string, string[]> = {
+  Company: ["platformBlockedAt"],
+  Membership: ["platformBlockedAt"],
   Client: ["personLastName", "personFirstName", "personMiddleName", "legalForm", "registeredName"],
   WorkOrderWork: ["unitNormHours", "multiplicity"],
   WorkOrderItem: ["unit", "note"],
@@ -120,9 +122,9 @@ export function issueReplicaCode(companyId: string, userId: string) {
     await lockReserve(tx, companyId);
     const device = await tx.offlineWorkstation.findUnique({
       where: { companyId },
-      select: { pairedAt: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true } } } } },
+      select: { pairedAt: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
     });
-    if (!device?.pairedAt || device.reserve.master.role !== "OWNER" || device.reserve.master.userId !== userId) {
+    if (!device?.pairedAt || device.reserve.company.platformBlockedAt || device.reserve.master.platformBlockedAt || device.reserve.master.role !== "OWNER" || device.reserve.master.userId !== userId) {
       throw new UserError("Код доступен владельцу, назначенному мастером и привязавшему ПК");
     }
     if (device.reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
@@ -174,11 +176,11 @@ async function serveReplica(
     if (input.digest) await lockReserve(tx, companyId);
     const workstation = await tx.offlineWorkstation.findUnique({
       where: { companyId },
-      select: { publicKey: true, pairedAt: true, replicaCodeHash: true, replicaCodeExpiry: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true } } } } },
+      select: { publicKey: true, pairedAt: true, replicaCodeHash: true, replicaCodeExpiry: true, reserve: { select: { phase: true, master: { select: { role: true, userId: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
     });
     if (
       !workstation?.pairedAt || workstation.publicKey !== input.publicKey ||
-      workstation.reserve.master.role !== "OWNER" ||
+      workstation.reserve.master.role !== "OWNER" || workstation.reserve.master.platformBlockedAt || workstation.reserve.company.platformBlockedAt ||
       (desktop
         ? workstation.replicaCodeHash !== hash || !workstation.replicaCodeExpiry || workstation.replicaCodeExpiry <= new Date()
         : workstation.reserve.master.userId !== access.userId)

@@ -135,8 +135,8 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
     const keyList = Prisma.join(keys.map(key => Prisma.raw('"' + key + '"')));
     const fields = models.get(table)!.fields.filter(f => f.kind !== "object");
     const defaults: Record<string, unknown> = Object.fromEntries(fields.filter(f => Object.hasOwn(cacheFields, f.name)).map(f => [f.name, cacheFields[f.name]]));
-    if (table === "User") defaults.passwordHash = "!";
-    const updates = fields.filter(f => !keys.includes(f.name) && f.name !== "passwordHash" && !replicaServerOnlyColumns(table).includes(f.name))
+    if (table === "User") Object.assign(defaults, { passwordHash: "!", platformAdmin: false });
+    const updates = fields.filter(f => !keys.includes(f.name) && !["passwordHash", "platformAdmin"].includes(f.name) && !replicaServerOnlyColumns(table).includes(f.name))
       .map(f => Prisma.raw(`"${f.name}" = EXCLUDED."${f.name}"`));
     // Legacy clients can rename a customer without sending structured names.
     if (table === "Client") {

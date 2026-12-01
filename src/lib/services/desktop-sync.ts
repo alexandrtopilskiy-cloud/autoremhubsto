@@ -52,9 +52,9 @@ export async function authorizeSyncEnvelope(envelope: Envelope) {
   if (!validEnvelope(envelope)) return 401;
   const workstation = await prisma.offlineWorkstation.findUnique({
     where: { companyId: envelope.companyId },
-    select: { pairedAt: true, publicKey: true, reserve: { select: { master: { select: { role: true } } } } },
+    select: { pairedAt: true, publicKey: true, reserve: { select: { master: { select: { role: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
   });
-  return workstation?.pairedAt && workstation.publicKey === envelope.publicKey && workstation.reserve.master.role === "OWNER" ? 200 : 403;
+  return workstation?.pairedAt && workstation.publicKey === envelope.publicKey && workstation.reserve.master.role === "OWNER" && !workstation.reserve.master.platformBlockedAt && !workstation.reserve.company.platformBlockedAt ? 200 : 403;
 }
 
 function signBaseline(secret: string, companyId: string, deviceId: string, digest: string) {
@@ -77,9 +77,9 @@ export async function requestDesktopSync(request: Request) {
     const workstation = await tx.offlineWorkstation.findUnique({
       where: { companyId },
       select: { pairedAt: true, publicKey: true,
-        reserve: { select: { phase: true, master: { select: { role: true } } } } },
+        reserve: { select: { phase: true, master: { select: { role: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
     });
-    if (!workstation?.pairedAt || workstation.publicKey !== request.publicKey || workstation.reserve.master.role !== "OWNER") {
+    if (!workstation?.pairedAt || workstation.publicKey !== request.publicKey || workstation.reserve.master.role !== "OWNER" || workstation.reserve.master.platformBlockedAt || workstation.reserve.company.platformBlockedAt) {
       return { status: 403 } as const;
     }
     const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });

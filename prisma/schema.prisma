@@ -132,6 +132,7 @@ enum PaymentMethod {
 model Company {
   desktopSync OfflineDesktopSync?
   id               String            @id @default(cuid())
+  platformBlockedAt DateTime?
   name             String
   city             String?
   hourPrice        Int               @default(0) // стоимость нормочаса по умолчанию, коп.
@@ -201,6 +202,7 @@ model User {
   email         String         @unique
   name          String
   passwordHash  String
+  platformAdmin Boolean        @default(false)
   createdAt     DateTime       @default(now())
   memberships   Membership[]
   sessions      Session[]
@@ -214,6 +216,7 @@ model Membership {
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   companyId    String
   company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  platformBlockedAt DateTime?
   role         Role // для своей роли — базовая роль, права берутся из customRole
   customRoleId String?
   customRole   CompanyRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
