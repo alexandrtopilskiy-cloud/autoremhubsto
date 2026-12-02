@@ -5,7 +5,7 @@ import { nextNumber } from "../counters";
 import { UserError } from "../errors";
 import { orderTotals } from "../money";
 import { executorReward, managerReward, orderLines } from "../pay-scheme";
-import { ownClient, ownEmployee, ownOrder, ownOrganization, ownVehicle } from "../tenant";
+import { ownClient, ownAssignedEmployee, ownOrder, ownOrganization, ownVehicle } from "../tenant";
 import { defaultCashbox } from "./cash";
 import { averageCosts, returnOrderToStock, writeOffOrder } from "./stock";
 import { pricing } from "./prices";
@@ -78,6 +78,7 @@ async function checkRefs(
   tx: Tx,
   companyId: string,
   h: { clientId: string; vehicleId: string | null; organizationId: string | null; managerId: string | null },
+  previousManagerId?: string | null,
 ) {
   await ownClient(tx, companyId, h.clientId);
   if (h.vehicleId) {
@@ -85,7 +86,7 @@ async function checkRefs(
     if (v.clientId !== h.clientId) throw new UserError("Автомобиль принадлежит другому клиенту");
   }
   if (h.organizationId) await ownOrganization(tx, companyId, h.organizationId);
-  if (h.managerId) await ownEmployee(tx, companyId, h.managerId);
+  if (h.managerId && h.managerId !== previousManagerId) await ownAssignedEmployee(tx, companyId, h.managerId);
 }
 
 export async function editableOrder(tx: Tx, companyId: string, orderId: string) {
@@ -118,7 +119,7 @@ export async function updateOrderHeader(companyId: string, orderId: string, inpu
   const data = orderHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const previous = await lockEditableOrder(tx, companyId, orderId);
-    await checkRefs(tx, companyId, data);
+    await checkRefs(tx, companyId, data, previous.managerId);
     const order = await tx.workOrder.update({ where: { id: orderId }, data });
     if (previous.clientId !== order.clientId || previous.vehicleId !== order.vehicleId) {
       await tx.appointment.updateMany({
@@ -213,7 +214,7 @@ export async function addWork(companyId: string, orderId: string, input: unknown
   const data = workLineSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await editableOrder(tx, companyId, orderId);
-    if (data.executorId) await ownEmployee(tx, companyId, data.executorId);
+    if (data.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
     if (data.workId && !(await tx.work.findFirst({ where: { id: data.workId, companyId } })))
       throw new UserError("Работа не найдена в справочнике");
     const position = await tx.workOrderWork.count({ where: { orderId } });
@@ -322,7 +323,7 @@ export async function addWorkFromCatalog(companyId: string, orderId: string, inp
     const order = await lockEditableOrder(tx, companyId, orderId);
     const w = await tx.work.findFirst({ where: { id: data.refId, companyId } });
     if (!w) throw new UserError("Работа не найдена в справочнике");
-    if (data.executorId) await ownEmployee(tx, companyId, data.executorId);
+    if (data.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
     const [prices, client, last] = await Promise.all([
       pricing(tx, companyId, order.clientId),
       data.discount === undefined ? ownClient(tx, companyId, order.clientId) : null,
@@ -384,7 +385,7 @@ export async function updateWorkLine(companyId: string, orderId: string, lineId:
     await lockEditableOrder(tx, companyId, orderId);
     const line = await tx.workOrderWork.findFirst({ where: { id: lineId, orderId } });
     if (!line) throw new UserError("Работа в заказ-наряде не найдена");
-    if (data.executorId && data.executorId !== line.executorId) await ownEmployee(tx, companyId, data.executorId);
+    if (data.executorId && data.executorId !== line.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
     const normHours = new Prisma.Decimal(data.unitNormHours).mul(data.multiplicity).toDecimalPlaces(2);
     if (normHours.lt(0.01) || normHours.gt(999999.99)) throw new UserError("Итоговая норма времени вне допустимого диапазона");
     return tx.workOrderWork.update({

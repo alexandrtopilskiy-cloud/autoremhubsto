@@ -3,7 +3,7 @@ import { PrintButton } from "@/app/app/orders/[id]/print/print-button";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty } from "@/lib/format";
+import { saleNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub, lineTotal, discountLabel } from "@/lib/money";
 import { getSale } from "@/lib/services/warehouse";
 
@@ -29,7 +29,7 @@ export default async function SaleReceipt({ params }: { params: Promise<{ id: st
       <p className="font-semibold">{org?.name ?? s.companyName}</p>
       <p className="text-slate-600">{[org?.inn && `ИНН ${org.inn}`, org?.address, org?.phone].filter(Boolean).join(", ")}</p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Товарный чек № {sale.number} от {formatDate(sale.date)}
+        Товарный чек {s.branchPrefix ? saleNo(sale.number, sale.numberPrefix, s.branchPrefix) : `№ ${sale.number}`} от {formatDate(sale.date)}
       </h1>
       {sale.client && <p className="mb-2">Покупатель: {sale.client.name}</p>}
       <table className="mb-4 w-full border-collapse">

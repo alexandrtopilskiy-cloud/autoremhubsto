@@ -1,6 +1,7 @@
+import { branchPrefixOf } from "./settings";
 // Общий журнал документов сервиса и склада за период.
 import { prisma } from "../db";
-import { orderNo, receiptNo, saleNo } from "../format";
+import { docNo, orderNo, receiptNo, saleNo } from "../format";
 import { syncEstimateTotals, syncOrderTotals, syncReceiptTotals, syncSaleTotals } from "./doc-totals";
 import { estimateStatusLabel } from "./estimates";
 import { stageLabel } from "./orders";
@@ -34,6 +35,7 @@ export type DocRow = {
 };
 
 export async function documentJournal(companyId: string, p: Period, type?: DocType): Promise<DocRow[]> {
+  const branchPrefix = await branchPrefixOf(companyId);
   const want = (t: DocType) => !type || type === t;
   // суммы документов хранятся в них самих (doc-totals), строки не загружаются
   await Promise.all([
@@ -76,7 +78,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: o.id,
       type: "order" as const,
       date: o.acceptedAt,
-      number: orderNo(o.number, o.numberPrefix),
+      number: orderNo(o.number, o.numberPrefix, branchPrefix),
       party: o.client.name,
       total: o.total,
       status: o.status === "POSTED" ? "Проведён" : stageLabel(o.stage),
@@ -87,7 +89,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: e.id,
       type: "estimate" as const,
       date: e.createdAt,
-      number: `К-${e.number}`,
+      number: `${docNo("К", e.number, null, branchPrefix)}`,
       party: e.client.name,
       total: e.total,
       status: estimateStatusLabel(e.status),
@@ -98,7 +100,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: r.id,
       type: "receipt" as const,
       date: r.date,
-      number: `${receiptNo(r.number, r.numberPrefix)}`,
+      number: `${receiptNo(r.number, r.numberPrefix, branchPrefix)}`,
       party: r.supplier?.name ?? "",
       total: r.total,
       status: r.status === "POSTED" ? "Проведена" : "Черновик",
@@ -109,8 +111,8 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: r.id,
       type: "request" as const,
       date: r.createdAt,
-      number: `ТР-${r.number}`,
-      party: `${orderNo(r.order.number, r.order.numberPrefix)}, ${r.order.client.name}`,
+      number: `${docNo("ТР", r.number, null, branchPrefix)}`,
+      party: `${orderNo(r.order.number, r.order.numberPrefix, branchPrefix)}, ${r.order.client.name}`,
       total: null,
       status: requestStatusLabel(r.status),
       posted: r.status === "ISSUED",
@@ -120,7 +122,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "sale" as const,
       date: x.date,
-      number: `${saleNo(x.number, x.numberPrefix)}`,
+      number: `${saleNo(x.number, x.numberPrefix, branchPrefix)}`,
       party: x.client?.name ?? "Розничный покупатель",
       total: x.total,
       status: posted(x.status),
@@ -131,7 +133,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "supplierOrder" as const,
       date: x.createdAt,
-      number: `ЗП-${x.number}`,
+      number: `${docNo("ЗП", x.number, null, branchPrefix)}`,
       party: x.supplier.name,
       total: receiptTotal(x.lines),
       status: supplierOrderStatusLabel(x.status),
@@ -142,7 +144,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "writeoff" as const,
       date: x.date,
-      number: `СП-${x.number}`,
+      number: `${docNo("СП", x.number, null, branchPrefix)}`,
       party: x.reason ?? "",
       total: null,
       status: posted(x.status),
@@ -153,7 +155,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "inventory" as const,
       date: x.date,
-      number: `ИН-${x.number}`,
+      number: `${docNo("ИН", x.number, null, branchPrefix)}`,
       party: x.comment ?? "",
       total: null,
       status: posted(x.status),

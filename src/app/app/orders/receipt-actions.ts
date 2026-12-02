@@ -1,5 +1,6 @@
 "use server";
 
+import { receiptNo } from "@/lib/format";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
@@ -25,7 +26,9 @@ export async function getRecentReceiptsAction() {
   });
 
   // Очищаем данные от Decimal и других несериализуемых типов
-  const plainReceipts = JSON.parse(JSON.stringify(receipts));
+  const plainReceipts = JSON.parse(JSON.stringify(receipts.map((receipt) => ({
+    ...receipt, numberLabel: s.branchPrefix ? receiptNo(receipt.number, receipt.numberPrefix, s.branchPrefix) : `№${receipt.number}`,
+  }))));
 
   return { success: true, receipts: plainReceipts };
 }

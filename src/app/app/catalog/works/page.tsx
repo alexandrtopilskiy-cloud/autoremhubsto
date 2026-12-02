@@ -23,6 +23,7 @@ const PATH = "/app/catalog/works";
 const FORM = "work-filters";
 
 async function Preview({ companyId, id, hourPrice }: { companyId: string; id: string; hourPrice: number }) {
+  const { branchPrefix } = await requireSession();
   const w = await workPreview(companyId, id);
   if (!w) return <p className="text-sm text-slate-500">Работа не найдена.</p>;
   return (
@@ -41,7 +42,7 @@ async function Preview({ companyId, id, hourPrice }: { companyId: string; id: st
       <PreviewRow label="Последний раз">
         {w.lastOrder ? (
           <Link href={`/app/orders/${w.lastOrder.id}`} className="text-blue-600 hover:underline">
-            {orderNo(w.lastOrder.number, w.lastOrder.numberPrefix)} от {formatDate(w.lastOrder.acceptedAt)}
+            {orderNo(w.lastOrder.number, w.lastOrder.numberPrefix, branchPrefix)} от {formatDate(w.lastOrder.acceptedAt)}
           </Link>
         ) : null}
       </PreviewRow>

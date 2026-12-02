@@ -120,9 +120,9 @@ export async function clientStatistics(companyId: string, clientId: string, filt
 
 type StatisticsRow = Awaited<ReturnType<typeof clientStatistics>>["rows"][number];
 
-export function statisticCells(order: StatisticsRow, now: Date): Record<ClientStatColumn, string | number | null> {
+export function statisticCells(order: StatisticsRow, now: Date, branchPrefix?: string | null): Record<ClientStatColumn, string | number | null> {
   return {
-    order: orderNo(order.number, order.numberPrefix), started: formatDate(order.acceptedAt), closed: formatDate(order.closedAt),
+    order: orderNo(order.number, order.numberPrefix, branchPrefix), started: formatDate(order.acceptedAt), closed: formatDate(order.closedAt),
     works: order.totals.works, items: order.totals.items, total: order.totals.total, discount: order.discount,
     vehicle: order.vehicle ? vehicleTitle(order.vehicle) : null, status: ORDER_PROGRESS[orderProgress(order, now)],
     paid: order.totals.paid, due: order.totals.due, mileage: order.mileage, manager: order.manager?.name ?? null,

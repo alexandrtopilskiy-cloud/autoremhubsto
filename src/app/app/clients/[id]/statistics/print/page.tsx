@@ -33,7 +33,7 @@ export default async function PrintClientStatistics({ params, searchParams }: {
     {report.error ? <p>{report.error}</p> : <table className="w-full border-collapse">
       <thead><tr>{columns.map((key) => <th key={key} className={cell}>{CLIENT_STAT_COLUMNS[key]}</th>)}</tr></thead>
       <tbody>{report.rows.map((row) => {
-        const cells = statisticCells(row, now);
+        const cells = statisticCells(row, now, session.branchPrefix);
         return <tr key={row.id} className="break-inside-avoid">{columns.map((key) =>
           <td key={key} className={cell}>{money.has(key) ? formatRub(Number(cells[key])) : cells[key] ?? "—"}</td>,
         )}</tr>;

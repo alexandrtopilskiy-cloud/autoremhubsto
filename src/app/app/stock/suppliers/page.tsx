@@ -4,7 +4,7 @@ import { Allowed } from "@/components/manager-only";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { Card, Field, Input, NewPanel, PageTitle, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
-import { formatDate, receiptNo } from "@/lib/format";
+import { docNo, formatDate, receiptNo } from "@/lib/format";
 import { previewHref, previewId } from "@/lib/list-query";
 import { formatRub } from "@/lib/money";
 import { listSuppliers, supplierPreview } from "@/lib/services/stock";
@@ -15,6 +15,7 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/suppliers";
 
 async function Preview({ companyId, id, costs }: { companyId: string; id: string; costs: boolean }) {
+  const { branchPrefix } = await requireSession();
   const p = await supplierPreview(companyId, id);
   if (!p) return <p className="text-sm text-slate-500">Поставщик не найден.</p>;
   return (
@@ -27,9 +28,9 @@ async function Preview({ companyId, id, costs }: { companyId: string; id: string
         <>
           <PreviewLines
             title="Последние приходы"
-            lines={p.receipts.map((r) => ({ key: r.id, name: `${receiptNo(r.number, r.numberPrefix)} от ${formatDate(r.date)}`, right: formatRub(r.total) }))}
+            lines={p.receipts.map((r) => ({ key: r.id, name: `${receiptNo(r.number, r.numberPrefix, branchPrefix)} от ${formatDate(r.date)}`, right: formatRub(r.total) }))}
           />
-          <PreviewLines title="Последние заказы" lines={p.orders.map((o) => ({ key: o.id, name: `ЗП-${o.number} от ${formatDate(o.createdAt)}` }))} />
+          <PreviewLines title="Последние заказы" lines={p.orders.map((o) => ({ key: o.id, name: `${docNo("ЗП", o.number, null, branchPrefix)} от ${formatDate(o.createdAt)}` }))} />
         </>
       )}
     </>

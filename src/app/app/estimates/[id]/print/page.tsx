@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { PrintButton } from "@/app/app/orders/[id]/print/print-button";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, formatQty, vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listOrganizations } from "@/lib/services/employees";
 import { estLineTotal, getEstimate } from "@/lib/services/estimates";
@@ -25,7 +25,7 @@ export default async function PrintEstimate({ params }: { params: Promise<{ id: 
       <p className="font-semibold">{org?.name ?? s.companyName}</p>
       <p className="text-slate-600">{[org?.inn && `ИНН ${org.inn}`, org?.address, org?.phone].filter(Boolean).join(", ")}</p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Предварительная калькуляция К-{e.number} от {formatDate(e.createdAt)}
+        Предварительная калькуляция {docNo("К", e.number, null, s.branchPrefix)} от {formatDate(e.createdAt)}
       </h1>
       <p className="mb-1">
         <span className="text-slate-600">Клиент:</span> {e.client.name} {e.client.phone}

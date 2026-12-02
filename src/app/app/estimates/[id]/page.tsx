@@ -5,7 +5,7 @@ import { ActionForm, Submit } from "@/components/form";
 import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { groupWorks, listProducts, worksForPicker } from "@/lib/services/catalog";
 import { ESTIMATE_STATUSES, estimateStatusLabel, estLineTotal, getEstimate } from "@/lib/services/estimates";
@@ -41,7 +41,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
 
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle tab={`К-${e.number} ${e.client.name}`}
+      <PageTitle tab={`${docNo("К", e.number, null, s.branchPrefix)} ${e.client.name}`}
         actions={
           <DocToolbar
             exitHref="/app/estimates"
@@ -50,7 +50,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
           >
             {e.order ? (
               <Link href={`/app/orders/${e.order.id}`} className="rounded-md bg-green-600 px-3 py-2 text-sm font-medium text-white">
-                Открыть {orderNo(e.order.number, e.order.numberPrefix)}
+                Открыть {orderNo(e.order.number, e.order.numberPrefix, s.branchPrefix)}
               </Link>
             ) : (
               <ActionForm action={estimateToOrderAction.bind(null, e.id)}>
@@ -60,7 +60,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
           </DocToolbar>
         }
       >
-        Калькуляция К-{e.number} от {formatDate(e.createdAt)}{" "}
+        Калькуляция {docNo("К", e.number, null, s.branchPrefix)} от {formatDate(e.createdAt)}{" "}
         <Badge tone={e.status === "ACCEPTED" ? "green" : e.status === "SENT" ? "blue" : "slate"}>{estimateStatusLabel(e.status)}</Badge>
       </PageTitle>
 

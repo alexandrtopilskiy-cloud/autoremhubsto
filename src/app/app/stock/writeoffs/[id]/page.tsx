@@ -4,7 +4,7 @@ import { Allowed } from "@/components/manager-only";
 import { Badge, Card, Field, Input, PageTitle, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty } from "@/lib/format";
+import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listProducts } from "@/lib/services/catalog";
 import { getWriteOff } from "@/lib/services/warehouse";
@@ -38,7 +38,7 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
     <div className="flex flex-col gap-4">
       <StockTabs active="writeoffs" />
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`СП-${w.number}`}
+        <PageTitle tab={`${docNo("СП", w.number, null, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/writeoffs"
@@ -50,7 +50,7 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
             />
           }
         >
-          Списание СП-{w.number} от {formatDate(w.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
+          Списание {docNo("СП", w.number, null, s.branchPrefix)} от {formatDate(w.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
         </PageTitle>
         <Card>
           <ActionForm doc action={updateWriteOffAction.bind(null, w.id)} className="flex flex-wrap items-end gap-3">

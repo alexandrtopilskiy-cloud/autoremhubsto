@@ -45,7 +45,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
     <div className="flex flex-col gap-4">
       <StockTabs active="sales" />
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`${saleNo(sale.number, sale.numberPrefix)}`}
+        <PageTitle tab={`${saleNo(sale.number, sale.numberPrefix, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/sales"
@@ -57,7 +57,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
             />
           }
         >
-          Продажа {saleNo(sale.number, sale.numberPrefix)} от {formatDate(sale.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
+          Продажа {saleNo(sale.number, sale.numberPrefix, s.branchPrefix)} от {formatDate(sale.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
         </PageTitle>
         <Card>
           <ActionForm doc action={updateSaleAction.bind(null, sale.id)} className="flex flex-wrap items-end gap-3">

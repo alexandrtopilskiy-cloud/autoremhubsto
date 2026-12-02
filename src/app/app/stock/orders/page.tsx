@@ -7,7 +7,7 @@ import { requireSession } from "@/lib/auth";
 import { PreviewHint, PreviewLines, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
-import { formatDate, formatQty, receiptNo } from "@/lib/format";
+import { docNo, formatDate, formatQty, receiptNo } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listSuppliers } from "@/lib/services/stock";
 import { getSupplierOrder, listSupplierOrders, supplierOrderStatusLabel } from "@/lib/services/supplier-orders";
@@ -25,11 +25,12 @@ const tone = {
 const PATH = "/app/stock/orders";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
+  const { branchPrefix } = await requireSession();
   const o = await getSupplierOrder(companyId, id).catch(() => null);
   if (!o) return <p className="text-sm text-slate-500">Заказ не найден.</p>;
   return (
     <>
-      <PreviewTitle title={`ЗП-${o.number} от ${formatDate(o.createdAt)}`} href={`${PATH}/${o.id}`} />
+      <PreviewTitle title={`${docNo("ЗП", o.number, null, branchPrefix)} от ${formatDate(o.createdAt)}`} href={`${PATH}/${o.id}`} />
       <PreviewRow label="Статус">{supplierOrderStatusLabel(o.status)}</PreviewRow>
       <PreviewRow label="Поставщик">{o.supplier.name}</PreviewRow>
       <PreviewRow label="Телефон">{o.supplier.phone}</PreviewRow>
@@ -37,7 +38,7 @@ async function Preview({ companyId, id }: { companyId: string; id: string }) {
       <PreviewRow label="Приход">
         {o.receipt ? (
           <Link className="text-blue-600 hover:underline" href={`/app/stock/receipts/${o.receipt.id}`}>
-            {receiptNo(o.receipt.number, o.receipt.numberPrefix)}
+            {receiptNo(o.receipt.number, o.receipt.numberPrefix, branchPrefix)}
           </Link>
         ) : null}
       </PreviewRow>
@@ -119,7 +120,7 @@ export default async function SupplierOrdersPage({ searchParams }: { searchParam
                     <ListRow key={o.id} previewHref={previewHref(PATH, sp, o.id)} openHref={`${PATH}/${o.id}`} selected={preview === o.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          ЗП-{o.number}
+                          {docNo("ЗП", o.number, null, s.branchPrefix)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(o.createdAt)}</td>
@@ -130,7 +131,7 @@ export default async function SupplierOrdersPage({ searchParams }: { searchParam
                       <td className={td}>
                         {o.receipt && (
                           <span className="text-blue-600">
-                            {receiptNo(o.receipt.number, o.receipt.numberPrefix)}
+                            {receiptNo(o.receipt.number, o.receipt.numberPrefix, s.branchPrefix)}
                           </span>
                         )}
                       </td>

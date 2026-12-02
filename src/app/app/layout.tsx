@@ -10,7 +10,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const s = await requireSession();
   const local = isLocalRuntime();
   const settingsMenu = local ? MENU_BOTTOM : MENU_BOTTOM.map((item) => item.key === "manage"
-    ? { ...item, children: [...(item.children ?? []), { label: "Мой аккаунт", href: "/app/account" }] }
+    ? { ...item, children: [...(item.children ?? []), { label: "Мой аккаунт", href: "/app/account" },
+      ...(s.isHoldingOwner ? [{ label: "Холдинг", href: "/app/holding" }] : [])] }
     : item);
   const bottom = allowedMenu(s.perms, settingsMenu);
   if (s.isPlatformAdmin) bottom.push({

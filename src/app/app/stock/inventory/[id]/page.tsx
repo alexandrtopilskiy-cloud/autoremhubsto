@@ -4,7 +4,7 @@ import { Allowed } from "@/components/manager-only";
 import { Badge, Card, Field, Input, PageTitle, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty } from "@/lib/format";
+import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listProducts } from "@/lib/services/catalog";
 import { getInventory } from "@/lib/services/warehouse";
@@ -37,7 +37,7 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
     <div className="flex flex-col gap-4">
       <StockTabs active="inventory" />
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`ИН-${inv.number}`}
+        <PageTitle tab={`${docNo("ИН", inv.number, null, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/inventory"
@@ -49,7 +49,7 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
             />
           }
         >
-          Инвентаризация ИН-{inv.number} от {formatDate(inv.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
+          Инвентаризация {docNo("ИН", inv.number, null, s.branchPrefix)} от {formatDate(inv.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
         </PageTitle>
         <Card>
           <ActionForm doc action={updateInventoryCommentAction.bind(null, inv.id)} className="flex flex-wrap items-end gap-3">

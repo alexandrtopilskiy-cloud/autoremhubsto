@@ -49,7 +49,7 @@ export const employeeSchema = z.object({
 const withActive = <T extends { firedAt: Date | null }>(d: T) => ({ ...d, active: !d.firedAt || d.firedAt > new Date() });
 
 /** Работает ли сотрудник сегодня: дата увольнения не наступила. */
-export const isWorking = (e: { active: boolean; firedAt: Date | null }) => e.active && (!e.firedAt || e.firedAt > new Date());
+export const isWorking = (e: { active: boolean; firedAt: Date | null; holdingUnassignedAt?: Date | null }) => !e.holdingUnassignedAt && e.active && (!e.firedAt || e.firedAt > new Date());
 
 export function listAllEmployees(companyId: string, kind?: "MANAGER" | "EXECUTOR") {
   return prisma.employee.findMany({

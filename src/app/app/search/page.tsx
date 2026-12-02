@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Card, Input, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
-import { formatDate, orderNo, vehicleTitle, saleNo } from "@/lib/format";
+import { docNo, formatDate, orderNo, vehicleTitle, saleNo } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { can } from "@/lib/permissions";
 import { searchEverywhere } from "@/lib/services/lists";
@@ -86,14 +86,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               <Item
                 key={o.id}
                 href={`/app/orders/${o.id}`}
-                title={`${orderNo(o.number, o.numberPrefix)} от ${formatDate(o.acceptedAt)}`}
+                title={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} от ${formatDate(o.acceptedAt)}`}
                 note={[o.client.name, o.vehicle ? vehicleTitle(o.vehicle) : "", stageLabel(o.stage)].filter(Boolean).join(" · ")}
               />
             ))}
           </Group>
           <Group title="Калькуляции" all={`/app/estimates?q=${enc}`} empty={found.estimates.length === 0}>
             {found.estimates.map((e) => (
-              <Item key={e.id} href={`/app/estimates/${e.id}`} title={`К-${e.number} от ${formatDate(e.createdAt)}`} note={e.client.name} />
+              <Item key={e.id} href={`/app/estimates/${e.id}`} title={`${docNo("К", e.number, null, s.branchPrefix)} от ${formatDate(e.createdAt)}`} note={e.client.name} />
             ))}
           </Group>
           <Group title="Продажи" empty={found.sales.length === 0}>
@@ -101,7 +101,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               <Item
                 key={x.id}
                 href={`/app/stock/sales/${x.id}`}
-                title={`${saleNo(x.number, x.numberPrefix)} от ${formatDate(x.date)}`}
+                title={`${saleNo(x.number, x.numberPrefix, s.branchPrefix)} от ${formatDate(x.date)}`}
                 note={x.client?.name ?? "Без клиента"}
               />
             ))}

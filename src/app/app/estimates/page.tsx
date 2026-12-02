@@ -4,7 +4,7 @@ import { FilterSelect, ListFilters, Pager, PreviewHead, PreviewRow, SortTh } fro
 import { Badge, PageTitle, td, th } from "@/components/ui";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { requireSession } from "@/lib/auth";
-import { formatDate, orderNo, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, orderNo, vehicleTitle } from "@/lib/format";
 import { listHref, parseListQuery } from "@/lib/list-query";
 import { formatRub } from "@/lib/money";
 import { ESTIMATE_STATUSES, estimateStatusLabel, getEstimate } from "@/lib/services/estimates";
@@ -15,16 +15,17 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/estimates";
 
 async function Preview({ companyId, id, query }: { companyId: string; id: string; query: EstimateQuery }) {
+  const { branchPrefix } = await requireSession();
   const e = await getEstimate(companyId, id).catch(() => null);
   if (!e) return null;
   return (
     <>
-      <PreviewHead title={`К-${e.number} от ${formatDate(e.createdAt)}`} href={`/app/estimates/${e.id}`} close={listHref(PATH, query, { preview: "" })} />
+      <PreviewHead title={`${docNo("К", e.number, null, branchPrefix)} от ${formatDate(e.createdAt)}`} href={`/app/estimates/${e.id}`} close={listHref(PATH, query, { preview: "" })} />
       <PreviewRow label="Статус">{estimateStatusLabel(e.status)}</PreviewRow>
       <PreviewRow label="Заказ-наряд">
         {e.order ? (
           <Link href={`/app/orders/${e.order.id}`} className="text-blue-600 hover:underline">
-            {orderNo(e.order.number, e.order.numberPrefix)}
+            {orderNo(e.order.number, e.order.numberPrefix, branchPrefix)}
           </Link>
         ) : null}
       </PreviewRow>
@@ -128,7 +129,7 @@ export default async function EstimatesPage({ searchParams }: { searchParams: Pr
                     <ListRow key={e.id} previewHref={listHref(PATH, query, { preview: e.id })} openHref={`/app/estimates/${e.id}`} selected={query.preview === e.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          К-{e.number}
+                          {docNo("К", e.number, null, s.branchPrefix)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(e.createdAt)}</td>
@@ -136,7 +137,7 @@ export default async function EstimatesPage({ searchParams }: { searchParams: Pr
                       <td className={td}>{e.vehicle ? vehicleTitle(e.vehicle) : ""}</td>
                       <td className={td}>
                         <Badge tone={e.status === "ACCEPTED" ? "green" : e.status === "SENT" ? "blue" : "slate"}>{estimateStatusLabel(e.status)}</Badge>
-                        {e.order && <span className="ml-2 text-slate-500">{orderNo(e.order.number, e.order.numberPrefix)}</span>}
+                        {e.order && <span className="ml-2 text-slate-500">{orderNo(e.order.number, e.order.numberPrefix, s.branchPrefix)}</span>}
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{formatRub(e.totals.total)}</td>
                       <td className={`${td} py-1.5`}>

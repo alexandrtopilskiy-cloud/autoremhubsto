@@ -41,7 +41,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
     <div className="flex flex-col gap-4">
       <PageTitle tab={e.name.split(" ").slice(0, 2).join(" ")}>
         {e.name}{" "}
-        {isWorking(e) ? <Badge tone="green">работает</Badge> : <Badge>уволен{e.firedAt && ` ${formatDate(e.firedAt)}`}</Badge>}
+        {isWorking(e) ? <Badge tone="green">работает</Badge> : <Badge>{e.holdingUnassignedAt ? "переведён" : "уволен"}{e.firedAt && ` ${formatDate(e.firedAt)}`}</Badge>}
       </PageTitle>
       <p className="-mt-2 text-sm text-slate-500">
         <Link href={`/app/staff?kind=${e.kind}`} className="text-blue-600 hover:underline">

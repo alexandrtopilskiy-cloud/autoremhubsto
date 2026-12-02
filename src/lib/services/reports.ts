@@ -1,3 +1,4 @@
+import { branchPrefixOf } from "./settings";
 // Отчёты. Выручка считается по проведённым заказ-нарядам с датой проведения (closedAt) и проведённым продажам в периоде,
 // реестр — по дате приёма. Период передаётся как полуинтервал [from, to) в UTC.
 import { Prisma } from "@prisma/client";
@@ -49,6 +50,7 @@ const workSum = (w: { normHours: Prisma.Decimal; price: number; discount: number
 // --- 11.2 реестр заказ-нарядов ---
 
 export async function orderRegistry(companyId: string, p: Period): Promise<ReportTable> {
+  const branchPrefix = await branchPrefixOf(companyId);
   const orders = await prisma.workOrder.findMany({
     where: { companyId, acceptedAt: { gte: p.from, lt: p.to } },
     include: { client: true, vehicle: true, manager: true, works: true, items: true, payments: true },
@@ -58,7 +60,7 @@ export async function orderRegistry(companyId: string, p: Period): Promise<Repor
     const t = totalsOf(o);
     return {
       _href: `/app/orders/${o.id}`,
-      number: orderNo(o.number, o.numberPrefix),
+      number: orderNo(o.number, o.numberPrefix, branchPrefix),
       acceptedAt: o.acceptedAt,
       closedAt: o.closedAt,
       client: o.client.name,
@@ -210,6 +212,7 @@ export async function managersReport(companyId: string, p: Period): Promise<Repo
 
 /** Долги клиентов по проведённым заказ-нарядам на текущий момент. */
 export async function clientDebts(companyId: string): Promise<ReportTable> {
+  const branchPrefix = await branchPrefixOf(companyId);
   const orders = await prisma.workOrder.findMany({
     where: { companyId, status: "POSTED" },
     include: { client: true, works: true, items: true, payments: true },
@@ -223,8 +226,8 @@ export async function clientDebts(companyId: string): Promise<ReportTable> {
   type Acc = { _href: string; name: string; phone: string; nums: string[]; due: number };
   const map = new Map<string, Acc>();
   const docs = [
-    ...orders.map((o) => ({ client: o.client, no: orderNo(o.number, o.numberPrefix), due: totalsOf(o).due })),
-    ...sales.map((s) => ({ client: s.client!, no: `${saleNo(s.number, s.numberPrefix)}`, due: saleTotals(s).due })),
+    ...orders.map((o) => ({ client: o.client, no: orderNo(o.number, o.numberPrefix, branchPrefix), due: totalsOf(o).due })),
+    ...sales.map((s) => ({ client: s.client!, no: `${saleNo(s.number, s.numberPrefix, branchPrefix)}`, due: saleTotals(s).due })),
   ];
   for (const d of docs) {
     if (d.due === 0) continue;

@@ -51,12 +51,13 @@ function validateScope(rows: Indexed, companyId: string) {
   const indexes = new Map<string, Set<string>>();
   for (const [table, entries] of rows) {
     const refs = models.get(table)!.fields.filter(f => f.relationFromFields?.length);
+    const omitted = replicaServerOnlyColumns(table);
     for (const { row } of entries.values()) {
       if (Object.hasOwn(row, "companyId") && row.companyId !== companyId) throw new UserError("Обнаружены данные другой СТО.");
       for (const ref of refs) {
         const from = ref.relationFromFields!;
         const to = ref.relationToFields!;
-        if (from.every(key => row[key] === null)) continue;
+        if (from.every(key => row[key] === null || (omitted.includes(key) && !Object.hasOwn(row, key)))) continue;
         const cacheKey = JSON.stringify([ref.type, to]);
         let target = indexes.get(cacheKey);
         if (!target) {

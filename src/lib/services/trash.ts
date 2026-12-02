@@ -1,7 +1,8 @@
+import { branchPrefixOf } from "./settings";
 // 12.6 Корзина. Удалённый документ сохраняется снимком (сам документ, его строки и ссылки на него из других
 // записей) и удаляется из рабочих таблиц, поэтому списки и отчёты его не видят без доп. фильтров.
 // Восстановление создаёт записи заново с прежними id и номером.
-import { orderNo, receiptNo, saleNo } from "../format";
+import { docNo, orderNo, receiptNo, saleNo } from "../format";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { NotFoundError, UserError } from "../errors";
@@ -26,7 +27,7 @@ type Kind = {
   model: string;
   section: Section;
   href: (id: string) => string;
-  title: (d: Row) => string;
+  title: (d: Row, branchPrefix: string | null) => string;
   children: Child[];
   /** Записи, которые ссылаются на документ с обнулением ссылки при удалении: при восстановлении ссылка возвращается. */
   links?: { model: string; fk: string }[];
@@ -46,7 +47,7 @@ export const TRASH_KINDS = {
     model: "workOrder",
     section: "orders",
     href: (id) => `/app/orders/${id}`,
-    title: (d) => `Заказ-наряд ${orderNo(d.number as number, d.numberPrefix as string)}`,
+    title: (d, branchPrefix) => `Заказ-наряд ${orderNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
     children: [
       { model: "workOrderWork", fk: "orderId" },
       { model: "workOrderItem", fk: "orderId" },
@@ -73,7 +74,7 @@ export const TRASH_KINDS = {
     model: "estimate",
     section: "orders",
     href: (id) => `/app/estimates/${id}`,
-    title: (d) => `Калькуляция К-${d.number}`,
+    title: (d, branchPrefix) => `Калькуляция ${docNo("К", d.number as number, null, branchPrefix)}`,
     children: [{ model: "estimateLine", fk: "estimateId" }],
     attachments: "ESTIMATE",
     check: async (_, d) => {
@@ -85,7 +86,7 @@ export const TRASH_KINDS = {
     model: "receipt",
     section: "stock",
     href: (id) => `/app/stock/receipts/${id}`,
-    title: (d) => `Приходная накладная ${receiptNo(d.number as number, d.numberPrefix as string)}`,
+    title: (d, branchPrefix) => `Приходная накладная ${receiptNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
     children: [{ model: "receiptLine", fk: "receiptId" }],
     attachments: "RECEIPT",
     check: draft("Приход"),
@@ -95,7 +96,7 @@ export const TRASH_KINDS = {
     model: "sale",
     section: "stock",
     href: (id) => `/app/stock/sales/${id}`,
-    title: (d) => `Продажа ${saleNo(d.number as number, d.numberPrefix as string)}`,
+    title: (d, branchPrefix) => `Продажа ${saleNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
     children: [{ model: "saleLine", fk: "saleId" }],
     check: async (tx, d) => {
       await draft("Продажа")(tx, d);
@@ -107,7 +108,7 @@ export const TRASH_KINDS = {
     model: "writeOff",
     section: "stock",
     href: (id) => `/app/stock/writeoffs/${id}`,
-    title: (d) => `Списание СП-${d.number}`,
+    title: (d, branchPrefix) => `Списание ${docNo("СП", d.number as number, null, branchPrefix)}`,
     children: [{ model: "writeOffLine", fk: "writeOffId" }],
     check: draft("Списание"),
   },
@@ -116,7 +117,7 @@ export const TRASH_KINDS = {
     model: "inventory",
     section: "stock",
     href: (id) => `/app/stock/inventory/${id}`,
-    title: (d) => `Инвентаризация ИН-${d.number}`,
+    title: (d, branchPrefix) => `Инвентаризация ${docNo("ИН", d.number as number, null, branchPrefix)}`,
     children: [{ model: "inventoryLine", fk: "inventoryId" }],
     check: draft("Инвентаризация"),
   },
@@ -125,7 +126,7 @@ export const TRASH_KINDS = {
     model: "supplierOrder",
     section: "stock",
     href: (id) => `/app/stock/orders/${id}`,
-    title: (d) => `Заказ поставщику ЗП-${d.number}`,
+    title: (d, branchPrefix) => `Заказ поставщику ${docNo("ЗП", d.number as number, null, branchPrefix)}`,
     children: [{ model: "supplierOrderLine", fk: "orderId" }],
     links: [{ model: "receipt", fk: "supplierOrderId" }],
     check: async (_, d) => {
@@ -188,7 +189,7 @@ export async function moveToTrash(companyId: string, kind: string, id: string, a
         companyId,
         kind,
         docId: id,
-        title: k.title(row),
+        title: k.title(row, await branchPrefixOf(companyId, tx)),
         data: JSON.parse(JSON.stringify(snap)) as Prisma.InputJsonValue,
         deletedById: actor?.id,
         deletedByName: actor?.name,

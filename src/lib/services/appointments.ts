@@ -5,7 +5,7 @@ import { contactCode } from "../client-codes";
 import { createWithCode } from "./clients";
 import { NotFoundError, UserError } from "../errors";
 import { isDateStr, isTimeStr, localDate, localMinutes, localToUtc } from "../time";
-import { ownClient, ownEmployee, ownVehicle } from "../tenant";
+import { ownClient, ownAssignedEmployee, ownVehicle } from "../tenant";
 import { createOrder, lockEditableOrder } from "./orders";
 import { checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
 
@@ -83,6 +83,7 @@ async function checkAppointment(
   companyId: string,
   d: z.infer<typeof appointmentSchema>,
   selfId?: string,
+  previousMasterId?: string | null,
 ): Promise<{ startAt: Date; endAt: Date }> {
   const company = await tx.company.findUniqueOrThrow({ where: { id: companyId } });
   if (d.clientId) await ownClient(tx, companyId, d.clientId);
@@ -90,7 +91,7 @@ async function checkAppointment(
     const v = await ownVehicle(tx, companyId, d.vehicleId);
     if (d.clientId && v.clientId !== d.clientId) throw new UserError("Автомобиль принадлежит другому клиенту");
   }
-  if (d.masterId) await ownEmployee(tx, companyId, d.masterId);
+  if (d.masterId && d.masterId !== previousMasterId) await ownAssignedEmployee(tx, companyId, d.masterId);
   const startAt = localToUtc(d.date, d.start, company.utcOffset);
   const endDate = d.endDate || d.date;
   const endAt = localToUtc(endDate, d.end, company.utcOffset);
@@ -136,7 +137,7 @@ export async function updateAppointment(companyId: string, id: string, input: un
     const order = existing.orderId ? await lockEditableOrder(tx, companyId, existing.orderId) : null;
     await lockSchedule(tx, companyId);
     const data = order ? { ...d, clientId: order.clientId, vehicleId: order.vehicleId } : d;
-    const t = await checkAppointment(tx, companyId, data, id);
+    const t = await checkAppointment(tx, companyId, data, id, existing.masterId);
     return tx.appointment.update({ where: { id }, data: { ...toData(data), ...t } });
   });
 }

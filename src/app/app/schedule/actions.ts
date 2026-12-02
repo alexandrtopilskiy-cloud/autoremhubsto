@@ -98,7 +98,7 @@ export async function bookingOrdersAction(clientId: string, vehicleId: string) {
       const status = orderProgress(order, now);
       return {
         id: order.id, bookingCount: order.appointments.filter(({ stage }) => stage !== "CANCELLED").length,
-        label: [orderNo(order.number, order.numberPrefix), formatDate(order.acceptedAt), ORDER_PROGRESS[status], order.reason].filter(Boolean).join(" · "),
+        label: [orderNo(order.number, order.numberPrefix, session.branchPrefix), formatDate(order.acceptedAt), ORDER_PROGRESS[status], order.reason].filter(Boolean).join(" · "),
       };
     });
   });

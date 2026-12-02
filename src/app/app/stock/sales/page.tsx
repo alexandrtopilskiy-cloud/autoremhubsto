@@ -21,11 +21,12 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/sales";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
+  const { branchPrefix } = await requireSession();
   const x = await getSale(companyId, id).catch(() => null);
   if (!x) return <p className="text-sm text-slate-500">Продажа не найдена.</p>;
   return (
     <>
-      <PreviewTitle title={`${saleNo(x.number, x.numberPrefix)} от ${formatDate(x.date)}`} href={`${PATH}/${x.id}`} />
+      <PreviewTitle title={`${saleNo(x.number, x.numberPrefix, branchPrefix)} от ${formatDate(x.date)}`} href={`${PATH}/${x.id}`} />
       <PreviewRow label="Статус">{docStatus(x.status === "POSTED")}</PreviewRow>
       <PreviewRow label="Покупатель">
         {x.client ? (
@@ -134,7 +135,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                     {list.rows.map((x) => (
                       <ListRow key={x.id} previewHref={listHref(PATH, query, { preview: x.id })} openHref={`${PATH}/${x.id}`} selected={preview === x.id}>
                         <td className={td}>
-                          <span className="text-blue-600">{saleNo(x.number, x.numberPrefix)}</span>
+                          <span className="text-blue-600">{saleNo(x.number, x.numberPrefix, s.branchPrefix)}</span>
                         </td>
                         <td className={td}>{formatDate(x.date)}</td>
                         <td className={td}>{x.client?.name ?? "Розничный покупатель"}</td>
