@@ -9,8 +9,10 @@ import { logoutAction } from "./actions";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const s = await requireSession();
   const local = isLocalRuntime();
-  const bottom = allowedMenu(s.perms, MENU_BOTTOM);
-  if (!local) bottom.push({ key: "account", label: "Мой аккаунт", href: "/app/account", icon: "user" });
+  const settingsMenu = local ? MENU_BOTTOM : MENU_BOTTOM.map((item) => item.key === "manage"
+    ? { ...item, children: [...(item.children ?? []), { label: "Мой аккаунт", href: "/app/account" }] }
+    : item);
+  const bottom = allowedMenu(s.perms, settingsMenu);
   if (s.isPlatformAdmin) bottom.push({
     key: "developer", label: "Разработчик", icon: "manage",
     children: [{ href: "/app/developer/workshops", label: "Управление СТО" }],

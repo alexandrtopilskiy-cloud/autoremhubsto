@@ -48,17 +48,25 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Введите пароль"),
 });
 
-/** Проверка логина. Возвращает пользователя и компанию, в которую войти. */
+/** Проверяет пароль и возвращает доступные аккаунту СТО в порядке подключения. */
 export async function authenticate(input: unknown) {
   const data = loginSchema.parse(input);
   const user = await prisma.user.findUnique({
     where: { email: data.email },
-    include: { memberships: { where: { platformBlockedAt: null, company: { platformBlockedAt: null } }, orderBy: { createdAt: "asc" }, take: 1 } },
+    select: {
+      id: true,
+      passwordHash: true,
+      memberships: {
+        where: { platformBlockedAt: null, company: { platformBlockedAt: null } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { company: { select: { id: true, name: true, city: true } } },
+      },
+    },
   });
   if (!user || !(await verifyPassword(data.password, user.passwordHash))) {
     throw new UserError("Неверный email или пароль");
   }
-  const m = user.memberships[0];
-  if (!m) throw new UserError("У пользователя нет доступной СТО");
-  return { userId: user.id, companyId: m.companyId, verifiedPasswordHash: user.passwordHash };
+  const workshops = user.memberships.map(({ company }) => company);
+  if (!workshops.length) throw new UserError("У пользователя нет доступной СТО");
+  return { userId: user.id, companyId: workshops[0].id, verifiedPasswordHash: user.passwordHash, workshops };
 }
