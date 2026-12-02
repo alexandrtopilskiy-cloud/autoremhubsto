@@ -5,7 +5,7 @@ import { Allowed } from "@/components/manager-only";
 import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty, receiptNo } from "@/lib/format";
+import { docNo, formatDate, formatQty, receiptNo } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listGroups, listProducts } from "@/lib/services/catalog";
 import { listSuppliers } from "@/lib/services/stock";
@@ -41,7 +41,7 @@ export default async function SupplierOrderPage({ params }: { params: Promise<{ 
     <div className="flex flex-col gap-4">
       <StockTabs active="orders" />
       <Allowed perms={s.perms} section="stock" flag="costs">
-        <PageTitle tab={`ЗП-${o.number} ${o.supplier.name}`}
+        <PageTitle tab={`${docNo("ЗП", o.number, null, s.branchPrefix)} ${o.supplier.name}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/orders"
@@ -74,7 +74,7 @@ export default async function SupplierOrderPage({ params }: { params: Promise<{ 
             </DocToolbar>
           }
         >
-          Заказ поставщику ЗП-{o.number} от {formatDate(o.createdAt)}{" "}
+          Заказ поставщику {docNo("ЗП", o.number, null, s.branchPrefix)} от {formatDate(o.createdAt)}{" "}
           <Badge tone={o.status === "RECEIVED" ? "green" : o.status === "SENT" ? "blue" : o.status === "NEW" ? "amber" : "slate"}>
             {supplierOrderStatusLabel(o.status)}
           </Badge>
@@ -83,7 +83,7 @@ export default async function SupplierOrderPage({ params }: { params: Promise<{ 
           <p className="text-sm">
             По заказу создан приход{" "}
             <Link className="text-blue-600 hover:underline" href={`/app/stock/receipts/${o.receipt.id}`}>
-              {receiptNo(o.receipt.number, o.receipt.numberPrefix)}
+              {receiptNo(o.receipt.number, o.receipt.numberPrefix, s.branchPrefix)}
             </Link>
             {o.receipt.status === "DRAFT" && ", проверьте количество и проведите его"}.
           </p>

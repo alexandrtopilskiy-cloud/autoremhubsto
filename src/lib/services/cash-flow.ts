@@ -1,3 +1,4 @@
+import { branchPrefixOf } from "./settings";
 // Отчёт «Движение денежных средств» (Деньги → ДДС): по статьям доходов и расходов или по счетам,
 // за период с разбивкой по месяцам. Деньги — оплаты заказ-нарядов (Payment) и операции по кассам (CashOperation).
 import type { CashboxKind } from "@prisma/client";
@@ -73,6 +74,7 @@ async function balancesBefore(companyId: string, at: Date): Promise<Map<string, 
 }
 
 async function flowEntries(companyId: string, from: Date, to: Date, cashboxId?: string): Promise<FlowEntry[]> {
+  const branchPrefix = await branchPrefixOf(companyId);
   const where = { companyId, ...(cashboxId ? { cashboxId } : {}) };
   const [categories, pays, ops] = await Promise.all([
     listCategories(companyId),
@@ -91,7 +93,7 @@ async function flowEntries(companyId: string, from: Date, to: Date, cashboxId?: 
       cashbox: p.cashbox?.name ?? "Без кассы",
       amount: p.amount,
       categoryId: resolve.payment(p.amount).id,
-      title: `${p.amount < 0 ? "Возврат по" : "Оплата"} ${orderNo(p.order.number, p.order.numberPrefix)}, ${p.order.client.name}`,
+      title: `${p.amount < 0 ? "Возврат по" : "Оплата"} ${orderNo(p.order.number, p.order.numberPrefix, branchPrefix)}, ${p.order.client.name}`,
       comment: p.comment,
       href: `/app/orders/${p.order.id}`,
     })),

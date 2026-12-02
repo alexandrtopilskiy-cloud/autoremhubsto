@@ -11,8 +11,8 @@ import { ClientStatisticsFilters } from "./statistics-filters";
 type Params = Record<string, string | string[] | undefined>;
 export const firstParam = (value: Params[string]) => Array.isArray(value) ? value[0] ?? "" : value ?? "";
 
-export async function ClientStatistics({ companyId, userId, clientId, vehicles, params }: {
-  companyId: string; userId: string; clientId: string;
+export async function ClientStatistics({ companyId, userId, clientId, vehicles, params, branchPrefix }: {
+  companyId: string; userId: string; clientId: string; branchPrefix: string | null;
   vehicles: { id: string; make: string; model: string; year: number | null; plate: string | null }[];
   params: Params;
 }) {
@@ -75,7 +75,7 @@ export async function ClientStatistics({ companyId, userId, clientId, vehicles, 
             </thead>
             <tbody>
               {report.rows.map((order) => {
-                const cells = statisticCells(order, now);
+                const cells = statisticCells(order, now, branchPrefix);
                 return <tr key={order.id} className="border-b border-slate-100 last:border-0">
                   {selected.map((key) => (
                     <td key={key} className={td}>{key === "order"

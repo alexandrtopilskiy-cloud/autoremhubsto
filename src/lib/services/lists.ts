@@ -2,7 +2,8 @@
 // и поиск «Везде» по всем разделам сразу.
 import type { DocStatus, EstimateStatus, OrderStage, Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { docNumber, paginate, periodWhere, sortBy, type ListQuery } from "../list-query";
+import { docNumber, hasBranchDocumentNumber, localDocumentQuery, paginate, periodWhere, sortBy, type ListQuery } from "../list-query";
+import { branchPrefixOf } from "./settings";
 import { ESTIMATE_STATUSES } from "./estimates";
 import { syncEstimateTotals, syncOrderTotals, syncReceiptTotals, syncSaleTotals } from "./doc-totals";
 import { STAGES } from "./orders";
@@ -83,8 +84,13 @@ export const ORDER_SORTS = ["number", "date", "client", "total", "due"] as const
 export const ORDER_FILTERS = ["stage", "status", "org", "manager", "debt"] as const;
 export type OrderQuery = ListQuery<(typeof ORDER_SORTS)[number]>;
 
+async function searchDocumentNumber(companyId: string, query: string) {
+  if (!hasBranchDocumentNumber(query)) return query;
+  return localDocumentQuery(query, await branchPrefixOf(companyId));
+}
+
 async function orderSearchTerms(companyId: string, query: string): Promise<Prisma.WorkOrderWhereInput[]> {
-  const number = docNumber(query);
+  const number = docNumber(await searchDocumentNumber(companyId, query));
   const words = number === null ? query.split(/\s+/).filter(Boolean).slice(0, 12) : [query];
   return Promise.all(words.map(async (word) => {
     const rawDigits = /^[+()0-9-]+$/.test(word) ? word.replace(/\D/g, "") : "";
@@ -170,7 +176,7 @@ export const ESTIMATE_FILTERS = ["status", "converted"] as const;
 export type EstimateQuery = ListQuery<(typeof ESTIMATE_SORTS)[number]>;
 
 export async function searchEstimates(companyId: string, q: EstimateQuery, tz: number) {
-  const n = q.q ? docNumber(q.q) : null;
+  const n = q.q ? docNumber(await searchDocumentNumber(companyId, q.q)) : null;
   const { status, converted } = q.f;
   const where: Prisma.EstimateWhereInput = {
     companyId,
@@ -213,7 +219,7 @@ export type ReceiptQuery = ListQuery<(typeof RECEIPT_SORTS)[number]>;
 
 /** Приходные: номер (свой или поставщика), поставщик; отбор по статусу, поставщику и периоду. */
 export async function searchReceipts(companyId: string, q: ReceiptQuery, tz: number) {
-  const n = q.q ? docNumber(q.q) : null;
+  const n = q.q ? docNumber(await searchDocumentNumber(companyId, q.q)) : null;
   const { status, supplier } = q.f;
   const where: Prisma.ReceiptWhereInput = {
     companyId,
@@ -252,7 +258,7 @@ export type SaleQuery = ListQuery<(typeof SALE_SORTS)[number]>;
 
 /** Продажи без ремонта: номер, покупатель (имя, телефон, госномер), комментарий; отбор по статусу, долгу и периоду. */
 export async function searchSales(companyId: string, q: SaleQuery, tz: number) {
-  const n = q.q ? docNumber(q.q) : null;
+  const n = q.q ? docNumber(await searchDocumentNumber(companyId, q.q)) : null;
   const { status, debt } = q.f;
   const where: Prisma.SaleWhereInput = {
     companyId,
@@ -383,8 +389,9 @@ export async function searchEverywhere(
   const q = query.trim();
   if (q.length < 2 && docNumber(q) === null) return null;
   // «ЗН-12», «К-12», «РТ-12» ищут номер только в своём виде документов, просто «12» — во всех
-  const prefix = q.match(/^([а-яё]{1,3})\s*-?\s*[aа]?\d+$/i)?.[1].toUpperCase();
-  const num = (kind: string) => (!prefix || prefix === kind ? docNumber(q) : null);
+  const numberQuery = await searchDocumentNumber(companyId, q);
+  const prefix = numberQuery.match(/^([а-яё]{1,3})\s*-?\s*[aа]?\d+$/i)?.[1].toUpperCase();
+  const num = (kind: string) => (!prefix || prefix === kind ? docNumber(numberQuery) : null);
   const none = Promise.resolve([]);
   const [clients, orders, estimates, sales, products] = await Promise.all([
     sections.clients

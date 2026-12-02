@@ -1,3 +1,5 @@
+import { orderNo } from "../format";
+import { branchPrefixOf } from "./settings";
 import { z } from "zod";
 import type { PaymentMethod, Prisma } from "@prisma/client";
 import { prisma } from "../db";
@@ -110,6 +112,7 @@ export type JournalRow = {
 
 /** Журнал движения денег за период: оплаты заказ-нарядов и прочие операции. */
 export async function cashJournal(companyId: string, from: Date, to: Date, cashboxId?: string): Promise<JournalRow[]> {
+  const branchPrefix = await branchPrefixOf(companyId);
   const where = { companyId, ...(cashboxId ? { cashboxId } : {}) };
   const [pays, ops] = await Promise.all([
     prisma.payment.findMany({
@@ -127,7 +130,7 @@ export async function cashJournal(companyId: string, from: Date, to: Date, cashb
       date: p.paidAt,
       cashbox: p.cashbox?.name ?? "—",
       amount: p.amount,
-      title: `${p.amount < 0 ? "Возврат по" : "Оплата"} ЗН-${p.order.number}, ${p.order.client.name}`,
+      title: `${p.amount < 0 ? "Возврат по" : "Оплата"} ${orderNo(p.order.number, p.order.numberPrefix, branchPrefix)}, ${p.order.client.name}`,
       comment: p.comment,
       orderId: p.order.id,
     })),

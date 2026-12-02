@@ -5,7 +5,7 @@ import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { Badge, Card, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
-import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { previewHref, previewId } from "@/lib/list-query";
 import { listPartsRequests, REQUEST_STATUSES, requestStatusLabel } from "@/lib/services/parts-requests";
 import { stockBalances } from "@/lib/services/stock";
@@ -34,9 +34,9 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
           panel={
             r ? (
               <>
-                <PreviewTitle title={`ТР-${r.number}`} sub={formatDate(r.createdAt, true)} href={`/app/orders/${r.order.id}`} open="Открыть заказ-наряд" />
+                <PreviewTitle title={`${docNo("ТР", r.number, null, s.branchPrefix)}`} sub={formatDate(r.createdAt, true)} href={`/app/orders/${r.order.id}`} open="Открыть заказ-наряд" />
                 <PreviewRow label="Статус">{requestStatusLabel(r.status)}</PreviewRow>
-                <PreviewRow label="Заказ-наряд">{orderNo(r.order.number, r.order.numberPrefix)}</PreviewRow>
+                <PreviewRow label="Заказ-наряд">{orderNo(r.order.number, r.order.numberPrefix, s.branchPrefix)}</PreviewRow>
                 <PreviewRow label="Клиент">{r.order.client.name}</PreviewRow>
                 <PreviewRow label="Автомобиль">{r.order.vehicle ? vehicleTitle(r.order.vehicle) : null}</PreviewRow>
                 <PreviewRow label="Запросил">{r.requestedBy?.name}</PreviewRow>
@@ -108,11 +108,11 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                   <tbody>
                     {list.map((x) => (
                       <ListRow key={x.id} previewHref={previewHref(PATH, sp, x.id)} openHref={`/app/orders/${x.order.id}`} selected={preview === x.id}>
-                        <td className={td}>ТР-{x.number}</td>
+                        <td className={td}>{docNo("ТР", x.number, null, s.branchPrefix)}</td>
                         <td className={`${td} whitespace-nowrap`}>{formatDate(x.createdAt, true)}</td>
                         <td className={td}>
                           <span className="text-blue-600">
-                            {orderNo(x.order.number, x.order.numberPrefix)}
+                            {orderNo(x.order.number, x.order.numberPrefix, s.branchPrefix)}
                           </span>
                         </td>
                         <td className={td}>

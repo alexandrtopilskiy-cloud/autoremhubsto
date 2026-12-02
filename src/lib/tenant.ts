@@ -2,7 +2,7 @@
 // и обязана фильтровать по нему. Здесь — проверки принадлежности связанных записей.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { NotFoundError } from "./errors";
+import { NotFoundError, UserError } from "./errors";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -22,6 +22,12 @@ export async function ownEmployee(db: Db, companyId: string, id: string) {
   const e = await db.employee.findFirst({ where: { id, companyId } });
   if (!e) throw new NotFoundError("Сотрудник");
   return e;
+}
+
+export async function ownAssignedEmployee(db: Db, companyId: string, id: string) {
+  const employee = await ownEmployee(db, companyId, id);
+  if (employee.holdingUnassignedAt) throw new UserError("Сотрудник переведён в другой филиал");
+  return employee;
 }
 
 export async function ownOrder(db: Db, companyId: string, id: string) {

@@ -22,11 +22,12 @@ import { OrderProgressBadge } from "./order-progress-badge";
 const PATH = "/app/orders";
 
 async function Preview({ companyId, id, query }: { companyId: string; id: string; query: OrderQuery }) {
+  const { branchPrefix } = await requireSession();
   const o = await getOrder(companyId, id).catch(() => null);
   if (!o) return null;
   return (
     <>
-      <PreviewHead title={`${orderNo(o.number, o.numberPrefix)} от ${formatDate(o.acceptedAt)}`} href={`/app/orders/${o.id}`} close={listHref(PATH, query, { preview: "" })} />
+      <PreviewHead title={`${orderNo(o.number, o.numberPrefix, branchPrefix)} от ${formatDate(o.acceptedAt)}`} href={`/app/orders/${o.id}`} close={listHref(PATH, query, { preview: "" })} />
       <PreviewRow label="Статус"><OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={Date.now()} /></PreviewRow>
       <PreviewRow label="Клиент">
         <Link href={`/app/clients/${o.clientId}`} className="text-blue-600 hover:underline">
@@ -151,7 +152,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                     <ListRow key={o.id} previewHref={listHref(PATH, query, { preview: o.id })} openHref={`/app/orders/${o.id}`} selected={query.preview === o.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          {orderNo(o.number, o.numberPrefix)}
+                          {orderNo(o.number, o.numberPrefix, s.branchPrefix)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(o.acceptedAt)}</td>

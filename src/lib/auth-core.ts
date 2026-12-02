@@ -50,6 +50,8 @@ export type SessionCtx = {
   userName: string;
   companyId: string;
   companyName: string;
+  branchPrefix: string | null;
+  isHoldingOwner: boolean;
   role: Role;
   /** Название роли для шапки: своя роль СТО или встроенная. */
   roleName: string;
@@ -73,7 +75,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
   // Доступ к компании мог быть отозван после входа.
   const m = await prisma.membership.findUnique({
     where: { userId_companyId: { userId: s.userId, companyId: s.companyId } },
-    include: { company: { include: { offlineReserve: { select: { phase: true, masterMembershipId: true } }, desktopSync: { select: { leaseUntil: true, localMode: true } } } }, customRole: true },
+    include: { company: { include: { holding: { select: { ownerId: true } }, offlineReserve: { select: { phase: true, masterMembershipId: true } }, desktopSync: { select: { leaseUntil: true, localMode: true } } } }, customRole: true },
   });
   if (!m || m.platformBlockedAt || m.company.platformBlockedAt) return null;
   const custom = m.role !== "OWNER" ? m.customRole : null;
@@ -89,6 +91,8 @@ export async function resolveSession(token: string | undefined): Promise<Session
     userName: s.user.name?.trim() || s.user.email,
     companyId: s.companyId,
     companyName: m.company.name,
+    branchPrefix: m.company.branchPrefix,
+    isHoldingOwner: !local && m.role === "OWNER" && m.company.holding?.ownerId === s.userId,
     role: m.role,
     roleName: custom?.name ?? roleLabel(m.role),
     perms: cloudReadOnly ? viewOnlyPermissions(perms) : perms,

@@ -28,7 +28,7 @@ export default async function PrintOrder({ params }: { params: Promise<{ id: str
         {[org?.inn && `ИНН ${org.inn}`, org?.address, org?.phone].filter(Boolean).join(", ")}
       </p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Заказ-наряд {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}
+        Заказ-наряд {orderNo(o.number, o.numberPrefix, s.branchPrefix)} от {formatDate(o.acceptedAt)}
       </h1>
       <table className="mb-4 w-full">
         <tbody>

@@ -36,7 +36,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     <div className="flex flex-col gap-4">
       <StockTabs active="receipts" />
       <Allowed perms={s.perms} section="stock" flag="costs">
-        <PageTitle tab={`${receiptNo(r.number, r.numberPrefix)}`}
+        <PageTitle tab={`${receiptNo(r.number, r.numberPrefix, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/receipts"
@@ -48,7 +48,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
             />
           }
         >
-          Приход {receiptNo(r.number, r.numberPrefix)} от {formatDate(r.date)}{" "}
+          Приход {receiptNo(r.number, r.numberPrefix, s.branchPrefix)} от {formatDate(r.date)}{" "}
           <Badge tone={posted ? "green" : "amber"}>{posted ? "Проведён" : "Черновик"}</Badge>
         </PageTitle>
         <Card>

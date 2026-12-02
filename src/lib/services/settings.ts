@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
 import { ownOrganization } from "../tenant";
@@ -44,4 +45,9 @@ export async function updateOrganization(companyId: string, id: string, input: u
   await ownOrganization(prisma, companyId, id);
   const data = organizationSchema.parse(input);
   return prisma.organization.update({ where: { id }, data });
+}
+
+
+export async function branchPrefixOf(companyId: string, db: Pick<Prisma.TransactionClient, "company"> = prisma) {
+  return (await db.company.findUniqueOrThrow({ where: { id: companyId }, select: { branchPrefix: true } })).branchPrefix;
 }

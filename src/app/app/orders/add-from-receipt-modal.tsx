@@ -15,7 +15,7 @@ type ReceiptLine = {
 
 type Receipt = {
   id: string;
-  number: number;
+  numberLabel: string;
   date: Date;
   supplier: { name: string } | null;
   lines: ReceiptLine[];
@@ -124,7 +124,7 @@ export function AddFromReceiptModal({ orderId }: { orderId: string }) {
                         onChange={(e) => toggleReceipt(r, e.target.checked)}
                         className="w-4 h-4 cursor-pointer"
                       />
-                      Приход №{r.number} от {formatDate(r.date)} ({r.supplier?.name || "Без поставщика"})
+                      Приход {r.numberLabel} от {formatDate(r.date)} ({r.supplier?.name || "Без поставщика"})
                     </div>
                     <table className="w-full text-sm">
                       <tbody>

@@ -1,3 +1,5 @@
+import { docNo } from "../format";
+import { branchPrefixOf } from "./settings";
 // 5.8 Заказы поставщикам: что и по какой цене заказали. Склад не двигают; при поступлении товара
 // из заказа создаётся черновик приходной накладной с теми же строками.
 import { z } from "zod";
@@ -204,7 +206,7 @@ export async function receiveSupplierOrder(companyId: string, id: string) {
         number,
         supplierId: o.supplierId,
         supplierOrderId: o.id,
-        comment: `По заказу поставщику ЗП-${o.number}`,
+        comment: `По заказу поставщику ${docNo("ЗП", o.number, null, await branchPrefixOf(companyId, tx))}`,
         lines: {
           create: lines.map((l) => ({
             productId: l.productId,

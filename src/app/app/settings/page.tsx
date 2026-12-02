@@ -12,6 +12,8 @@ import { minutesToTime, UTC_OFFSETS } from "@/lib/time";
 import { createWorkplaceAction, updateWorkplaceAction } from "../schedule/actions";
 import { createOrganizationAction, updateCompanyAction, updateOrganizationAction } from "../manage-actions";
 
+import { isLocalRuntime } from "@/lib/local-runtime";
+import { HoldingCard } from "./holding-card";
 import { OfflineReserveCard } from "./offline/reserve-card";
 
 type Org = { name?: string; inn?: string | null; kpp?: string | null; ogrn?: string | null; address?: string | null; phone?: string | null };
@@ -95,6 +97,8 @@ export default async function SettingsPage() {
             <Submit>Сохранить</Submit>
           </ActionForm>
         </Card>
+        {s.role === "OWNER" && !isLocalRuntime() &&
+          <HoldingCard companyId={s.companyId} userId={s.userId} readOnly={s.cloudReadOnly} />}
         <Card title="Посты (рабочие места)">
           <p className="mb-3 text-sm text-slate-600">По постам ведётся запись на сервис и считается их загрузка.</p>
           <div className="flex flex-col divide-y">

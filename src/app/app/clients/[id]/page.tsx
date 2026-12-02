@@ -230,7 +230,7 @@ export default async function ClientPage({
         </>
       )}
 
-      {tab === "statistics" && <ClientStatistics companyId={s.companyId} userId={s.userId} clientId={client.id}
+      {tab === "statistics" && <ClientStatistics branchPrefix={s.branchPrefix} companyId={s.companyId} userId={s.userId} clientId={client.id}
         vehicles={client.vehicles} params={sp} />}
 
       {tab === "history" && (
@@ -250,7 +250,7 @@ export default async function ClientPage({
                   <tr key={o.id} className="border-b last:border-0">
                     <td className={td}>
                       <Link className="text-blue-600 hover:underline" href={`/app/orders/${o.id}`}>
-                        {orderNo(o.number, o.numberPrefix)}
+                        {orderNo(o.number, o.numberPrefix, s.branchPrefix)}
                       </Link>
                     </td>
                     <td className={td}>{formatDate(o.acceptedAt)}</td>

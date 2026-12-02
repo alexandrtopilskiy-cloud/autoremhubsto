@@ -56,7 +56,7 @@ export default async function AppointmentListPage({
               <PreviewRow label="Заказ-наряд">
                 {sel.order ? (
                   <Link href={`/app/orders/${sel.order.id}`} className="text-blue-600 hover:underline">
-                    {orderNo(sel.order.number, sel.order.numberPrefix)}
+                    {orderNo(sel.order.number, sel.order.numberPrefix, s.branchPrefix)}
                   </Link>
                 ) : null}
               </PreviewRow>
@@ -131,7 +131,7 @@ export default async function AppointmentListPage({
                       <td className={td}>
                         {a.order && (
                           <span className="text-blue-600">
-                            {orderNo(a.order.number, a.order.numberPrefix)}
+                            {orderNo(a.order.number, a.order.numberPrefix, s.branchPrefix)}
                           </span>
                         )}
                       </td>

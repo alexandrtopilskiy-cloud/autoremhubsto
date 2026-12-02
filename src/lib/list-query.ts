@@ -108,6 +108,15 @@ export function sortBy<T>(rows: T[], key: (r: T) => string | number | Date | nul
 }
 
 /** Номер документа из строки поиска: «125», «ЗН-125», «к-7». */
+const branchNumber = /^([а-яё]{1,3})-([a-z0-9]{2,8})-([aа]?\d{1,9})$/i;
+
+export function localDocumentQuery(query: string, branchPrefix: string | null) {
+  const match = query.trim().match(branchNumber);
+  return match && match[2].toUpperCase() === branchPrefix ? `${match[1]}-${match[3]}` : query;
+}
+
+export const hasBranchDocumentNumber = (query: string) => branchNumber.test(query.trim());
+
 export function docNumber(q: string): number | null {
   const m = q.trim().match(/^(?:[а-яa-z]{1,3}\s*-?\s*)?[aа]?(\d{1,9})$/i); // «ЗН-A519»: буква повторившегося номера
   return m ? Number(m[1]) : null;

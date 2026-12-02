@@ -3,7 +3,7 @@ import { PrintButton } from "@/app/app/orders/[id]/print/print-button";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty } from "@/lib/format";
+import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { getSupplierOrder } from "@/lib/services/supplier-orders";
 
@@ -36,7 +36,7 @@ export default async function PrintSupplierOrder({ params }: { params: Promise<{
         {org?.phone && `, ${org.phone}`}
       </p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Заказ № {o.number} от {formatDate(o.createdAt)}
+        Заказ {s.branchPrefix ? docNo("ЗП", o.number, null, s.branchPrefix) : `№ ${o.number}`} от {formatDate(o.createdAt)}
       </h1>
       <table className="mb-4 w-full border-collapse">
         <thead>

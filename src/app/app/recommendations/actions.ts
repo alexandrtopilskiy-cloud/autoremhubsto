@@ -51,7 +51,7 @@ export async function recommendationOrderChoicesAction(documentId: string) {
     const now = new Date();
     orders = (await recommendationOrderChoices(session.companyId, documentId)).map((order) => ({
       id: order.id,
-      label: [orderNo(order.number, order.numberPrefix), formatDate(order.acceptedAt),
+      label: [orderNo(order.number, order.numberPrefix, session.branchPrefix), formatDate(order.acceptedAt),
         ORDER_PROGRESS[orderProgress(order, now)], order.reason].filter(Boolean).join(" · "),
     }));
   });

@@ -28,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const money = new Set<string>(STAT_MONEY);
   const now = new Date();
   for (const order of report.rows) {
-    const cells = statisticCells(order, now);
+    const cells = statisticCells(order, now, session.branchPrefix);
     sheet.addRow(columns.map((key) => money.has(key) ? Number(cells[key]) / 100 : cells[key]));
   }
   const sums = statisticTotals(columns, report.sums);

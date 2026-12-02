@@ -36,7 +36,9 @@ export const replicaFormat = 1;
 
 // Keep the v1 contract and digest readable by already installed Windows programs.
 const serverOnlyColumns: Record<string, string[]> = {
-  Company: ["platformBlockedAt"],
+  Company: ["platformBlockedAt", "holdingId", "branchPrefix"],
+  Employee: ["holdingStaffKey", "holdingUnassignedAt"],
+  Organization: ["holdingEntityKey"],
   Membership: ["platformBlockedAt"],
   Client: ["personLastName", "personFirstName", "personMiddleName", "legalForm", "registeredName"],
   WorkOrderWork: ["unitNormHours", "multiplicity"],

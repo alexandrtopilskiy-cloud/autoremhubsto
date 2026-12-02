@@ -26,6 +26,7 @@ const FORM = "client-filters";
 const KIND_SHORT = { PERSON: "ФЛ", ENTREPRENEUR: "ИП", LEGAL: "ЮЛ" } as const;
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
+  const { branchPrefix } = await requireSession();
   const c = await clientPreview(companyId, id);
   if (!c) return <p className="text-sm text-slate-500">Клиент не найден.</p>;
   const discounts = [c.partsDiscount && `товары ${c.partsDiscount}%`, c.discount && `работы ${c.discount}%`].filter(Boolean).join(", ");
@@ -78,7 +79,7 @@ async function Preview({ companyId, id }: { companyId: string; id: string }) {
           {c.orders.map((o) => (
             <li key={o.id} className="flex justify-between gap-2">
               <Link href={`/app/orders/${o.id}`} className="text-blue-600 hover:underline">
-                {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}
+                {orderNo(o.number, o.numberPrefix, branchPrefix)} от {formatDate(o.acceptedAt)}
               </Link>
               <span className="text-slate-500">
                 <OrderProgressBadge source={o} renderedAt={Date.now()} /> · {formatRub(o.totals.total)}

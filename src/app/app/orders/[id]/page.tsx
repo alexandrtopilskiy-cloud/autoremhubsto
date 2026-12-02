@@ -5,7 +5,7 @@ import { ActionForm, Submit } from "@/components/form";
 import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub, lineTotal } from "@/lib/money";
 import { listGroups, listWorkGroups } from "@/lib/services/catalog";
 import { listEmployees } from "@/lib/services/employees";
@@ -99,7 +99,7 @@ export default async function OrderPage({
   const issuer = can(s.perms, "stock", "EDIT");
   const cashier = can(s.perms, "cash", "CREATE");
   const car = o.vehicle ? vehicleTitle(o.vehicle) : "автомобиль";
-  const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix)} (${car}). ${s.companyName}`;
+  const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix, s.branchPrefix)} (${car}). ${s.companyName}`;
   const posted = o.status === "POSTED";
   const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
@@ -132,12 +132,12 @@ export default async function OrderPage({
 
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle tab={`${orderNo(o.number, o.numberPrefix)} ${o.client.name}`}
+      <PageTitle tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
         actions={
           <DocToolbar exitHref="/app/orders" editable={!posted} post={postAction.bind(null, o.id)} unpost={unpostAction.bind(null, o.id)} />
         }
       >
-        {orderNo(o.number, o.numberPrefix)} от {formatDate(o.acceptedAt)}{" "}
+        {orderNo(o.number, o.numberPrefix, s.branchPrefix)} от {formatDate(o.acceptedAt)}{" "}
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
@@ -395,7 +395,7 @@ export default async function OrderPage({
                 {requests.map((r) => (
                   <li key={r.id} className="rounded-md border border-slate-200 p-2">
                     <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <b>ТР-{r.number}</b>
+                      <b>{docNo("ТР", r.number, null, s.branchPrefix)}</b>
                       <Badge tone={r.status === "NEW" ? "amber" : r.status === "ISSUED" ? "green" : "slate"}>{requestStatusLabel(r.status)}</Badge>
                       <span className="text-slate-500">
                         {formatDate(r.createdAt, true)}
@@ -607,7 +607,7 @@ export default async function OrderPage({
                     <tr key={x.id} className={`border-b last:border-0 ${x.id === o.id ? "bg-blue-50" : ""}`}>
                       <td className={td}>
                         <Link href={`/app/orders/${x.id}?tab=client`} className="text-blue-600 hover:underline">
-                          {orderNo(x.number, x.numberPrefix)}
+                          {orderNo(x.number, x.numberPrefix, s.branchPrefix)}
                         </Link>
                       </td>
                       <td className={td}>{formatDate(x.acceptedAt)}</td>

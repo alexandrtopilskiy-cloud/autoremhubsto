@@ -75,7 +75,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
           sel ? (
             <>
               <PreviewTitle title={sel.name} sub={sel.position} href={`${PATH}/${sel.id}`} open="Открыть карточку" />
-              <PreviewRow label="Статус">{isWorking(sel) ? "работает" : "уволен"}</PreviewRow>
+              <PreviewRow label="Статус">{isWorking(sel) ? "работает" : sel.holdingUnassignedAt ? "переведён" : "уволен"}</PreviewRow>
               <PreviewRow label="Телефон">{sel.phone}</PreviewRow>
               {manager && <PreviewRow label="Логин">{sel.user?.email ?? "нет входа в программу"}</PreviewRow>}
               <PreviewRow label="Принят">{formatDate(sel.hiredAt)}</PreviewRow>
@@ -115,7 +115,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
                     <td className={td}>{formatDate(e.hiredAt)}</td>
                     <td className={td}>{formatDate(e.firedAt)}</td>
                     <td className={td}>{percent(e)}</td>
-                    <td className={td}>{isWorking(e) ? <Badge tone="green">работает</Badge> : <Badge>уволен</Badge>}</td>
+                    <td className={td}>{isWorking(e) ? <Badge tone="green">работает</Badge> : <Badge>{e.holdingUnassignedAt ? "переведён" : "уволен"}</Badge>}</td>
                   </ListRow>
                 ))}
                 {list.length === 0 && (

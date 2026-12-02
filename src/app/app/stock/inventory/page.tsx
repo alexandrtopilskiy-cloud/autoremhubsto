@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { PreviewHint, PreviewLines, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
-import { formatDate, formatQty } from "@/lib/format";
+import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { getInventory, listInventories } from "@/lib/services/warehouse";
 import { docStatus } from "../product-select";
@@ -16,12 +16,13 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/inventory";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
+  const { branchPrefix } = await requireSession();
   const inv = await getInventory(companyId, id).catch(() => null);
   if (!inv) return <p className="text-sm text-slate-500">Инвентаризация не найдена.</p>;
   const diff = inv.lines.filter((l) => l.diff !== 0);
   return (
     <>
-      <PreviewTitle title={`ИН-${inv.number} от ${formatDate(inv.date)}`} href={`${PATH}/${inv.id}`} />
+      <PreviewTitle title={`${docNo("ИН", inv.number, null, branchPrefix)} от ${formatDate(inv.date)}`} href={`${PATH}/${inv.id}`} />
       <PreviewRow label="Статус">{docStatus(inv.status === "POSTED")}</PreviewRow>
       <PreviewRow label="Комментарий">{inv.comment}</PreviewRow>
       <PreviewRow label="Позиций">{inv.lines.length}</PreviewRow>
@@ -87,7 +88,7 @@ export default async function InventoriesPage({ searchParams }: { searchParams: 
                     <ListRow key={i.id} previewHref={previewHref(PATH, sp, i.id)} openHref={`${PATH}/${i.id}`} selected={preview === i.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          ИН-{i.number}
+                          {docNo("ИН", i.number, null, s.branchPrefix)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(i.date)}</td>

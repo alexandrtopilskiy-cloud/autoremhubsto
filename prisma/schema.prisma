@@ -129,10 +129,22 @@ enum PaymentMethod {
   SBP
 }
 
+model Holding {
+  id        String    @id @default(cuid())
+  ownerId   String    @unique
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime  @default(now())
+  branches  Company[]
+}
+
 model Company {
   desktopSync OfflineDesktopSync?
   id               String            @id @default(cuid())
   platformBlockedAt DateTime?
+  holdingId        String?
+  holding          Holding? @relation(fields: [holdingId], references: [id], onDelete: Restrict)
+  branchPrefix     String?
   name             String
   city             String?
   hourPrice        Int               @default(0) // стоимость нормочаса по умолчанию, коп.
@@ -178,6 +190,8 @@ model Company {
   trash            TrashItem[]
   customDicts      DictKind[]        @default([]) // справочники, которые СТО уже меняла; остальные — стандартные
   integrations     Integration[]
+
+  @@unique([holdingId, branchPrefix])
 }
 
 // Юрлицо или ИП внутри СТО: от его имени оформляются документы.
@@ -192,6 +206,7 @@ model Organization {
   address    String?
   phone      String?
   createdAt  DateTime    @default(now())
+  holdingEntityKey String?
   workOrders WorkOrder[]
 
   @@index([companyId])
@@ -203,6 +218,7 @@ model User {
   name          String
   passwordHash  String
   platformAdmin Boolean        @default(false)
+  holding       Holding?
   createdAt     DateTime       @default(now())
   memberships   Membership[]
   sessions      Session[]
@@ -437,6 +453,8 @@ model Employee {
   companyId      String
   company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   kind           EmployeeKind    @default(EXECUTOR)
+  holdingStaffKey String?
+  holdingUnassignedAt DateTime?
   name           String // ФИО
   position       String?
   phone          String?
@@ -465,6 +483,7 @@ model Employee {
   payouts        CashOperation[]
 
   @@index([companyId])
+  @@unique([companyId, holdingStaffKey])
 }
 
 // Справочник работ.

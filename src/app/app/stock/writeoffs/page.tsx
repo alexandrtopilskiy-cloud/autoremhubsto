@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/auth";
 import { PreviewHint, PreviewLines, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
-import { formatDate, formatQty } from "@/lib/format";
+import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { getWriteOff, listWriteOffs } from "@/lib/services/warehouse";
 import { docStatus } from "../product-select";
@@ -18,11 +18,12 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/writeoffs";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
+  const { branchPrefix } = await requireSession();
   const w = await getWriteOff(companyId, id).catch(() => null);
   if (!w) return <p className="text-sm text-slate-500">Списание не найдено.</p>;
   return (
     <>
-      <PreviewTitle title={`СП-${w.number} от ${formatDate(w.date)}`} href={`${PATH}/${w.id}`} />
+      <PreviewTitle title={`${docNo("СП", w.number, null, branchPrefix)} от ${formatDate(w.date)}`} href={`${PATH}/${w.id}`} />
       <PreviewRow label="Статус">{docStatus(w.status === "POSTED")}</PreviewRow>
       <PreviewRow label="Причина">{w.reason}</PreviewRow>
       <PreviewRow label="Себестоимость">{formatRub(w.cost)}</PreviewRow>
@@ -81,7 +82,7 @@ export default async function WriteOffsPage({ searchParams }: { searchParams: Pr
                     <ListRow key={w.id} previewHref={previewHref(PATH, sp, w.id)} openHref={`${PATH}/${w.id}`} selected={preview === w.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          СП-{w.number}
+                          {docNo("СП", w.number, null, s.branchPrefix)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(w.date)}</td>
