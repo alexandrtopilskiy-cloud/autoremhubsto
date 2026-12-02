@@ -1,10 +1,24 @@
 import { type RosskoOrder, type RosskoResponse } from "./rossko-types";
 import { createClientAsync } from "soap";
+import { UserError } from "../errors";
 import { getIntegration } from "./integrations";
 import { IntegrationProvider } from "@prisma/client";
 
-const ROSSKO_WSDL_URL = process.env.ROSSKO_WSDL_URL as string;
-const ROSSKO_WSDL = ROSSKO_WSDL_URL + '/GetOrders?wsdl';
+async function createOrdersClient() {
+  const base = process.env.ROSSKO_WSDL_URL?.trim() || "https://api.rossko.ru/service/v2.1";
+  let ordersUrl: URL;
+  try {
+    ordersUrl = new URL(base.replace(/\/+$/, "") + "/GetOrders");
+  } catch {
+    throw new UserError("Проверьте базовый HTTPS-адрес Rossko в ROSSKO_WSDL_URL");
+  }
+  if (ordersUrl.protocol !== "https:" || ordersUrl.search || ordersUrl.hash || ordersUrl.username || ordersUrl.password) {
+    throw new UserError("Проверьте базовый HTTPS-адрес Rossko в ROSSKO_WSDL_URL");
+  }
+  const client = await createClientAsync(ordersUrl.href + "?wsdl");
+  client.setEndpoint(ordersUrl.href);
+  return client;
+}
 
 export async function checkRosskoConnection(): Promise<{ success: boolean; message: string }> {
   const integration = await getIntegration(IntegrationProvider.ROSSKO);
@@ -14,10 +28,11 @@ export async function checkRosskoConnection(): Promise<{ success: boolean; messa
   }
 
   const { key1, key2 } = integration.credentials;
+  const redact = (message: string) => message.replaceAll(key1, "***").replaceAll(key2, "***");
 
   try {
     // Создаем клиент. Он сам скачает WSDL и подготовит методы.
-    const client = await createClientAsync(ROSSKO_WSDL);
+    const client = await createOrdersClient();
 
     // Вызываем метод GetOrders. Аргументы передаются объектом.
     const [result] = await client.GetOrdersAsync({
@@ -32,18 +47,18 @@ export async function checkRosskoConnection(): Promise<{ success: boolean; messa
       return { success: true, message: "Подключение успешно!" };
     }
 
-    return { success: false, message: `Rossko: ${res.OrdersResult?.message || "Неизвестная ошибка"}` };
+    return { success: false, message: `Rossko: ${redact(res.OrdersResult?.message || "Неизвестная ошибка")}` };
   } catch (error: unknown) {
-    console.error("Ошибка SOAP клиента:", error);
+    if (error instanceof UserError) throw error;
 
     const soapError = error as { root?: { Envelope?: { Body?: { Fault?: { faultstring?: string } } } }, message?: string };
     const fault = soapError.root?.Envelope?.Body?.Fault;
 
     if (fault) {
-       return { success: false, message: `Ошибка Rossko: ${fault.faultstring || "Неизвестно"}` };
+       return { success: false, message: `Ошибка Rossko: ${redact(fault.faultstring || "Неизвестно")}` };
     }
 
-    return { success: false, message: `Сетевая ошибка: ${soapError.message || "Неизвестно"}` };
+    return { success: false, message: `Сетевая ошибка: ${redact(soapError.message || "Неизвестно")}` };
   }
 }
 
@@ -59,7 +74,7 @@ export async function fetchRosskoOrders(limit: number = 20, orderIds?: number[])
   }
 
   const { key1, key2 } = integration.credentials;
-  const client = await createClientAsync(ROSSKO_WSDL);
+  const client = await createOrdersClient();
 
   const params: Record<string, unknown> = { KEY1: key1, KEY2: key2, limit };
   if (orderIds && orderIds.length > 0) {
