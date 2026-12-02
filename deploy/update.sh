@@ -10,6 +10,7 @@ flock 9
 
 echo "== $(date '+%F %T') обновление"
 git pull --ff-only
+bash deploy/prepare-integration-secret.sh
 docker compose up -d --build
 docker image prune -f >/dev/null
 
@@ -17,6 +18,11 @@ docker image prune -f >/dev/null
 addr=$(docker compose port app 3000)
 for _ in $(seq 1 60); do
   if curl -fsS -o /dev/null "http://$addr/login"; then
+    if docker compose exec -T app node -e 'process.exit(process.env.ENCRYPTION_SECRET ? 0 : 1)' >/dev/null 2>&1; then
+      echo "== контейнер получил секрет интеграций"
+    else
+      echo "!! секрет интеграций не передан контейнеру" >&2
+    fi
     echo "== готово: $(git log -1 --format='%h %s')"
     exit 0
   fi
