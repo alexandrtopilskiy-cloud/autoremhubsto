@@ -21,3 +21,16 @@ export const receiptNo = (n: number, prefix?: string | null, branch?: string | n
 export const saleNo = (n: number, prefix?: string | null, branch?: string | null) => docNo("РТ", n, prefix, branch);
 
 export const formatQty = (n: number) => n.toLocaleString("ru-RU", { maximumFractionDigits: 3 });
+
+const oneDay = 86400000;
+
+const timeZone = new Intl.DateTimeFormat("en", { timeZone: "Europe/Moscow", timeZoneName: "longOffset" });
+export function calendarDay(value: string, next = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const utc = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(utc.valueOf()) || utc.toISOString().slice(0, 10) !== value) return null;
+  const day = next ? new Date(utc.valueOf() + oneDay).toISOString().split("T")[0] : value;
+  const local = new Date(`${day}T00:00:00+03:00`);
+  const offset = timeZone.formatToParts(local).find((part) => part.type === "timeZoneName")?.value.slice(3) || "+00:00";
+  return new Date(`${day}T00:00:00${offset}`);
+}

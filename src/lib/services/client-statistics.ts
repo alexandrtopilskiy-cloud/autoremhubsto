@@ -1,3 +1,4 @@
+import { calendarDay } from "../format";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { UserError } from "../errors";
@@ -36,19 +37,6 @@ export function statisticsFilters(params: Record<string, string | string[] | und
   const vehicle = params.vehicle;
   return { from: first(params.from), to: first(params.to), vehicleIds: [...new Set(typeof vehicle === "string" ? [vehicle] : vehicle ?? [])] };
 }
-const oneDay = 86400000;
-
-const timeZone = new Intl.DateTimeFormat("en", { timeZone: "Europe/Moscow", timeZoneName: "longOffset" });
-function calendarDay(value: string, next = false) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const utc = new Date(`${value}T00:00:00Z`);
-  if (!Number.isFinite(utc.valueOf()) || utc.toISOString().slice(0, 10) !== value) return null;
-  const day = next ? new Date(utc.valueOf() + oneDay).toISOString().split("T")[0] : value;
-  const local = new Date(`${day}T00:00:00+03:00`);
-  const offset = timeZone.formatToParts(local).find((part) => part.type === "timeZoneName")?.value.slice(3) || "+00:00";
-  return new Date(`${day}T00:00:00${offset}`);
-}
-
 export async function clientStatColumns(companyId: string, userId: string): Promise<ClientStatColumn[]> {
   const member = await prisma.membership.findUnique({
     where: { userId_companyId: { userId, companyId } },
