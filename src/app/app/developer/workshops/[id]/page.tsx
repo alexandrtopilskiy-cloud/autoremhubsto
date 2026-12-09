@@ -5,6 +5,7 @@ import { ActionForm, Submit } from "@/components/form";
 import { Badge, Card, Field, Input, PageTitle, td, th } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { requirePlatformAdmin } from "@/lib/platform-access";
+import { isLocalRuntime } from "@/lib/local-runtime";
 import { roleLabel } from "@/lib/roles";
 import { getPlatformWorkshop, WORKSHOPS_PATH } from "@/lib/services/platform-admin";
 import { deleteWorkshopAction, resetWorkshopPasswordAction, setWorkshopBlockedAction, setWorkshopMemberBlockedAction } from "../actions";
@@ -19,7 +20,10 @@ export default async function WorkshopPage({ params }: { params: Promise<{ id: s
 
   return <div className="space-y-4">
     <PageTitle tab={workshop.name} actions={
-      <Link href={WORKSHOPS_PATH} className="text-sm text-blue-700 hover:underline">Все СТО</Link>
+      <div className="flex flex-wrap gap-3 text-sm text-blue-700">
+        {!isLocalRuntime() && <Link href={`/app/developer/documents?companyId=${encodeURIComponent(id)}`} className="hover:underline">Удаление документов</Link>}
+        <Link href={WORKSHOPS_PATH} className="hover:underline">Все СТО</Link>
+      </div>
     }>{workshop.name}</PageTitle>
     <Card title="Сведения о СТО" actions={
       <Badge tone={blocked ? "red" : "green"}>{blocked ? "Заблокирована" : "Подключена"}</Badge>

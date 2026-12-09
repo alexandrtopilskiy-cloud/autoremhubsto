@@ -16,7 +16,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const bottom = allowedMenu(s.perms, settingsMenu);
   if (s.isPlatformAdmin) bottom.push({
     key: "developer", label: "Разработчик", icon: "manage",
-    children: [{ href: "/app/developer/workshops", label: "Управление СТО" }],
+    children: [
+      { href: "/app/developer/workshops", label: "Управление СТО" },
+      ...(!local ? [{ href: "/app/developer/documents", label: "Удаление документов" }] : []),
+    ],
   });
   if (s.isOfflineMaster) {
     bottom.push({ key: "offline-device", label: "Резервный ПК", href: "/app/offline-device", section: "settings", icon: "manage" });
