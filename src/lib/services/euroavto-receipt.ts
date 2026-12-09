@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
 import { UserError } from "@/lib/errors";
 
-type SelectedEuroavtoPart = {
+export type SelectedEuroavtoPart = {
   id: string;
   orderId: string;
   article: string;

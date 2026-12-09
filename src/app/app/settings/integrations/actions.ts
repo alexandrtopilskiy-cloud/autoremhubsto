@@ -53,8 +53,8 @@ export async function saveEuroavtoSettingsAction(
   try {
     await saveIntegration(IntegrationProvider.EUROAVTO, { login, password });
     return { ok: 1 };
-  } catch (e: any) {
-    return { error: e.message || "Ошибка при сохранении ключей" };
+  } catch (e: unknown) {
+    return { error: e instanceof Error ? e.message : "Ошибка при сохранении ключей" };
   }
 }
 
@@ -65,7 +65,7 @@ export async function checkEuroavtoConnectionAction() {
       return { ok: true, message: result.message };
     }
     return { error: result.message };
-  } catch (error: any) {
-    return { error: error.message || "Ошибка при проверке подключения" };
+  } catch (error: unknown) {
+    return { error: error instanceof Error ? error.message : "Ошибка при проверке подключения" };
   }
 }

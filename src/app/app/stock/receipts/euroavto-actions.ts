@@ -2,6 +2,7 @@
 
 import { fetchEuroavtoOrders } from "@/lib/services/euroavto";
 import { createReceiptFromEuroavtoParts } from "@/lib/services/euroavto-receipt";
+import { type SelectedEuroavtoPart } from "@/lib/services/euroavto-receipt";
 
 export async function getEuroavtoOrdersAction() {
   try {
@@ -12,7 +13,7 @@ export async function getEuroavtoOrdersAction() {
   }
 }
 
-export async function createEuroavtoReceiptAction(parts: any[]) { // можно уточнить тип SelectedEuroavtoPart
+export async function createEuroavtoReceiptAction(parts: SelectedEuroavtoPart[]) { // можно уточнить тип SelectedEuroavtoPart
   try {
     const receiptId = await createReceiptFromEuroavtoParts(parts);
     return { success: true, receiptId };
