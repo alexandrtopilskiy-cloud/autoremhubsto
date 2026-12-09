@@ -6,15 +6,24 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { IntegrationProvider } from "@prisma/client";
-import { saveRosskoSettingsAction } from "./actions";
+import { saveRosskoSettingsAction, saveEuroavtoSettingsAction } from "./actions";
 import { CheckConnectionButton } from "./check-button";
+import { CheckEuroavtoButton } from "./check-euroavto-button";
 
 export default async function IntegrationsPage() {
   const s = await requireSession();
   if (!can(s.perms, "settings")) notFound();
   const editable = !s.cloudReadOnly && can(s.perms, "settings", "EDIT");
+  
+  // Получаем настройки Rossko
   const rossko = await prisma.integration.findUnique({
     where: { companyId_provider: { companyId: s.companyId, provider: IntegrationProvider.ROSSKO } },
+    select: { id: true },
+  });
+
+  // Получаем настройки ЕвроАвто
+  const euroavto = await prisma.integration.findUnique({
+    where: { companyId_provider: { companyId: s.companyId, provider: IntegrationProvider.EUROAVTO } },
     select: { id: true },
   });
 
@@ -48,9 +57,31 @@ export default async function IntegrationsPage() {
             </div>
           </Card>
 
-          {/* Заглушки для других провайдеров */}
+          {/* Карточка ЕвроАвто */}
           <Card title="ЕвроАвто">
-            <p className="text-sm text-slate-500">Интеграция находится в разработке.</p>
+            <p className="mb-4 text-sm text-slate-600">
+              Интеграция позволяет получать заказы из системы WHLS (ЕвроАвто).
+            </p>
+            
+            {editable && <ActionForm action={saveEuroavtoSettingsAction} reset successMessage="Настройки ЕвроАвто сохранены"
+              className="flex flex-col gap-3">
+              {euroavto && <p className="text-sm text-slate-600">Введите логин и пароль, чтобы обновить данные.</p>}
+              <Field label="Логин">
+                <Input name="login" autoComplete="username" required={!euroavto} />
+              </Field>
+              <Field label="Пароль">
+                <Input name="password" type="password" autoComplete="new-password" required={!euroavto} />
+              </Field>
+              <div><Submit>Сохранить настройки</Submit></div>
+            </ActionForm>}
+            
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {euroavto && <CheckEuroavtoButton />}
+              {euroavto && <span className="text-sm text-slate-600">Настройки сохранены</span>}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {euroavto && <span className="text-sm text-slate-600">Настройки сохранены</span>}
+            </div>
           </Card>
           
           <Card title="АвтоЕвро">
