@@ -14,7 +14,13 @@ export function Field({ label, children, className = "" }: { label: string; chil
 const control = "rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-blue-500";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={`${control} ${props.className ?? ""}`} />;
+  return (
+    <input 
+      {...props} 
+      className={`${control} ${props.className ?? ""}`} 
+      suppressHydrationWarning={true} // <--- Добавляем эту строку
+    />
+  );
 }
 
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {

@@ -8,6 +8,7 @@ import { guarded } from "@/lib/guard";
 import { can } from "@/lib/permissions";
 import { getIntegration, saveIntegration } from "@/lib/services/integrations";
 import { checkRosskoConnection } from "@/lib/services/rossko";
+import { checkEuroavtoConnection } from "@/lib/services/euroavto";
 
 const PATH = "/app/settings/integrations";
 
@@ -35,5 +36,36 @@ export async function checkRosskoConnectionAction() {
     return result.success ? { ok: true, message: result.message } : { error: result.message };
   } catch (error) {
     return { error: error instanceof UserError ? error.message : "Не удалось проверить подключение Rossko" };
+  }
+}
+
+export async function saveEuroavtoSettingsAction(
+  prevState: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const login = formData.get("login") as string;
+  const password = formData.get("password") as string;
+
+  if (!login || !password) {
+    return { error: "Логин и пароль обязательны" };
+  }
+
+  try {
+    await saveIntegration(IntegrationProvider.EUROAVTO, { login, password });
+    return { ok: 1 };
+  } catch (e: unknown) {
+    return { error: e instanceof Error ? e.message : "Ошибка при сохранении ключей" };
+  }
+}
+
+export async function checkEuroavtoConnectionAction() {
+  try {
+    const result = await checkEuroavtoConnection();
+    if (result.success) {
+      return { ok: true, message: result.message };
+    }
+    return { error: result.message };
+  } catch (error: unknown) {
+    return { error: error instanceof Error ? error.message : "Ошибка при проверке подключения" };
   }
 }
