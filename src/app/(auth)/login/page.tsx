@@ -15,7 +15,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <Image src="/brand/workspace-logo.gif" alt="STO.AUTOREMHUB" width={1080} height={620}
-        priority unoptimized className="mx-auto h-auto w-full max-w-[320px]" />
+        priority unoptimized className="mx-auto h-auto w-full max-w-[320px] mix-blend-multiply" />
       <Card title="Вход">
         {!local && params["password-changed"] === "1" &&
           <p role="status" className="mb-3 text-sm text-green-700">Пароль изменён. Войдите с новым паролем.</p>}
