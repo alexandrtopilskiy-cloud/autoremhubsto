@@ -1326,6 +1326,8 @@ model EquipmentDevice {
   orders EquipmentOrder[]
   agentTokenHash String? @unique
   agentLastSeenAt DateTime?
+  standCheckedAt DateTime?
+  standHealth String?
   @@unique([companyId, id])
 }
 
