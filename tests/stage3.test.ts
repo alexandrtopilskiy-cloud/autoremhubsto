@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { registerCompany } from "@/lib/services/accounts";
 import { createProduct } from "@/lib/services/catalog";
@@ -47,7 +48,7 @@ describe("склад", () => {
 
     const c = await createClient(a, { name: "Иванов" });
     const o = await createOrder(a, { clientId: c.id });
-    await addItemFromCatalog(a, o.id, { refId: oil.id, qty: 4.5 });
+    await addItemFromCatalog(a, o.id, { refId: oil.id, qty: 4.5, managerId: (await orderStaff(a)).managerId });
     await postOrder(a, o.id);
     expect((await balance(a, oil.id)).qty).toBe(15.5);
     await unpostOrder(a, o.id);

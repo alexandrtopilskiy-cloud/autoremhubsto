@@ -122,10 +122,6 @@ export default async function OrderPage({
     }) : [],
   ]);
   const stockByProduct = new Map(balances.map((balance) => [balance.productId, Number(balance._sum.qty ?? 0)]));
-  const lineExecutors = new Map(executors.map(({ id, name }) => [id, { id, name }]));
-  for (const { executor } of o.works) {
-    if (executor && !lineExecutors.has(executor.id)) lineExecutors.set(executor.id, { id: executor.id, name: executor.name });
-  }
   const t = o.totals;
   const counts: Partial<Record<Tab, number>> = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
@@ -353,12 +349,12 @@ export default async function OrderPage({
           )}
           <OrderLineTables key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
             canPrice={s.perms.flags.prices} canDiscount={s.perms.flags.discounts}
-            executors={[...lineExecutors.values()]} workGroups={workGroups.map(({ id, name }) => ({ id, name }))}
+            executors={executors.map(({ id, name }) => ({ id, name }))} managers={managers.map(({ id, name }) => ({ id, name }))} workGroups={workGroups.map(({ id, name }) => ({ id, name }))}
             productGroups={productGroups.map(({ id, name }) => ({ id, name }))}
             works={o.works.map((line) => {
-              const { id, name, price, discount, discountSum, executorId, work } = line;
+              const { id, name, price, discount, discountSum, executor, manager, work } = line;
               const qty = Number(line.normHours);
-              return { kind: "WORK", id, name, price, discount, discountSum, executorId, qty,
+              return { kind: "WORK", id, name, price, discount, discountSum, executor: executor && { id: executor.id, name: executor.name }, manager: manager && { id: manager.id, name: manager.name }, qty,
                 unitNormHours: Number(line.unitNormHours ?? qty), multiplicity: Number(line.multiplicity ?? 1),
                 facts: [
                   ["Группа работ", work?.group?.name],
@@ -371,12 +367,12 @@ export default async function OrderPage({
               };
             })}
             items={o.items.map((line) => {
-              const { id, name, article, price, discount, discountSum, note, product } = line;
+              const { id, name, article, price, discount, discountSum, note, manager, product } = line;
               const qty = Number(line.qty);
               const brand = line.brand ?? product?.brand ?? null;
               const unit = line.unit ?? product?.unit ?? "шт";
               const stock = product ? (stockByProduct.get(product.id) ?? 0) : null;
-              return { kind: "ITEM", id, name, article, brand, unit, stock, note, qty, price, discount, discountSum,
+              return { kind: "ITEM", id, name, article, brand, unit, stock, note, qty, price, discount, discountSum, manager: manager && { id: manager.id, name: manager.name },
                 facts: [
                   ["Артикул", article], ["Производитель", brand], ["Ед. изм.", unit],
                   ["Группа товаров", product?.group?.name], ["Штрихкод", product?.barcode],
@@ -544,7 +540,7 @@ export default async function OrderPage({
                   <dd className="font-medium">{formatRub(summary.executors)}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Менеджеру</dt>
+                  <dt className="text-slate-500">Менеджерам</dt>
                   <dd className="font-medium">{formatRub(summary.manager)}</dd>
                 </div>
                 <div>

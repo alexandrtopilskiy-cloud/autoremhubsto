@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { registerCompany } from "@/lib/services/accounts";
 import { addAttachment, deleteAttachment, getAttachment, listAttachments } from "@/lib/services/attachments";
@@ -12,7 +13,7 @@ import {
   estimateToOrder,
   getEstimate,
 } from "@/lib/services/estimates";
-import { addItem, addItemFromCatalog, addWork, createOrder, getOrder, orderSummary, postOrder } from "@/lib/services/orders";
+import { assignOrderLineEmployee, addItem, addItemFromCatalog, addWork, createOrder, getOrder, orderSummary, postOrder } from "@/lib/services/orders";
 import { cancelRequest, issueRequest, listPartsRequests, requestPart } from "@/lib/services/parts-requests";
 import {
   addRecommendationLine,
@@ -93,7 +94,7 @@ describe("рекомендации", () => {
     const { a, b, c, v, oil } = await setup();
     const open = await createOrder(a, { clientId: c.id, vehicleId: v.id });
     const completed = await createOrder(a, { clientId: c.id, vehicleId: v.id });
-    await addWork(a, completed.id, { name: "Осмотр", normHours: 1, price: 10000 });
+    await addWork(a, completed.id, { name: "Осмотр", normHours: 1, price: 10000, ...await orderStaff(a) });
     await postOrder(a, completed.id);
     const otherCar = await addVehicle(a, c.id, { make: "Kia", model: "Sportage" });
     const other = await createOrder(a, { clientId: c.id, vehicleId: otherCar.id });
@@ -213,6 +214,8 @@ describe("требования на запчасти", () => {
     await cancelRequest(a, r3.id);
     expect((await getOrder(a, o.id)).items).toHaveLength(1);
 
+    const { managerId } = await orderStaff(a);
+    await assignOrderLineEmployee(a, o.id, items[0].id, { kind: "ITEM", role: "MANAGER", employeeId: managerId });
     await postOrder(a, o.id);
     await expect(requestPart(a, o.id, userId, { productId: oil.id, qty: 1 })).rejects.toThrow("проведён");
   });
@@ -222,12 +225,14 @@ describe("сводка и журнал документов", () => {
   it("себестоимость, вознаграждения, прибыль; журнал по всем видам документов", async () => {
     const { a, b, c, oil } = await setup();
     const master = await createEmployee(a, { name: "Пётр", workPercent: 40 });
-    const manager = await createEmployee(a, { name: "Ольга", salesPercent: 5 });
+    const manager = await createEmployee(a, { name: "Ольга", kind: "MANAGER", salesPercent: 5 });
     const o = await createOrder(a, { clientId: c.id, managerId: manager.id });
-    await addWork(a, o.id, { name: "Замена масла", normHours: 1, price: 300000, executorId: master.id });
+    await addWork(a, o.id, { name: "Замена масла", normHours: 1, price: 300000, executorId: master.id, managerId: manager.id });
     await requestPart(a, o.id, null, { productId: oil.id, qty: 4 });
     await issueRequest(a, (await listPartsRequests(a))[0].id);
-    await addItem(a, o.id, { name: "Ветошь", qty: 1, price: 10000 });
+    const issued = (await getOrder(a, o.id)).items[0];
+    await assignOrderLineEmployee(a, o.id, issued.id, { kind: "ITEM", role: "MANAGER", employeeId: manager.id });
+    await addItem(a, o.id, { name: "Ветошь", qty: 1, price: 10000, managerId: manager.id });
     // работы 3000; товары 4 × 900 − 10% = 3240 + 100 = 3340; итого 6340 ₽
     const draft = await orderSummary(a, o.id);
     expect(draft).toMatchObject({ cost: 200000, executors: 120000, manager: 31700, profit: 634000 - 200000 - 120000 - 31700, manualItems: true });

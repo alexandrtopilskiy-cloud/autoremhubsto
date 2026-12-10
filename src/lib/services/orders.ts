@@ -1,13 +1,14 @@
 import { z } from "zod";
-import { Prisma, type OrderStage } from "@prisma/client";
+import { Prisma, type EmployeeKind, type LineKind, type OrderStage } from "@prisma/client";
 import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { UserError } from "../errors";
 import { orderTotals } from "../money";
-import { executorReward, managerReward, orderLines } from "../pay-scheme";
+import { executorReward, managerAllocations } from "../pay-scheme";
 import { ownClient, ownAssignedEmployee, ownOrder, ownOrganization, ownVehicle } from "../tenant";
+import { activeEmployeeWhere } from "./employees";
 import { defaultCashbox } from "./cash";
-import { averageCosts, returnOrderToStock, writeOffOrder } from "./stock";
+import { averageCosts, orderStockCosts, returnOrderToStock, writeOffOrder } from "./stock";
 import { pricing } from "./prices";
 import { saveOrderBooking, type BookingFields } from "./order-booking";
 
@@ -53,6 +54,7 @@ export const workLineSchema = z.object({
   price: kop.min(0),
   discount: percent,
   executorId: optId,
+  managerId: optId,
   workId: optId,
 });
 
@@ -62,6 +64,7 @@ export const itemLineSchema = z.object({
   qty: decimal.default(1),
   price: kop.min(0),
   discount: percent,
+  managerId: optId,
   productId: optId,
 });
 
@@ -73,6 +76,16 @@ export const paymentSchema = z.object({
 });
 
 type Tx = Prisma.TransactionClient;
+
+const roleLabel = { EXECUTOR: "механика", MANAGER: "менеджера" } as const;
+
+async function checkLineEmployee(tx: Tx, companyId: string, id: string | null | undefined, kind: EmployeeKind, currentId?: string | null) {
+  if (id && id !== currentId && !await tx.employee.findFirst({
+    where: { ...activeEmployeeWhere(companyId), id, kind }, select: { id: true },
+  })) {
+    throw new UserError(`Выберите действующего ${roleLabel[kind]} этой СТО`);
+  }
+}
 
 async function checkRefs(
   tx: Tx,
@@ -202,8 +215,8 @@ export async function getOrder(companyId: string, orderId: string) {
       organization: true,
       manager: true,
       appointments: { include: { workplace: true }, orderBy: [{ startAt: "asc" }, { id: "asc" }] },
-      works: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { executor: true, work: { include: { group: true } } } },
-      items: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { product: { include: { group: true } } } },
+      works: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { executor: true, manager: true, work: { include: { group: true } } } },
+      items: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { manager: true, product: { include: { group: true } } } },
       payments: { orderBy: { paidAt: "asc" }, include: { cashbox: true } },
     },
   });
@@ -213,8 +226,9 @@ export async function getOrder(companyId: string, orderId: string) {
 export async function addWork(companyId: string, orderId: string, input: unknown) {
   const data = workLineSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await editableOrder(tx, companyId, orderId);
-    if (data.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
+    await lockEditableOrder(tx, companyId, orderId);
+    await checkLineEmployee(tx, companyId, data.executorId, "EXECUTOR");
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER");
     if (data.workId && !(await tx.work.findFirst({ where: { id: data.workId, companyId } })))
       throw new UserError("Работа не найдена в справочнике");
     const position = await tx.workOrderWork.count({ where: { orderId } });
@@ -232,7 +246,8 @@ export async function removeWork(companyId: string, orderId: string, lineId: str
 export async function addItem(companyId: string, orderId: string, input: unknown) {
   const data = itemLineSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await editableOrder(tx, companyId, orderId);
+    await lockEditableOrder(tx, companyId, orderId);
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER");
     if (data.productId && !(await tx.product.findFirst({ where: { id: data.productId, companyId } })))
       throw new UserError("Товар не найден в номенклатуре");
     const position = await tx.workOrderItem.count({ where: { orderId } });
@@ -276,11 +291,28 @@ export async function setStage(companyId: string, orderId: string, stage: OrderS
 /** Провести: документ закрывается и становится нередактируемым. */
 export async function postOrder(companyId: string, orderId: string) {
   return prisma.$transaction(async (tx) => {
-    const o = await lockEditableOrder(tx, companyId, orderId);
-    const lines =
-      (await tx.workOrderWork.count({ where: { orderId: o.id } })) +
-      (await tx.workOrderItem.count({ where: { orderId: o.id } }));
-    if (lines === 0) throw new UserError("Добавьте хотя бы одну работу или товар");
+    await lockEditableOrder(tx, companyId, orderId);
+    const [works, items] = await Promise.all([
+      tx.workOrderWork.findMany({ where: { orderId }, select: { name: true, executorId: true, managerId: true } }),
+      tx.workOrderItem.findMany({ where: { orderId }, select: { name: true, managerId: true } }),
+    ]);
+    if (!works.length && !items.length) throw new UserError("Добавьте хотя бы одну работу или товар");
+
+    const ids = [...new Set([
+      ...works.flatMap(({ executorId, managerId }) => [executorId, managerId]),
+      ...items.map(({ managerId }) => managerId),
+    ].filter((id): id is string => id !== null))];
+    const employees = await tx.employee.findMany({
+      where: { ...activeEmployeeWhere(companyId), id: { in: ids } }, select: { id: true, kind: true },
+    });
+    const kind = new Map(employees.map((e) => [e.id, e.kind]));
+    for (const work of works) {
+      if (kind.get(work.executorId ?? "") !== "EXECUTOR") throw new UserError(`Укажите действующего механика для работы «${work.name}»`);
+      if (kind.get(work.managerId ?? "") !== "MANAGER") throw new UserError(`Укажите действующего менеджера для работы «${work.name}»`);
+    }
+    for (const item of items) {
+      if (kind.get(item.managerId ?? "") !== "MANAGER") throw new UserError(`Укажите действующего менеджера для запчасти «${item.name}»`);
+    }
     const closedAt = new Date();
     await writeOffOrder(tx, companyId, orderId, closedAt);
     return tx.workOrder.update({
@@ -307,6 +339,7 @@ export const fromCatalogSchema = z.object({
   qty: decimal.default(1),
   discount: percent,
   executorId: optId,
+  managerId: optId,
 });
 
 /** Take the tenant's write fence before locking the document, in the same order as desktop synchronization. */
@@ -323,7 +356,8 @@ export async function addWorkFromCatalog(companyId: string, orderId: string, inp
     const order = await lockEditableOrder(tx, companyId, orderId);
     const w = await tx.work.findFirst({ where: { id: data.refId, companyId } });
     if (!w) throw new UserError("Работа не найдена в справочнике");
-    if (data.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
+    await checkLineEmployee(tx, companyId, data.executorId, "EXECUTOR");
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER");
     const [prices, client, last] = await Promise.all([
       pricing(tx, companyId, order.clientId),
       data.discount === undefined ? ownClient(tx, companyId, order.clientId) : null,
@@ -339,7 +373,7 @@ export async function addWorkFromCatalog(companyId: string, orderId: string, inp
       data: {
         orderId, workId: w.id, name: w.name, unitNormHours, multiplicity, normHours,
         price: fixed ? w.price : prices.hourPrice, discount: data.discount ?? client?.discount ?? 0,
-        executorId: data.executorId, position: (last._max.position ?? -1) + 1,
+        executorId: data.executorId, managerId: data.managerId, position: (last._max.position ?? -1) + 1,
       },
     });
   };
@@ -350,6 +384,7 @@ export async function addItemFromCatalog(companyId: string, orderId: string, inp
   const data = fromCatalogSchema.extend({ discount: percent.optional() }).parse(input);
   const save = async (tx: Tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER");
     const p = await tx.product.findFirst({ where: { id: data.refId, companyId } });
     if (!p) throw new UserError("Товар не найден в номенклатуре");
     const [prices, client, last] = await Promise.all([
@@ -359,7 +394,7 @@ export async function addItemFromCatalog(companyId: string, orderId: string, inp
     ]);
     return tx.workOrderItem.create({
       data: {
-        orderId, productId: p.id, name: p.name, article: p.article, brand: p.brand, unit: p.unit,
+        orderId, managerId: data.managerId, productId: p.id, name: p.name, article: p.article, brand: p.brand, unit: p.unit,
         qty: data.qty, price: await prices.product(p), discount: data.discount ?? client?.partsDiscount ?? 0,
         position: (last._max.position ?? -1) + 1,
       },
@@ -368,11 +403,11 @@ export async function addItemFromCatalog(companyId: string, orderId: string, inp
   return transaction ? save(transaction) : prisma.$transaction(save);
 }
 
-const pricedLineChanges = z.object({ price: kop.min(0).max(2147483647).optional(), discount: percent.optional() });
+const pricedLineChanges = z.object({ price: kop.min(0).max(2147483647).optional(), discount: percent.optional(), managerId: optId.optional() });
 const workLineChanges = pricedLineChanges.extend({
   unitNormHours: decimal.min(0.01).max(999999.99).multipleOf(0.01),
   multiplicity: decimal.min(0.01).max(999999.99).multipleOf(0.01),
-  executorId: optId,
+  executorId: optId.optional(),
 });
 const itemLineChanges = pricedLineChanges.extend({
   qty: decimal.min(0.001).max(999999999.999).multipleOf(0.001),
@@ -385,7 +420,8 @@ export async function updateWorkLine(companyId: string, orderId: string, lineId:
     await lockEditableOrder(tx, companyId, orderId);
     const line = await tx.workOrderWork.findFirst({ where: { id: lineId, orderId } });
     if (!line) throw new UserError("Работа в заказ-наряде не найдена");
-    if (data.executorId && data.executorId !== line.executorId) await ownAssignedEmployee(tx, companyId, data.executorId);
+    await checkLineEmployee(tx, companyId, data.executorId, "EXECUTOR", line.executorId);
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER", line.managerId);
     const normHours = new Prisma.Decimal(data.unitNormHours).mul(data.multiplicity).toDecimalPlaces(2);
     if (normHours.lt(0.01) || normHours.gt(999999.99)) throw new UserError("Итоговая норма времени вне допустимого диапазона");
     return tx.workOrderWork.update({
@@ -401,10 +437,30 @@ export async function updateItemLine(companyId: string, orderId: string, lineId:
     await lockEditableOrder(tx, companyId, orderId);
     const line = await tx.workOrderItem.findFirst({ where: { id: lineId, orderId } });
     if (!line) throw new UserError("Запчасть в заказ-наряде не найдена");
+    await checkLineEmployee(tx, companyId, data.managerId, "MANAGER", line.managerId);
     return tx.workOrderItem.update({
       where: { id: line.id },
       data: { ...data, ...(data.discount !== undefined ? { discountSum: null } : {}) },
     });
+  });
+}
+
+const lineAssignment = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("WORK"), role: z.enum(["EXECUTOR", "MANAGER"]), employeeId: z.string() }),
+  z.object({ kind: z.literal("ITEM"), role: z.literal("MANAGER"), employeeId: z.string() }),
+]);
+
+export async function assignOrderLineEmployee(companyId: string, orderId: string, lineId: string, input: { kind: LineKind; role: EmployeeKind; employeeId: string }) {
+  const { kind, role, employeeId } = lineAssignment.parse(input);
+  const id = employeeId || null;
+  return prisma.$transaction(async (tx) => {
+    await lockEditableOrder(tx, companyId, orderId);
+    await checkLineEmployee(tx, companyId, id, role);
+    const where = { id: lineId, orderId };
+    const result = kind === "WORK"
+      ? await tx.workOrderWork.updateMany({ where, data: role === "EXECUTOR" ? { executorId: id } : { managerId: id } })
+      : await tx.workOrderItem.updateMany({ where, data: { managerId: id } });
+    if (!result.count) throw new UserError("Строка не найдена в этом заказ-наряде");
   });
 }
 
@@ -415,23 +471,14 @@ export async function updateItemLine(companyId: string, orderId: string, lineId:
  */
 export async function orderSummary(companyId: string, orderId: string) {
   const o = await getOrder(companyId, orderId);
-  let cost: number;
-  if (o.status === "POSTED") {
-    const r = await prisma.$queryRaw<{ sum: number | null }[]>`
-      SELECT SUM(-qty * cost)::float8 AS sum FROM "StockMove" WHERE "companyId" = ${companyId} AND kind = 'ORDER' AND "docId" = ${orderId}`;
-    cost = Math.round(r[0]?.sum ?? 0);
-  } else {
-    const ids = o.items.flatMap((i) => (i.productId ? [i.productId] : []));
-    const costs = ids.length ? await averageCosts(prisma, companyId, ids) : new Map<string, number>();
-    cost = o.items.reduce((s, i) => s + (i.productId ? Math.round(Number(i.qty) * (costs.get(i.productId) ?? 0)) : 0), 0);
-  }
-  const percents = new Map(
-    (await prisma.work.findMany({ where: { id: { in: o.works.flatMap((w) => (w.workId ? [w.workId] : [])) } }, select: { id: true, executorPercent: true } })).map(
-      (w) => [w.id, w],
-    ),
-  );
-  const executors = o.works.reduce((s, w) => s + (w.executor ? executorReward({ ...w, work: percents.get(w.workId ?? "") }, w.executor).reward : 0), 0);
-  const manager = o.manager ? managerReward(orderLines(o), cost, o.manager) : 0;
+  const ids = o.items.flatMap((item) => item.productId ? [item.productId] : []);
+  const postedStock = o.status === "POSTED" ? (await orderStockCosts(companyId, [orderId])).get(orderId) : undefined;
+  const unitCosts = o.status === "POSTED" ? postedStock?.unitCosts
+    : ids.length ? await averageCosts(prisma, companyId, ids) : undefined;
+  const cost = o.status === "POSTED" ? postedStock?.total ?? 0
+    : o.items.reduce((sum, item) => sum + Math.round(Number(item.qty) * (unitCosts?.get(item.productId ?? "") ?? 0)), 0);
+  const executors = o.works.reduce((sum, work) => sum + (work.executor ? executorReward(work, work.executor).reward : 0), 0);
+  const manager = managerAllocations(o, unitCosts).reduce((sum, allocation) => sum + allocation.reward, 0);
   const t = o.totals;
   return {
     cost,

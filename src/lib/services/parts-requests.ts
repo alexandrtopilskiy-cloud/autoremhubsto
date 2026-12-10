@@ -3,7 +3,7 @@ import { Prisma, type PartsRequestStatus } from "@prisma/client";
 import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
-import { editableOrder } from "./orders";
+import { editableOrder, lockEditableOrder } from "./orders";
 
 export const REQUEST_STATUSES: { value: PartsRequestStatus; label: string }[] = [
   { value: "NEW", label: "Ждёт выдачи" },
@@ -76,7 +76,7 @@ export function orderPartsRequests(companyId: string, orderId: string) {
 export async function issueRequest(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
     const r = await openRequest(tx, companyId, id);
-    const o = await editableOrder(tx, companyId, r.orderId);
+    const o = await lockEditableOrder(tx, companyId, r.orderId);
     const client = await tx.client.findUniqueOrThrow({ where: { id: o.clientId } });
     const lines = await tx.partsRequestLine.findMany({ where: { requestId: id }, include: { product: true } });
     let position = await tx.workOrderItem.count({ where: { orderId: o.id } });

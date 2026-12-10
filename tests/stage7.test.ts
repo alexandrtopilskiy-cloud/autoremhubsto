@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { registerCompany } from "@/lib/services/accounts";
 import { createClient } from "@/lib/services/clients";
@@ -45,7 +46,7 @@ describe("акт осмотра", () => {
     expect(ins.damages.map((d) => d.zone)).toEqual(["lf_door"]);
     expect(ins.fuel).toBe(50); // сохранение повреждений не трогает остальное
 
-    await addWork(a, o.id, { name: "Диагностика", normHours: 1, price: 100000 });
+    await addWork(a, o.id, { name: "Диагностика", normHours: 1, price: 100000, ...await orderStaff(a) });
     await postOrder(a, o.id);
     await expect(addDamage(a, o.id, { zone: "roof", type: "A — Царапина" })).rejects.toThrow("проведён");
   });

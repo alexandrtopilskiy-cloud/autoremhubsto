@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { authenticate, registerCompany } from "@/lib/services/accounts";
 import { addVehicle, createClient, getClient, listClients } from "@/lib/services/clients";
@@ -87,8 +88,9 @@ describe("заказ-наряд", () => {
     expect(o.organizationId).not.toBeNull();
     await expect(postOrder(a, o.id)).rejects.toThrow("хотя бы одну");
 
-    await addWork(a, o.id, { name: "Замена масла", normHours: 0.5, price: 200000 });
-    await addItem(a, o.id, { name: "Масло 5W-30", qty: 4.5, price: 90000, discount: 10 });
+    const staff = await orderStaff(a);
+    await addWork(a, o.id, { name: "Замена масла", normHours: 0.5, price: 200000, ...staff });
+    await addItem(a, o.id, { name: "Масло 5W-30", qty: 4.5, price: 90000, discount: 10, managerId: staff.managerId });
     await addPayment(a, o.id, { amount: 300000, method: "CARD" });
     await expect(addPayment(a, o.id, { amount: -400000, method: "CARD" })).rejects.toThrow("Возврат");
 

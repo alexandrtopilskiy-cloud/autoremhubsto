@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import type { LineKind } from "@prisma/client";
+import type { EmployeeKind, LineKind } from "@prisma/client";
 import { requireSession, type SessionCtx } from "@/lib/auth";
 import { fields, num, rub, run, type FormState } from "@/lib/actions";
 import { guarded } from "@/lib/guard";
@@ -16,6 +16,7 @@ import {
   addWorkFromCatalog,
   addPayment,
   addWork,
+  assignOrderLineEmployee,
   createOrder,
   lockEditableOrder,
   postOrder,
@@ -180,17 +181,22 @@ export async function createCatalogLineAction(orderId: string, kind: LineKind, f
   });
 }
 
+export async function assignOrderLineEmployeeAction(orderId: string, kind: LineKind, lineId: string, role: EmployeeKind, employeeId: string) {
+  return onOrder(orderId, (companyId) => assignOrderLineEmployee(companyId, orderId, lineId, { kind, role, employeeId }));
+}
+
 export async function saveOrderLineAction(orderId: string, kind: LineKind, lineId: string, fd: FormData) {
   return onOrder(orderId, (companyId, s) => {
     if (fd.has("price")) assertFlag(s.perms, "prices");
     if (fd.has("discount")) assertFlag(s.perms, "discounts");
-    const pricing = { price: fd.has("price") ? rub(fd, "price", "Цена") : undefined, discount: num(fd, "discount") };
+    const data = fields(fd);
+    const pricing = { price: fd.has("price") ? rub(fd, "price", "Цена") : undefined, discount: num(fd, "discount"), managerId: data.managerId };
     if (kind === "WORK") {
       return updateWorkLine(companyId, orderId, lineId, {
-        ...pricing, unitNormHours: num(fd, "unitNormHours"), multiplicity: num(fd, "multiplicity"), executorId: fields(fd).executorId,
+        ...pricing, unitNormHours: num(fd, "unitNormHours"), multiplicity: num(fd, "multiplicity"), executorId: data.executorId,
       });
     }
-    if (kind === "ITEM") return updateItemLine(companyId, orderId, lineId, { ...pricing, qty: num(fd, "qty"), note: fields(fd).note });
+    if (kind === "ITEM") return updateItemLine(companyId, orderId, lineId, { ...pricing, qty: num(fd, "qty"), note: data.note });
     throw new UserError("Неизвестный вид строки");
   });
 }

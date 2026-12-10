@@ -36,11 +36,44 @@ export function managerReward(o: { works: Line[]; items: Line[] }, itemsCost: nu
   return pct(works, e.salesPercent) + pct(items, e.itemsPercent ?? e.salesPercent);
 }
 
-/** Строки заказ-наряда в виде чисел для managerReward. */
-export const orderLines = (o: {
-  works: { normHours: Prisma.Decimal; price: number; discount: number; discountSum?: number | null }[];
-  items: { qty: Prisma.Decimal; price: number; discount: number; discountSum?: number | null }[];
-}) => ({
-  works: o.works.map((w) => ({ qty: Number(w.normHours), price: w.price, discount: w.discount, discountSum: w.discountSum })),
-  items: o.items.map((i) => ({ qty: Number(i.qty), price: i.price, discount: i.discount, discountSum: i.discountSum })),
-});
+type ManagedLine = Omit<Line, "qty"> & { manager: Employee | null };
+type ManagedOrder = {
+  status: "DRAFT" | "POSTED";
+  manager: Employee | null;
+  works: (ManagedLine & { normHours: Prisma.Decimal })[];
+  items: (ManagedLine & { qty: Prisma.Decimal; productId: string | null; cost: number | null })[];
+};
+
+export function managerAllocations(order: ManagedOrder, costs: ReadonlyMap<string, number> | undefined) {
+  type Group = { manager: Employee | null; works: Line[]; items: Line[]; cost: number };
+  const groups = new Map<string, Group>();
+  const byManager = (lineManager: Employee | null) => {
+    // Старые проведённые наряды могли хранить менеджера только в шапке.
+    const manager = lineManager ?? (order.status === "POSTED" ? order.manager : null);
+    const key = manager?.id ?? "";
+    let group = groups.get(key);
+    if (!group) {
+      group = { manager, works: [], items: [], cost: 0 };
+      groups.set(key, group);
+    }
+    return group;
+  };
+
+  for (const work of order.works) byManager(work.manager).works.push({ ...work, qty: Number(work.normHours) });
+  for (const item of order.items) {
+    const group = byManager(item.manager);
+    const qty = Number(item.qty);
+    const stockCost = item.productId ? costs?.get(item.productId) : undefined;
+    const cost = order.status === "POSTED" ? item.cost ?? stockCost : stockCost;
+    group.items.push({ ...item, qty });
+    group.cost += Math.round(qty * (cost ?? 0));
+  }
+  if (!groups.size && order.status === "POSTED") byManager(null);
+
+  return [...groups.values()].map(({ manager, works, items, cost }) => ({
+    manager,
+    works: works.reduce((sum, line) => sum + lineTotal(line), 0),
+    items: items.reduce((sum, line) => sum + lineTotal(line), 0),
+    reward: manager ? managerReward({ works, items }, cost, manager) : 0,
+  }));
+}

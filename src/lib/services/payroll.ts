@@ -3,25 +3,14 @@
 import { z } from "zod";
 import { prisma } from "../db";
 import { NotFoundError, UserError } from "../errors";
-import { executorReward, managerReward, orderLines } from "../pay-scheme";
+import { executorReward, managerAllocations } from "../pay-scheme";
 import { ownEmployee } from "../tenant";
 import { localToUtc } from "../time";
 import { totalsOf } from "./orders";
+import { orderStockCosts } from "./stock";
 import type { Period } from "./reports";
 
 export const PAYROLL_CATEGORY = "Зарплата";
-
-/** Себестоимость товаров проведённых заказ-нарядов по движениям склада. */
-export async function orderCosts(companyId: string, orderIds: string[]) {
-  if (orderIds.length === 0) return new Map<string, number>();
-  const rows = await prisma.stockMove.findMany({
-    where: { companyId, kind: "ORDER", docId: { in: orderIds } },
-    select: { docId: true, qty: true, cost: true },
-  });
-  const m = new Map<string, number>();
-  for (const r of rows) m.set(r.docId, (m.get(r.docId) ?? 0) + Math.round(-Number(r.qty) * r.cost));
-  return m;
-}
 
 export type OrderRewardLine = {
   orderId: string;
@@ -40,17 +29,14 @@ export async function orderRewards(companyId: string, p: Period, organizationId?
   const orders = await prisma.workOrder.findMany({
     where: { companyId, status: "POSTED", closedAt: { gte: p.from, lt: p.to }, ...(organizationId ? { organizationId } : {}) },
     include: {
-      works: { include: { executor: true, work: { select: { executorPercent: true } } } },
-      items: true,
+      works: { include: { executor: true, manager: true, work: { select: { executorPercent: true } } } },
+      items: { include: { manager: true } },
       payments: true,
       manager: true,
     },
     orderBy: { number: "asc" },
   });
-  const costs = await orderCosts(
-    companyId,
-    orders.filter((o) => o.manager?.itemsBase === "PROFIT").map((o) => o.id),
-  );
+  const costs = await orderStockCosts(companyId, orders.map((o) => o.id));
   const out = new Map<string, OrderRewardLine[]>();
   const push = (id: string, l: OrderRewardLine) => out.set(id, [...(out.get(id) ?? []), l]);
   for (const o of orders) {
@@ -60,18 +46,18 @@ export async function orderRewards(companyId: string, p: Period, organizationId?
       const r = executorReward(w, w.executor);
       push(w.executor.id, { orderId: o.id, number: o.number, numberPrefix: o.numberPrefix, closedAt: o.closedAt!, role: "executor", title: w.name, ...r });
     }
-    if (o.manager && (!o.manager.paidOnly || paid)) {
-      const t = totalsOf(o);
-      push(o.manager.id, {
+    for (const { manager, works, items, reward } of managerAllocations(o, costs.get(o.id)?.unitCosts)) {
+      if (!manager || (manager.paidOnly && !paid)) continue;
+      push(manager.id, {
         orderId: o.id,
         number: o.number,
         numberPrefix: o.numberPrefix,
         closedAt: o.closedAt!,
         role: "manager",
-        title: "Заказ-наряд менеджера",
-        base: t.total,
+        title: "Работы и запчасти менеджера",
+        base: works + items,
         percent: null,
-        reward: managerReward(orderLines(o), costs.get(o.id) ?? 0, o.manager),
+        reward,
       });
     }
   }

@@ -2,14 +2,14 @@
 
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { LineKind } from "@prisma/client";
+import type { EmployeeKind, LineKind } from "@prisma/client";
 import { Card, Field, Input, Select } from "@/components/ui";
 import type { FormState } from "@/lib/actions";
 import type { OrderLineOperation } from "@/lib/services/order-line-bulk";
 import { formatQty } from "@/lib/format";
 import { discountLabel, formatRub, lineTotal } from "@/lib/money";
 import {
-  attachCatalogLineAction, changeOrderLinesAction, createCatalogLineAction, lineToRecommendationAction,
+  assignOrderLineEmployeeAction, attachCatalogLineAction, changeOrderLinesAction, createCatalogLineAction, lineToRecommendationAction,
   removeItemAction, removeWorkAction, saveOrderLineAction,
 } from "../actions";
 import { AddFromReceiptModal } from "../add-from-receipt-modal";
@@ -17,26 +17,26 @@ import { AddFromReceiptModal } from "../add-from-receipt-modal";
 type Choice = { id: string; name: string; detail?: string };
 type Fact = [string, string | null | undefined];
 type CommonLine = {
-  id: string; name: string; qty: number; price: number; discount: number; discountSum: number | null; facts: Fact[];
+  id: string; name: string; qty: number; price: number; discount: number; discountSum: number | null; manager: Choice | null; facts: Fact[];
 };
-type WorkLine = CommonLine & { kind: "WORK"; unitNormHours: number; multiplicity: number; executorId: string | null };
+type WorkLine = CommonLine & { kind: "WORK"; unitNormHours: number; multiplicity: number; executor: Choice | null };
 type ItemLine = CommonLine & { kind: "ITEM"; article: string | null; brand: string | null; unit: string; stock: number | null; note: string | null };
 export type OrderLine = WorkLine | ItemLine;
 type Options = {
   orderId: string; editable: boolean; canCreate: boolean; canPrice: boolean; canDiscount: boolean;
-  executors: Choice[]; workGroups: Choice[]; productGroups: Choice[];
+  executors: Choice[]; managers: Choice[]; workGroups: Choice[]; productGroups: Choice[];
 };
 
 const labels = {
   WORK: {
     title: "Работы", add: "Добавить Работу", detail: "Работа в заказ-наряде", create: "Новая работа",
-    columns: ["Наименование работы", "Норма времени, ч.", "Стоимость нормочаса", "Кратность", "Стоимость", "Скидка", "Стоимость со скидкой"],
-    totalQty: "Итого нормочасов", total: "Итого по работам", qtyColumn: 1, discountColumn: 5, totalColumn: 6,
+    columns: ["Механик", "Менеджер", "Наименование работы", "Норма времени, ч.", "Стоимость нормочаса", "Кратность", "Стоимость", "Скидка", "Стоимость со скидкой"],
+    totalQty: "Итого нормочасов", total: "Итого по работам", nameColumn: 2, qtyColumn: 3, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2],
   },
   ITEM: {
     title: "Запчасти", add: "Добавить Запчасть", detail: "Запчасть в заказ-наряде", create: "Новая номенклатура",
-    columns: ["Наименование", "Артикул", "Производитель", "Ед. изм.", "Кол-во", "Цена", "Скидка", "Стоимость со скидкой", "Склад"],
-    totalQty: "Итого количество", total: "Итого по запчастям", qtyColumn: 4, discountColumn: 6, totalColumn: 7,
+    columns: ["Менеджер", "Наименование ЗЧ", "Артикул", "Производитель", "Ед. изм.", "Кол-во", "Цена", "Скидка", "Стоимость со скидкой", "Склад"],
+    totalQty: "Итого количество", total: "Итого по запчастям", nameColumn: 1, qtyColumn: 5, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2, 3, 4, 9],
   },
 };
 const secondary = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700 disabled:opacity-50";
@@ -197,6 +197,15 @@ function CreateFields({ kind, query, options }: { kind: LineKind; query: string;
   );
 }
 
+function StaffOptions({ current, choices }: { current: Choice | null; choices: Choice[] }) {
+  return <>
+    <option value="">Не указан</option>
+    {current && !choices.some(({ id }) => id === current.id) &&
+      <option value={current.id} disabled>{current.name} (недоступен)</option>}
+    {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+  </>;
+}
+
 function LineForm({ line, options, pending, error, submit, run }: {
   line: OrderLine; options: Options; pending: boolean; error: string;
   submit: (fd: FormData) => void; run: (fn: () => Promise<FormState>) => void;
@@ -223,11 +232,13 @@ function LineForm({ line, options, pending, error, submit, run }: {
         {line.kind === "WORK" ? <>
           <Field label="Норма времени, ч."><Input name="unitNormHours" type="number" required min="0.01" step="0.01" defaultValue={line.unitNormHours} /></Field>
           <Field label="Кратность"><Input name="multiplicity" type="number" required min="0.01" step="0.01" defaultValue={line.multiplicity} /></Field>
-          <Field label="Исполнитель" className="sm:col-span-2"><Select name="executorId" defaultValue={line.executorId ?? ""}>
-            <option value="">Не указан</option>
-            {options.executors.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          <Field label="Механик"><Select name="executorId" defaultValue={line.executor?.id ?? ""}>
+            <StaffOptions current={line.executor} choices={options.executors} />
           </Select></Field>
         </> : <Field label="Кол-во"><Input name="qty" type="number" required min="0.001" step="0.001" defaultValue={line.qty} /></Field>}
+        <Field label="Менеджер"><Select name="managerId" defaultValue={line.manager?.id ?? ""}>
+          <StaffOptions current={line.manager} choices={options.managers} />
+        </Select></Field>
         <Field label={line.kind === "WORK" ? "Стоимость нормочаса, ₽" : "Цена, ₽"}><Input name="price" required inputMode="decimal" disabled={!canPrice} defaultValue={initialPrice} /></Field>
         <Field label={line.discountSum == null ? "Скидка, %" : `Скидка, % (сейчас ${formatRub(line.discountSum)})`}>
           <Input name="discount" type="number" min="0" max="100" disabled={!canDiscount} defaultValue={line.discountSum == null ? line.discount : ""} />
@@ -267,13 +278,13 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
     return { qty: sum.qty + line.qty, discount: sum.discount + Math.round(line.qty * line.price) - total, total: sum.total + total };
   }, { qty: 0, discount: 0, total: 0 });
 
-  function run(action: () => Promise<FormState>, onSuccess: () => void) {
+  function run(action: () => Promise<FormState>, onSuccess?: () => void) {
     setError("");
     start(async () => {
       try {
         const result = await action();
         if (result?.error) setError(result.error);
-        else onSuccess();
+        else onSuccess?.();
       } catch {
         setError("Не удалось выполнить действие. Повторите попытку.");
       }
@@ -300,6 +311,21 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
   function close() { setModal(undefined); setError(""); }
   function openLine(line: OrderLine) { setError(""); setModal({ line }); }
 
+  function staffCell(line: OrderLine, role: EmployeeKind, label: string, current: Choice | null, choices: Choice[]) {
+    return <td className={`${cell} min-w-40`} onDoubleClick={editable ? (event) => event.stopPropagation() : undefined}>
+      {editable ? <Select
+        aria-label={`${label}: ${line.name}`}
+        className="w-full"
+        value={current?.id ?? ""}
+        disabled={pending}
+        onChange={(event) => {
+          const id = event.target.value;
+          run(() => assignOrderLineEmployeeAction(orderId, kind, line.id, role, id));
+        }}
+      ><StaffOptions current={current} choices={choices} /></Select> : current?.name ?? dash}
+    </td>;
+  }
+
   return (
     <Card title={copy.title}>
       {editable && <div role="group" aria-label={`Действия со строками · ${copy.title}`} className="mb-3 flex flex-wrap items-center gap-2">
@@ -309,7 +335,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
         {selectedIds.length > 0 && <span role="status" className="text-sm text-slate-600">Выбрано {selectedIds.length}</span>}
       </div>}
       <div className="overflow-x-auto rounded-md border border-slate-200">
-        <table className={`w-full border-collapse text-sm ${kind === "WORK" ? "min-w-[790px]" : "min-w-[930px]"}`}>
+        <table className={`w-full border-collapse text-sm ${kind === "WORK" ? "min-w-[1100px]" : "min-w-[1090px]"}`}>
           <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
             <tr>
               {editable && <th scope="col" className="w-10 px-3">
@@ -319,7 +345,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
                   onChange={(event) => setSelected(new Set(event.target.checked ? lines.map((line) => line.id) : []))} />
               </th>}
               {copy.columns.map((title, index) => <th key={title} scope="col"
-              className={`px-3 py-2.5 ${index === 0 ? "w-[30%] text-left" : kind === "ITEM" && [1, 2, 3, 8].includes(index) ? "text-left" : "text-right"}`}>{title}</th>)}</tr>
+              className={`px-3 py-2.5 ${index === copy.nameColumn ? "min-w-52 text-left" : copy.textColumns.includes(index) ? "text-left" : "text-right"}`}>{title}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {lines.map((line) => (
@@ -328,6 +354,8 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
                   <input type="checkbox" aria-label={`Выбрать: ${line.name}`} className="size-4 align-middle accent-blue-600"
                     checked={selected.has(line.id)} disabled={pending} onChange={(event) => toggleLine(line.id, event.target.checked)} />
                 </td>}
+                {line.kind === "WORK" && staffCell(line, "EXECUTOR", "Механик", line.executor, options.executors)}
+                {staffCell(line, "MANAGER", "Менеджер", line.manager, options.managers)}
                 <td className={cell}><button type="button" onClick={() => openLine(line)} className="text-left font-medium text-blue-800 hover:underline">{line.name}</button></td>
                 {line.kind === "WORK" ? <>
                   <td className={numeric}>{formatQty(line.unitNormHours)}</td>
@@ -349,12 +377,13 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
             ))}
             {editable && placeholderRows.map((key) => (
               <tr key={key}>
-                {editable && <td />}
+                <td />
+                {copy.columns.slice(0, copy.nameColumn).map((column) => <td key={column} className={cell}>{dash}</td>)}
                 <td className={cell}><CatalogSearch orderId={orderId} kind={kind} allowCreate={canCreate} disabled={pending}
                   onPick={(id) => run(() => attachCatalogLineAction(orderId, kind, id), () => removeBlank(key))}
                   onCreate={(query) => { setError(""); setModal({ key, query }); }} /></td>
-                {copy.columns.slice(1).map((column, index) => <td key={column}
-                  className={kind === "ITEM" && [0, 1, 2, 7].includes(index) ? cell : numeric}>{dash}</td>)}
+                {copy.columns.slice(copy.nameColumn + 1).map((column, index) => <td key={column}
+                  className={copy.textColumns.includes(index + copy.nameColumn + 1) ? cell : numeric}>{dash}</td>)}
               </tr>
             ))}
             {!editable && !lines.length && <tr><td colSpan={copy.columns.length} className="px-3 py-4 text-sm text-slate-500">Позиции не добавлены</td></tr>}
@@ -363,7 +392,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
             <tr>
               {editable && <td />}
               {copy.columns.map((column, index) => {
-                if (index === 0) return <th key={column} scope="row" className={`${cell} text-left`}>{copy.total}</th>;
+                if (index === copy.nameColumn) return <th key={column} scope="row" className={`${cell} text-left`}>{copy.total}</th>;
                 if (index === copy.qtyColumn) return <td key={column} className={numeric} aria-label={`${copy.totalQty}: ${formatQty(totals.qty)}`}>
                   {formatQty(totals.qty)}{kind === "WORK" ? " ч." : ""}
                 </td>;
