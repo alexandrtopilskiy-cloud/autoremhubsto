@@ -19,7 +19,7 @@ export function EquipmentPanel({id,status,command,editable,enabled,hasReport}:{i
   <p>Заявка: {status ? labels[status]??status : "Не создана"}</p>
   {command && <p className="text-sm">Последняя команда: {command.kind} / {command.status} {command.errorCode??""}</p>}
   {!enabled && <p>Оборудование отключено.</p>}
-  {hasReport && <p>Отчёт сохранён в базе данных.</p>}
+  {hasReport && <div className="space-y-2"><p>Отчёт сохранён в базе данных.</p><div className="flex flex-wrap gap-2"><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">Открыть отчёт / печать</a><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}?download=1`}>Скачать PDF</a></div></div>
   <div className="flex flex-wrap gap-2">
    {editable&&enabled&&(!status||["PENDING","WITHDRAWN"].includes(status))&&<button className={style} disabled={pending||!!busy} onClick={()=>act("ADD")}>Отправить на стенд</button>}
    {editable&&enabled&&status==="SENT"&&<>
