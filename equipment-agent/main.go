@@ -132,7 +132,7 @@ func run(ctx context.Context,configPath string) error {
  previous:=log.Writer();log.SetOutput(logger);defer func(){log.Print("agent stopped");log.SetOutput(previous);logger.Close()}()
  log.SetFlags(log.Ldate|log.Ltime|log.LUTC|log.Lmicroseconds)
  log.Print("agent starting")
- data,err:=os.ReadFile(configPath);if err!=nil{return errors.New("cannot read configuration")}
+ data,err:=readConfig(configPath);if err!=nil{return errors.New("cannot read configuration")}
  var cfg config
  if json.Unmarshal(data,&cfg)!=nil{return errors.New("invalid configuration")}
  u,err:=url.Parse(cfg.Server)
