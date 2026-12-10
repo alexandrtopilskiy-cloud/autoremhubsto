@@ -9,7 +9,6 @@ import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/forma
 import { previewHref, previewId } from "@/lib/list-query";
 import { listPartsRequests, REQUEST_STATUSES, requestStatusLabel } from "@/lib/services/parts-requests";
 import { stockBalances } from "@/lib/services/stock";
-import { StockTabs } from "../tabs";
 import { cancelRequestAction, issueRequestAction } from "../actions";
 import { LiveForm } from "@/components/busy";
 
@@ -27,7 +26,6 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Склад</PageTitle>
-      <StockTabs active="requests" />
       <Allowed perms={s.perms} section="stock">
         <PreviewPane
           selected={preview}

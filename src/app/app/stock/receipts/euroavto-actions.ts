@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { fetchEuroavtoOrders, fetchEuroavtoCarts, fetchEuroavtoCartItems } from "@/lib/services/euroavto";
 import { createReceiptFromEuroavtoParts } from "@/lib/services/euroavto-receipt";
 import { type SelectedEuroavtoPart } from "@/lib/services/euroavto-receipt";
@@ -16,6 +18,8 @@ export async function getEuroavtoOrdersAction() {
 export async function createEuroavtoReceiptAction(parts: SelectedEuroavtoPart[]) { // можно уточнить тип SelectedEuroavtoPart
   try {
     const receiptId = await createReceiptFromEuroavtoParts(parts);
+    revalidatePath("/app/stock/receipts");
+    revalidatePath("/app/catalog/products");
     return { success: true, receiptId };
   } catch (error: unknown) {
     return { success: false, error: error instanceof Error ? error.message : String(error) };

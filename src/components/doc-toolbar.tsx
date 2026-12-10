@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FormState } from "@/lib/actions";
 import { CLOSE_TAB_EVENT } from "./app-shell/tab-title";
 import { DOC_SAVED_EVENT } from "./form";
+import { useDocumentMessages } from "./document-messages";
 import { IconButton } from "./icon-button";
 
 const FORMS = "form[data-doc-form]";
@@ -61,7 +62,12 @@ export function DocToolbar({
   const [busy, setBusy] = useState(false);
   const { pending } = useFormStatus();
   const blocked = busy || (create && pending);
-  const [error, setError] = useState<string>();
+  const [error, setLocalError] = useState<string>();
+  const documentMessages = useDocumentMessages();
+  function setError(text?: string) {
+    if (documentMessages) documentMessages.setMessage(text ? { text, error: true } : undefined);
+    else setLocalError(text);
+  }
   const [asking, setAsking] = useState(false);
   const dirty = useRef(false);
   const stay = useRef<HTMLButtonElement>(null);

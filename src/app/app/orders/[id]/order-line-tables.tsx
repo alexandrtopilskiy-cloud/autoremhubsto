@@ -1,5 +1,6 @@
 "use client";
 
+import { useDocumentMessages } from "@/components/document-messages";
 import { useEffect, useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EmployeeKind, LineKind } from "@prisma/client";
@@ -266,7 +267,12 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const next = useRef(1);
   const [modal, setModal] = useState<{ line: OrderLine } | { key: number; query: string }>();
-  const [error, setError] = useState("");
+  const [error, setModalError] = useState("");
+  const documentMessages = useDocumentMessages();
+  function setError(text: string) {
+    setModalError(text);
+    documentMessages?.setMessage(text ? { text, error: true } : undefined);
+  }
   const [pending, start] = useTransition();
   const copy = labels[kind];
   const selectedIds = lines.filter((line) => selected.has(line.id)).map((line) => line.id);
@@ -413,7 +419,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
         </button>
         {kind === "ITEM" && <AddFromReceiptModal orderId={orderId} />}
       </div>}
-      {!modal && error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      {!documentMessages && !modal && error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {modal && ("line" in modal ? (
         <Modal title={copy.detail} onClose={close}>
           <LineForm line={modal.line} options={options} pending={pending} error={error}

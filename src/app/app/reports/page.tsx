@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+import { can } from "@/lib/permissions";
 import Link from "next/link";
 import { Card, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
@@ -25,6 +27,7 @@ function Bar({ value, max, tone = "bg-blue-500" }: { value: number; max: number;
 
 export default async function MonitorPage() {
   const s = await requireSession();
+  if (!can(s.perms, "reports")) notFound();
   const company = await getCompany(s.companyId);
   const today = todayLocal(company.utcOffset);
   const m = await monitor(s.companyId, today, company.utcOffset);

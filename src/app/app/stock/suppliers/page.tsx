@@ -9,7 +9,6 @@ import { previewHref, previewId } from "@/lib/list-query";
 import { formatRub } from "@/lib/money";
 import { listSuppliers, supplierPreview } from "@/lib/services/stock";
 import { createSupplierAction } from "../actions";
-import { StockTabs } from "../tabs";
 import { previewSession } from "@/lib/preview";
 
 const PATH = "/app/stock/suppliers";
@@ -51,8 +50,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const suppliers = await listSuppliers(s.companyId);
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle create="#new" createLabel="Новый поставщик">Склад</PageTitle>
-      <StockTabs active="suppliers" />
+      <PageTitle create="#new" createLabel="Новый поставщик">Поставщики</PageTitle>
       <Allowed perms={s.perms} section="stock">
         <NewPanel>
           <Card title="Новый поставщик">

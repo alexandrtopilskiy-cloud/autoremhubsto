@@ -1,3 +1,4 @@
+import { PAYROLL_CATEGORY } from "../cash-operation-names";
 // 8.2–8.5 Зарплата: схема начисления у сотрудника, расчёт за месяц, премии и удержания, выплата из кассы.
 // Начисление по заказ-нарядам считается на лету по проведённым нарядам с датой проведения в периоде.
 import { z } from "zod";
@@ -10,7 +11,6 @@ import { totalsOf } from "./orders";
 import { orderStockCosts } from "./stock";
 import type { Period } from "./reports";
 
-export const PAYROLL_CATEGORY = "Зарплата";
 
 export type OrderRewardLine = {
   orderId: string;

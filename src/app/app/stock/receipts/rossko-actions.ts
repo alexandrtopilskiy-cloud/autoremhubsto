@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { fetchRosskoOrders } from "@/lib/services/rossko";
 import { createReceiptFromRosskoParts, SelectedRosskoPart } from "@/lib/services/rossko-receipt";
 
@@ -18,6 +20,8 @@ export async function getRosskoOrdersAction() {
 export async function createReceiptFromPartsAction(parts: SelectedRosskoPart[]) {
   try {
     const receiptId = await createReceiptFromRosskoParts(parts);
+    revalidatePath("/app/stock/receipts");
+    revalidatePath("/app/catalog/products");
 
     return { success: true, receiptId };
   } catch (error: unknown) {

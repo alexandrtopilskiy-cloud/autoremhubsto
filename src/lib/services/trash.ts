@@ -1,3 +1,4 @@
+import { lockReceipt } from "./stock";
 import { branchPrefixOf } from "./settings";
 // 12.6 Корзина. Удалённый документ сохраняется снимком (сам документ, его строки и ссылки на него из других
 // записей) и удаляется из рабочих таблиц, поэтому списки и отчёты его не видят без доп. фильтров.
@@ -89,7 +90,10 @@ export const TRASH_KINDS = {
     title: (d, branchPrefix) => `Приходная накладная ${receiptNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
     children: [{ model: "receiptLine", fk: "receiptId" }],
     attachments: "RECEIPT",
-    check: draft("Приход"),
+    check: async (tx, d) => {
+      await draft("Приход")(tx, d);
+      if (await tx.cashOperation.count({ where: { receiptId: d.id } })) throw new UserError("По приходу есть оплаты. Удалите их в кассе.");
+    },
   },
   SALE: {
     label: "Продажа",
@@ -174,7 +178,7 @@ export type Actor = { id: string; name: string };
 export async function moveToTrash(companyId: string, kind: string, id: string, actor?: Actor) {
   const k = kindOf(kind);
   return prisma.$transaction(async (tx) => {
-    const row = await model(tx, k.model).findFirst({ where: { id, companyId } });
+    const row = kind === "RECEIPT" ? await lockReceipt(tx, companyId, id) : await model(tx, k.model).findFirst({ where: { id, companyId } });
     if (!row) throw new NotFoundError(k.label);
     await k.check(tx, row);
     const snap: Snapshot = { row, parts: [], links: [] };

@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/form";
 import { Allowed } from "@/components/manager-only";
@@ -9,7 +10,6 @@ import { formatRub } from "@/lib/money";
 import { listProducts } from "@/lib/services/catalog";
 import { getInventory } from "@/lib/services/warehouse";
 import { docStatus, ProductSelect } from "../../product-select";
-import { StockTabs } from "../../tabs";
 import {
   addInventoryLineAction,
   postInventoryAction,
@@ -34,10 +34,9 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
   const inDoc = new Set(inv.lines.map((l) => l.productId));
   const products = posted ? [] : (await listProducts(s.companyId)).filter((p) => !inDoc.has(p.id));
   return (
-    <div className="flex flex-col gap-4">
-      <StockTabs active="inventory" />
+    <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`${docNo("ИН", inv.number, null, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${docNo("ИН", inv.number, null, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/inventory"
@@ -143,6 +142,6 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
           )}
         </Card>
       </Allowed>
-    </div>
+    </DocumentMessages>
   );
 }

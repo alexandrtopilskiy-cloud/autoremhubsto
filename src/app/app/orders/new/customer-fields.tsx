@@ -4,19 +4,20 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Field, Input } from "@/components/ui";
 import { OrderCustomerVehicle } from "../order-form-fields";
-import { OrderVehicleFields } from "../order-vehicle-fields";
+import { useDocumentMessages } from "@/components/document-messages";
+import { OrderVehicleFields, type VehicleCreation } from "../order-vehicle-fields";
 import { searchOrderCustomers, selectOrderCustomer } from "./customer-actions";
 
 type Customer = NonNullable<Awaited<ReturnType<typeof selectOrderCustomer>>>;
 type Results = Awaited<ReturnType<typeof searchOrderCustomers>>;
 
-export function NewOrderCustomerFields({ initial }: { initial: Customer | null }) {
+export function NewOrderCustomerFields({ initial, carForm }: { initial: Customer | null; carForm?: Omit<VehicleCreation, "clientId"> }) {
   const [customer, setCustomer] = useState(initial);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [results, setResults] = useState<{ query: string; rows: Results | null }>();
-  const [selectionError, setSelectionError] = useState(false);
+  const documentMessages = useDocumentMessages();
 
   useEffect(() => {
     const term = query.trim();
@@ -31,11 +32,11 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
 
   async function choose(id: string) {
     setSelecting(true);
-    setSelectionError(false);
+    documentMessages?.setMessage();
     const selected = await selectOrderCustomer(id).catch(() => null);
     setSelecting(false);
     if (!selected) {
-      setSelectionError(true);
+      documentMessages?.setMessage({ text: "Не удалось загрузить клиента.", error: true });
       return;
     }
     setCustomer(selected);
@@ -60,7 +61,7 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
         <Field label="Поиск клиента">
           <Input value={query} readOnly={selecting} autoComplete="off"
             placeholder="Имя, телефон, госномер или VIN" onFocus={() => setOpen(true)}
-            onChange={(event) => { setQuery(event.target.value); setSelectionError(false); setOpen(true); }}
+            onChange={(event) => { setQuery(event.target.value); setOpen(true); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") setOpen(false);
               if (event.key !== "Enter") return;
@@ -78,16 +79,10 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
                   <span className="ml-2 text-slate-600">{[row.phone, row.vehicles].filter(Boolean).join(" · ")}</span>
                 </button>)}
         </div>}
-        {selectionError && <p role="alert" className="mt-1 text-sm text-red-600">Не удалось загрузить клиента.</p>}
         <Link href="/app/clients" className="mt-2 inline-block text-sm text-blue-700 hover:underline">Добавить клиента в справочнике</Link>
       </div>}
-  </>} vehicle={<>
-      <OrderVehicleFields key={customer?.id ?? ""} required
-        initialId={customer?.vehicles.length === 1 ? customer.vehicles[0].id : undefined}
-        vehicles={customer?.vehicles ?? []} disabled={!customer?.vehicles.length} />
-      {customer && !customer.vehicles.length &&
-        <Link href={`/app/clients/${customer.id}?tab=cars&car=new`} className="mt-2 inline-block text-sm text-blue-700 hover:underline">
-          Добавить автомобиль в карточке клиента
-        </Link>}
-  </>} />;
+  </>} vehicle={
+      <OrderVehicleFields key={customer?.id ?? ""} vehicles={customer?.vehicles ?? []} disabled={!customer}
+        creation={customer && carForm ? { ...carForm, clientId: customer.id } : undefined} />
+  } />;
 }

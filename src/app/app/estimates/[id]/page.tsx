@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Attachments } from "@/components/attachments";
@@ -40,8 +41,8 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageTitle tab={`${docNo("К", e.number, null, s.branchPrefix)} ${e.client.name}`}
+    <DocumentMessages className="flex flex-col gap-4">
+      <PageTitle notice={<DocumentNotice />} tab={`${docNo("К", e.number, null, s.branchPrefix)} ${e.client.name}`}
         actions={
           <DocToolbar
             exitHref="/app/estimates"
@@ -210,6 +211,6 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
       </Card>
 
       <Attachments companyId={s.companyId} kind="ESTIMATE" docId={e.id} path={`/app/estimates/${e.id}`} />
-    </div>
+    </DocumentMessages>
   );
 }

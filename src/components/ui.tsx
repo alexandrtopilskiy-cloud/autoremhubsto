@@ -48,12 +48,14 @@ const plus =
 export function PageTitle({
   children,
   actions,
+  notice,
   create,
   createLabel = "Добавить",
   tab,
 }: {
   children: ReactNode;
   actions?: ReactNode;
+  notice?: ReactNode;
   create?: string;
   createLabel?: string;
   /** Название вкладки рабочей области для документа или карточки. */
@@ -76,6 +78,7 @@ export function PageTitle({
           ))}
         <h1 className="text-[28px] leading-tight font-bold tracking-tight">{children}</h1>
       </div>
+      {notice}
       {actions}
     </div>
   );

@@ -11,7 +11,6 @@ import { docNo, formatDate, formatQty, receiptNo } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { listSuppliers } from "@/lib/services/stock";
 import { getSupplierOrder, listSupplierOrders, supplierOrderStatusLabel } from "@/lib/services/supplier-orders";
-import { StockTabs } from "../tabs";
 import { createSupplierOrderAction } from "../warehouse-actions";
 import { previewSession } from "@/lib/preview";
 
@@ -65,7 +64,6 @@ export default async function SupplierOrdersPage({ searchParams }: { searchParam
   return (
     <div className="flex flex-col gap-4">
       <PageTitle create="#new" createLabel="Новый заказ поставщику">Склад</PageTitle>
-      <StockTabs active="orders" />
       <Allowed perms={s.perms} section="stock" flag="costs">
         <NewPanel>
           <Card title="Новый заказ поставщику">

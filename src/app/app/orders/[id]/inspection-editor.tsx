@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, type MouseEvent } from "react";
+import { useDocumentMessages } from "@/components/document-messages";
 import { CarScheme, HAND_FONT } from "@/components/car-scheme";
 import { damageCode, damageTag, damageText, EXTRA_ZONES, SIZES, zoneLabel, type Damage } from "@/lib/car-body";
 import { addDamageAction, removeDamageAction, updateDamageAction, type DamageInput } from "../actions";
@@ -37,7 +38,10 @@ export function InspectionEditor({ orderId, damages, types, readOnly }: { orderI
   const [type, setType] = useState(types[0] ?? "");
   const [size, setSize] = useState<number | null>(null);
   const [sel, setSel] = useState(-1);
-  const [error, setError] = useState<string>();
+  const documentMessages = useDocumentMessages();
+  function setError(text?: string) {
+    documentMessages?.setMessage(text ? { text, error: true } : undefined);
+  }
   const [pending, start] = useTransition();
 
   const call = (fn: () => Promise<FormState>, after?: () => void) =>
@@ -181,7 +185,6 @@ export function InspectionEditor({ orderId, damages, types, readOnly }: { orderI
           </table>
         </details>
       </section>
-      {error && <p role="alert" className="text-sm text-red-600 xl:col-span-3">{error}</p>}
     </div>
   );
 }

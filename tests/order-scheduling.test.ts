@@ -112,8 +112,9 @@ it("добавляет вторую запись из календаря и ко
   });
   await expect(rescheduleAppointment(companyId, second.id, move, true)).rejects.toThrow("уже изменилась");
   const otherCar = await addVehicle(companyId, clientId, { make: "Honda", model: "Civic" });
-  await updateOrderHeader(companyId, order.id, { ...data, vehicleId: otherCar.id });
-  expect(await prisma.appointment.count({ where: { orderId: order.id, vehicleId: otherCar.id } })).toBe(3);
+  await expect(updateOrderHeader(companyId, order.id, { ...data, vehicleId: otherCar.id }))
+    .rejects.toThrow("Автомобиль сохранённого заказ-наряда изменить нельзя");
+  expect(await prisma.appointment.count({ where: { orderId: order.id, vehicleId } })).toBe(3);
   await expect(bookExistingOrder(companyId, completed.id, slot, data)).rejects.toThrow("проведён");
 });
 

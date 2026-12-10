@@ -14,7 +14,6 @@ import { getSale } from "@/lib/services/warehouse";
 import { SALE_FILTERS, SALE_SORTS, searchSales } from "@/lib/services/lists";
 import { getCompany } from "@/lib/services/settings";
 import { docStatus } from "../product-select";
-import { StockTabs } from "../tabs";
 import { createSaleAction } from "../warehouse-actions";
 import { previewSession } from "@/lib/preview";
 
@@ -67,7 +66,6 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   return (
     <div className="flex flex-col gap-4">
       <PageTitle create="#new" createLabel="Новая продажа без ремонта">Склад</PageTitle>
-      <StockTabs active="sales" />
       <Allowed perms={s.perms} section="stock">
         <NewPanel>
           <Card title="Новая продажа без ремонта">

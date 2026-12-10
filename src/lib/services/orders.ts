@@ -132,6 +132,11 @@ export async function updateOrderHeader(companyId: string, orderId: string, inpu
   const data = orderHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const previous = await lockEditableOrder(tx, companyId, orderId);
+    if (previous.vehicleId && data.vehicleId !== previous.vehicleId) {
+      // Internal partial updates may omit the field, but an explicitly supplied value cannot replace it.
+      if ("vehicleId" in (input as object)) throw new UserError("Автомобиль сохранённого заказ-наряда изменить нельзя");
+      data.vehicleId = previous.vehicleId;
+    }
     if (bookings.length) await lockSchedule(tx, companyId);
     await checkRefs(tx, companyId, data, previous.managerId);
     const order = await tx.workOrder.update({ where: { id: orderId }, data });

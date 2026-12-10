@@ -1,13 +1,15 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SessionCtx } from "@/lib/auth";
 import { fields, num, rub, type FormState } from "@/lib/actions";
 import { guarded } from "@/lib/guard";
 import { resolveProductId } from "@/lib/services/catalog";
-import { assertFlag, type Level } from "@/lib/permissions";
+import { assertCan, assertFlag, type Level } from "@/lib/permissions";
 import {
   addReceiptLine,
+  addReceiptPayment,
   createReceipt,
   createSupplier,
   postReceipt,
@@ -61,11 +63,36 @@ export async function addReceiptLineAction(id: string, _: FormState, fd: FormDat
 export async function removeReceiptLineAction(id: string, lineId: string) {
   return op(rp(id), (c) => removeReceiptLine(c, id, lineId), "EDIT", true);
 }
-export async function postReceiptAction(id: string) {
-  return op(rp(id), (c) => postReceipt(c, id), "FULL", true);
+async function changeReceiptPosting(id: string, post: boolean) {
+  const result = await op(rp(id), (c) => post ? postReceipt(c, id) : unpostReceipt(c, id), "FULL", true);
+  if (result?.ok) {
+    revalidatePath("/app/stock/receipts");
+    revalidatePath("/app/reports/stock");
+    revalidatePath("/app/catalog/products/[id]", "page");
+  }
+  return result;
 }
+
+export async function postReceiptAction(id: string) {
+  return changeReceiptPosting(id, true);
+}
+
 export async function unpostReceiptAction(id: string) {
-  return op(rp(id), (c) => unpostReceipt(c, id), "FULL", true);
+  return changeReceiptPosting(id, false);
+}
+
+export async function addReceiptPaymentAction(id: string, _: FormState, fd: FormData) {
+  const result = await guarded("cash", "CREATE", rp(id), (companyId, session) => {
+    assertCan(session.perms, "stock", "VIEW");
+    assertFlag(session.perms, "costs");
+    return addReceiptPayment(companyId, id, { ...fields(fd), amount: rub(fd, "amount", "Сумма") });
+  });
+  if (result?.ok) {
+    revalidatePath("/app/cash");
+    revalidatePath("/app/cash/flow");
+    revalidatePath("/app/reports");
+  }
+  return result;
 }
 
 export async function issueRequestAction(id: string) {

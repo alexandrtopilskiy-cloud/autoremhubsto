@@ -36,6 +36,13 @@ export function OrderBookingFields({ workplaces, dayStart, dayEnd, defaults = {}
       endDate !== initialEndDate || endTime !== initialEndTime || workplace !== defaults.workplaceId
     : Boolean(startDate || startTime || endDate || endTime || workplace);
 
+  function suggestEnd(time: string) {
+    if (!time) return "";
+    const [hour, minute] = time.split(":").map(Number);
+    const target = minutesToTime(hour * 60 + minute + 60);
+    return times.filter((end) => end > time && end <= target).at(-1) ?? "";
+  }
+
   return (
     <fieldset disabled={disabled} className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_auto] lg:items-end">
       {!disabled && changed && <>
@@ -49,15 +56,16 @@ export function OrderBookingFields({ workplaces, dayStart, dayEnd, defaults = {}
           <Input type="date" value={startDate} onChange={(event) => {
             const date = event.target.value;
             setStartDate(date);
-            if (!endDate || endDate < date) setEndDate(date);
-            if ((!endDate || endDate <= date) && endTime <= startTime) setEndTime("");
+            setEndDate(date);
+            setEndTime(suggestEnd(startTime));
           }} />
         </Field>
         <Field label="Время начала">
           <Select value={startTime} onChange={(event) => {
             const time = event.target.value;
             setStartTime(time);
-            if (startDate === endDate && endTime <= time) setEndTime("");
+            setEndDate(startDate);
+            setEndTime(suggestEnd(time));
           }}>
             <option value="">—</option>
             {startTime && !startTimes.includes(startTime) && <option value={startTime} disabled>{startTime}</option>}
