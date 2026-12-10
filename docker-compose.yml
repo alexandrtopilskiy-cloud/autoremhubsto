@@ -23,7 +23,9 @@ services:
     environment:
       DATABASE_URL: postgresql://sto:${POSTGRES_PASSWORD}@db:5432/sto
       ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-}
-      ROSSKO_WSDL_URL: ${ROSSKO_WSDL_URL:-https://api.rossko.ru/service/v2.1}
+      ROSSKO_WSDL_URL: ${ROSSKO_WSDL_URL}
+      EURO_AUTO_URL: ${EURO_AUTO_URL}
+      AUTOEURO_URL: ${AUTOEURO_URL}
     # доступен только с самого сервера: для nginx, если он уже стоит на сервере
     ports:
       - "127.0.0.1:${APP_PORT:-3100}:3000"
