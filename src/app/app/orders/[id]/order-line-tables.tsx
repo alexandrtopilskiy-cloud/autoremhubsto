@@ -30,13 +30,13 @@ type Options = {
 const labels = {
   WORK: {
     title: "Работы", add: "Добавить Работу", detail: "Работа в заказ-наряде", create: "Новая работа",
-    columns: ["Механик", "Менеджер", "Наименование работы", "Норма времени, ч.", "Стоимость нормочаса", "Кратность", "Стоимость", "Скидка", "Стоимость со скидкой"],
-    totalQty: "Итого нормочасов", total: "Итого по работам", nameColumn: 2, qtyColumn: 3, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2],
+    columns: ["Наименование работы", "Механик", "Менеджер", "Норма времени, ч.", "Стоимость нормочаса", "Кратность", "Стоимость", "Скидка", "Стоимость со скидкой"],
+    totalQty: "Итого нормочасов", total: "Итого по работам", qtyColumn: 3, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2],
   },
   ITEM: {
     title: "Запчасти", add: "Добавить Запчасть", detail: "Запчасть в заказ-наряде", create: "Новая номенклатура",
-    columns: ["Менеджер", "Наименование ЗЧ", "Артикул", "Производитель", "Ед. изм.", "Кол-во", "Цена", "Скидка", "Стоимость со скидкой", "Склад"],
-    totalQty: "Итого количество", total: "Итого по запчастям", nameColumn: 1, qtyColumn: 5, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2, 3, 4, 9],
+    columns: ["Наименование ЗЧ", "Менеджер", "Артикул", "Производитель", "Ед. изм.", "Кол-во", "Цена", "Скидка", "Стоимость со скидкой", "Склад"],
+    totalQty: "Итого количество", total: "Итого по запчастям", qtyColumn: 5, discountColumn: 7, totalColumn: 8, textColumns: [0, 1, 2, 3, 4, 9],
   },
 };
 const secondary = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700 disabled:opacity-50";
@@ -345,7 +345,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
                   onChange={(event) => setSelected(new Set(event.target.checked ? lines.map((line) => line.id) : []))} />
               </th>}
               {copy.columns.map((title, index) => <th key={title} scope="col"
-              className={`px-3 py-2.5 ${index === copy.nameColumn ? "min-w-52 text-left" : copy.textColumns.includes(index) ? "text-left" : "text-right"}`}>{title}</th>)}</tr>
+              className={`px-3 py-2.5 ${index === 0 ? "min-w-52 text-left" : copy.textColumns.includes(index) ? "text-left" : "text-right"}`}>{title}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {lines.map((line) => (
@@ -354,9 +354,9 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
                   <input type="checkbox" aria-label={`Выбрать: ${line.name}`} className="size-4 align-middle accent-blue-600"
                     checked={selected.has(line.id)} disabled={pending} onChange={(event) => toggleLine(line.id, event.target.checked)} />
                 </td>}
+                <td className={cell}><button type="button" onClick={() => openLine(line)} className="text-left font-medium text-blue-800 hover:underline">{line.name}</button></td>
                 {line.kind === "WORK" && staffCell(line, "EXECUTOR", "Механик", line.executor, options.executors)}
                 {staffCell(line, "MANAGER", "Менеджер", line.manager, options.managers)}
-                <td className={cell}><button type="button" onClick={() => openLine(line)} className="text-left font-medium text-blue-800 hover:underline">{line.name}</button></td>
                 {line.kind === "WORK" ? <>
                   <td className={numeric}>{formatQty(line.unitNormHours)}</td>
                   <td className={numeric}>{formatRub(line.price)}</td>
@@ -378,12 +378,11 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
             {editable && placeholderRows.map((key) => (
               <tr key={key}>
                 <td />
-                {copy.columns.slice(0, copy.nameColumn).map((column) => <td key={column} className={cell}>{dash}</td>)}
                 <td className={cell}><CatalogSearch orderId={orderId} kind={kind} allowCreate={canCreate} disabled={pending}
                   onPick={(id) => run(() => attachCatalogLineAction(orderId, kind, id), () => removeBlank(key))}
                   onCreate={(query) => { setError(""); setModal({ key, query }); }} /></td>
-                {copy.columns.slice(copy.nameColumn + 1).map((column, index) => <td key={column}
-                  className={copy.textColumns.includes(index + copy.nameColumn + 1) ? cell : numeric}>{dash}</td>)}
+                {copy.columns.slice(1).map((column, index) => <td key={column}
+                  className={copy.textColumns.includes(index + 1) ? cell : numeric}>{dash}</td>)}
               </tr>
             ))}
             {!editable && !lines.length && <tr><td colSpan={copy.columns.length} className="px-3 py-4 text-sm text-slate-500">Позиции не добавлены</td></tr>}
@@ -392,7 +391,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
             <tr>
               {editable && <td />}
               {copy.columns.map((column, index) => {
-                if (index === copy.nameColumn) return <th key={column} scope="row" className={`${cell} text-left`}>{copy.total}</th>;
+                if (index === 0) return <th key={column} scope="row" className={`${cell} text-left`}>{copy.total}</th>;
                 if (index === copy.qtyColumn) return <td key={column} className={numeric} aria-label={`${copy.totalQty}: ${formatQty(totals.qty)}`}>
                   {formatQty(totals.qty)}{kind === "WORK" ? " ч." : ""}
                 </td>;
