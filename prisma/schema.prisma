@@ -453,6 +453,8 @@ model Employee {
   companyId      String
   company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   kind           EmployeeKind    @default(EXECUTOR)
+  autodealerId   String?
+  autodealerRoles Json?
   holdingStaffKey String?
   holdingUnassignedAt DateTime?
   name           String // ФИО
@@ -484,6 +486,7 @@ model Employee {
 
   @@index([companyId])
   @@unique([companyId, holdingStaffKey])
+  @@unique([companyId, autodealerId])
 }
 
 // Справочник работ.
