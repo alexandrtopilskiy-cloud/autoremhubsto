@@ -11,7 +11,6 @@ import (
  "net/http"
  "net/url"
  "os"
- "os/signal"
  "path/filepath"
  "strings"
  "time"
@@ -139,6 +138,5 @@ func run(ctx context.Context,configPath string) error {
 }
 func main(){
  if len(os.Args)!=2{log.Fatal("usage: equipment-agent <config.json>")}
- ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt);defer cancel()
- if err:=run(ctx,os.Args[1]);err!=nil{log.Fatal(err)}
+ if err:=platformRun(os.Args[1]);err!=nil{log.Fatal(err)}
 }
