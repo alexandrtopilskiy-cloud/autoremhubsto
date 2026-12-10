@@ -27,7 +27,6 @@ import {
   postAction,
   unpostAction,
   updateHeaderAction,
-  saveOrderAppointmentAction,
 } from "../actions";
 import { DocToolbar } from "@/components/doc-toolbar";
 import { listWorkplaces } from "@/lib/services/appointments";
@@ -36,6 +35,7 @@ import { localDate, localTime } from "@/lib/time";
 import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
 import { OrderVehicleFields } from "../order-vehicle-fields";
 import { OrderBookingFields } from "../order-booking-fields";
+import { OrderBookingRows } from "../order-booking-rows";
 import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
 import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
@@ -88,11 +88,12 @@ export default async function OrderPage({
   const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
   const bookingCreatable = linesEditable && can(s.perms, "schedule", "CREATE");
   const appointments = o.appointments.filter(({ stage }) => stage !== "CANCELLED");
-  const [workplaces, odometers, offset] = await Promise.all([
+  const [workplaces, odometers, company] = await Promise.all([
     tab === "info" && (bookingEditable || bookingCreatable) ? listWorkplaces(s.companyId) : [],
     latestVehicleMileages(s.companyId, tab === "info" ? o.client.vehicles.map((v) => v.id) : [], { orderId: o.id, acceptedAt: o.acceptedAt }),
-    tab === "info" && appointments.length ? getCompany(s.companyId).then((company) => company.utcOffset) : 0,
+    tab === "info" ? getCompany(s.companyId) : null,
   ]);
+  const offset = company?.utcOffset ?? 0;
   const timeInput = (instant: Date) => `${localDate(instant, offset)}T${localTime(instant, offset)}`;
   const canCreateLine = linesEditable && can(s.perms, "catalog", "CREATE");
   const productIds = o.items.flatMap((line) => line.productId ? [line.productId] : []);
@@ -156,51 +157,49 @@ export default async function OrderPage({
         </span>
       </div>
 
-      {tab === "info" && (
-        <>
-          <ActionForm id="order-header" doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-col gap-3">
-            <input type="hidden" name="clientId" value={o.clientId} />
-            <input type="hidden" name="organizationId" value={o.organizationId ?? ""} />
-            <OrderCustomerVehicle customer={
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
-                <dt className="text-slate-500">ФИО / наименование</dt>
-                <dd className="min-w-0 wrap-break-word">
-                  <Link href={`/app/clients/${o.client.id}`} className="font-medium text-blue-600 hover:underline">
-                    {o.client.name}
-                  </Link>
-                </dd>
-                <dt className="text-slate-500">Телефон</dt>
-                <dd>
-                  {o.client.phone ?? "не указан"}
-                  <ContactLinks phone={o.client.phone} text={message} />
-                </dd>
-                {(o.client.discount > 0 || o.client.partsDiscount > 0) && (
-                  <>
-                    <dt className="text-slate-500">Скидка</dt>
-                    <dd>
-                      {[o.client.discount > 0 && `работы ${o.client.discount}%`, o.client.partsDiscount > 0 && `товары ${o.client.partsDiscount}%`]
-                        .filter(Boolean)
-                        .join(", ")}
-                    </dd>
-                  </>
-                )}
-                {o.client.source && (
-                  <>
-                    <dt className="text-slate-500">Откуда узнал</dt>
-                    <dd>{o.client.source}</dd>
-                  </>
-                )}
-              </dl>
-            } vehicle={
-              <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable}
-                vehicles={o.client.vehicles.map(({ id, make, model, year, vin, plate }) => ({
-                  id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
-                }))} />
-            } />
-          </ActionForm>
+      {tab === "info" && company && (
+        <ActionForm doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-col gap-3">
+          <input type="hidden" name="clientId" value={o.clientId} />
+          <input type="hidden" name="organizationId" value={o.organizationId ?? ""} />
+          <OrderCustomerVehicle customer={
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
+              <dt className="text-slate-500">ФИО / наименование</dt>
+              <dd className="min-w-0 wrap-break-word">
+                <Link href={`/app/clients/${o.client.id}`} className="font-medium text-blue-600 hover:underline">
+                  {o.client.name}
+                </Link>
+              </dd>
+              <dt className="text-slate-500">Телефон</dt>
+              <dd>
+                {o.client.phone ?? "не указан"}
+                <ContactLinks phone={o.client.phone} text={message} />
+              </dd>
+              {(o.client.discount > 0 || o.client.partsDiscount > 0) && (
+                <>
+                  <dt className="text-slate-500">Скидка</dt>
+                  <dd>
+                    {[o.client.discount > 0 && `работы ${o.client.discount}%`, o.client.partsDiscount > 0 && `товары ${o.client.partsDiscount}%`]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </dd>
+                </>
+              )}
+              {o.client.source && (
+                <>
+                  <dt className="text-slate-500">Откуда узнал</dt>
+                  <dd>{o.client.source}</dd>
+                </>
+              )}
+            </dl>
+          } vehicle={
+            <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable}
+              vehicles={o.client.vehicles.map(({ id, make, model, year, vin, plate }) => ({
+                id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
+              }))} />
+          } />
           <Card title="Записи на ремонт">
             <div className="space-y-4">
-              {!appointments.length && <p className="text-sm text-slate-500">Записей пока нет.</p>}
+              {!appointments.length && !bookingCreatable && <p className="text-sm text-slate-500">Записей пока нет.</p>}
               {appointments.map((appointment, index) => {
                 const defaults = { start: timeInput(appointment.startAt), end: timeInput(appointment.endAt), workplaceId: appointment.workplaceId };
                 const posts = workplaces.some(({ id }) => id === appointment.workplaceId) ? workplaces : [...workplaces, appointment.workplace];
@@ -210,31 +209,20 @@ export default async function OrderPage({
                     {can(s.perms, "schedule", "VIEW") &&
                       <Link href={`/app/schedule/${appointment.id}`} className="text-sm text-blue-700 hover:underline">Открыть в календаре</Link>}
                   </div>
-                  {bookingEditable ? (
-                    <ActionForm action={saveOrderAppointmentAction.bind(null, o.id, appointment.id)}
-                      className="space-y-2" successMessage="Запись сохранена">
-                      <OrderBookingFields key={`${defaults.start}:${defaults.end}:${defaults.workplaceId}`} workplaces={posts} defaults={defaults} />
-                      <Submit variant="ghost">Сохранить запись</Submit>
-                    </ActionForm>
-                  ) : <OrderBookingFields workplaces={posts} defaults={defaults} disabled />}
+                  <OrderBookingFields key={`${defaults.start}:${defaults.end}:${defaults.workplaceId}`}
+                    workplaces={posts} dayStart={company.dayStart} dayEnd={company.dayEnd}
+                    defaults={defaults} appointmentId={appointment.id} disabled={!bookingEditable} />
                 </section>;
               })}
-              {bookingCreatable && (o.vehicleId ? (
-                <details key={appointments.map(({ id }) => id).join(":")}>
-                  <summary className="w-fit cursor-pointer text-sm font-medium text-blue-700">Добавить запись</summary>
-                  <ActionForm action={saveOrderAppointmentAction.bind(null, o.id, null)} className="mt-3 space-y-3">
-                    <OrderBookingFields workplaces={workplaces} />
-                    <Submit>Добавить в расписание</Submit>
-                  </ActionForm>
-                </details>
-              ) : <p className="text-sm text-slate-600">Сохраните автомобиль в заказ-наряде, чтобы добавить запись.</p>)}
+              {bookingCreatable && <OrderBookingRows key={appointments.map(({ id }) => id).join(":")}
+                workplaces={workplaces} dayStart={company.dayStart} dayEnd={company.dayEnd} initialRow={!appointments.length} />}
             </div>
           </Card>
-          <OrderReasonFields form="order-header"
+          <OrderReasonFields
             managers={o.manager && !managers.some(({ id }) => id === o.managerId) ? [o.manager, ...managers] : managers}
             managerId={o.managerId} reason={o.reason} comment={o.comment} reasons={lists.REPAIR_KIND} disabled={!linesEditable}
           />
-        </>
+        </ActionForm>
       )}
 
       {tab === "inspection" && (

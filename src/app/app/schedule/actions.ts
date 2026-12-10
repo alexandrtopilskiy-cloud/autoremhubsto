@@ -76,7 +76,7 @@ export async function bookExistingOrderAction(_: FormState, fd: FormData) {
     assertCan(session.perms, "orders", "EDIT");
     const booking = readBookingFields(data);
     if (!data.orderId || !data.clientId || !data.vehicleId || !booking) throw new UserError("Выберите заказ-наряд и укажите время записи");
-    await bookExistingOrder(companyId, data.orderId, booking, { clientId: data.clientId, vehicleId: data.vehicleId });
+    await bookExistingOrder(companyId, data.orderId, booking, { clientId: data.clientId, vehicleId: data.vehicleId }, true);
   });
   if (res?.ok) {
     revalidatePath("/app/orders");

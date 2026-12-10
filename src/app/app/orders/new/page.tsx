@@ -10,7 +10,8 @@ import { can } from "@/lib/permissions";
 import { OFFLINE_READ_ONLY_MESSAGE } from "@/lib/errors";
 import { listWorkplaces } from "@/lib/services/appointments";
 import { slotBooking } from "@/lib/services/order-booking";
-import { NewOrderBookingRows } from "./booking-rows";
+import { OrderBookingRows } from "../order-booking-rows";
+import { getCompany } from "@/lib/services/settings";
 import { NewOrderCustomerFields } from "./customer-fields";
 import { orderCustomer } from "./customer";
 import { OrderReasonFields, OrderTabs } from "../order-form-fields";
@@ -22,11 +23,12 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
   const { clientId, workplaceId, date, start, end, endDate } = await searchParams;
   const canBook = can(s.perms, "schedule", "CREATE");
   const defaults = canBook ? slotBooking({ workplaceId, date, start, end, endDate }) : undefined;
-  const [employees, workplaces, customer, lists] = await Promise.all([
+  const [employees, workplaces, customer, lists, company] = await Promise.all([
     listEmployees(s.companyId, "MANAGER"),
     canBook ? listWorkplaces(s.companyId) : [],
     clientId ? orderCustomer(s.companyId, clientId) : null,
     dicts(s.companyId, ["REPAIR_KIND"]),
+    canBook ? getCompany(s.companyId) : null,
   ]);
   return (
     <ActionForm doc action={createOrderAction} className="flex flex-col gap-4">
@@ -36,8 +38,8 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
       <OrderTabs tab="info" />
       <p className="text-sm text-slate-600">Выберите клиента и автомобиль, затем сохраните заказ-наряд, чтобы открыть остальные вкладки.</p>
       <NewOrderCustomerFields initial={customer} />
-      {canBook && <Card title="Записи на ремонт">
-        <NewOrderBookingRows workplaces={workplaces} defaults={defaults} />
+      {company && <Card title="Записи на ремонт">
+        <OrderBookingRows workplaces={workplaces} defaults={defaults} dayStart={company.dayStart} dayEnd={company.dayEnd} initialRow />
       </Card>}
       <OrderReasonFields managers={employees} reasons={lists.REPAIR_KIND} />
     </ActionForm>

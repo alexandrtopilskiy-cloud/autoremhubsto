@@ -55,7 +55,7 @@ export default async function NewAppointmentPage({
           {!canBook && <p className="text-sm text-slate-600">Запись на этот пост недоступна.</p>}
         </Card>
         {canChoose && <Card title="Выбрать существующий заказ-наряд">
-          <ExistingOrderPicker workplaces={workplaces} slot={slot} clients={clients.map((client) => ({
+          <ExistingOrderPicker workplaces={workplaces} slot={slot} dayStart={company.dayStart} dayEnd={company.dayEnd} clients={clients.map((client) => ({
             id: client.id, label: [client.name, client.phone].filter(Boolean).join(" · "),
             vehicles: client.vehicles.map((vehicle) => ({ id: vehicle.id, label: [vehicleTitle(vehicle), vehicle.vin].filter(Boolean).join(" · ") })),
           }))} />

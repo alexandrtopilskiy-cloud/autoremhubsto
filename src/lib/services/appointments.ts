@@ -155,20 +155,20 @@ export async function setAppointmentStage(companyId: string, id: string, stage: 
   });
 }
 
-export async function bookExistingOrder(companyId: string, orderId: string, booking: BookingFields, selection?: { clientId: string; vehicleId: string }) {
+export async function bookExistingOrder(companyId: string, orderId: string, booking: BookingFields, selection?: { clientId: string; vehicleId: string }, checkWorkday = false) {
   return prisma.$transaction(async (tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
     if (selection && (order.clientId !== selection.clientId || order.vehicleId !== selection.vehicleId)) {
       throw new UserError("Заказ-наряд относится к другому клиенту или автомобилю");
     }
-    return saveOrderBooking(tx, order, booking);
+    return saveOrderBooking(tx, order, booking, { checkWorkday });
   });
 }
 
 export async function updateOrderAppointment(companyId: string, orderId: string, appointmentId: string, booking: BookingFields) {
   return prisma.$transaction(async (tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
-    return saveOrderBooking(tx, order, booking, appointmentId);
+    return saveOrderBooking(tx, order, booking, { appointmentId });
   });
 }
 
