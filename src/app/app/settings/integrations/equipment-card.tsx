@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { configureEquipment } from "./equipment-actions";
 
-type Device = { id: string; name: string; enabled: boolean; lastSeen: string | null; hasToken: boolean };
+type Device = { id: string; name: string; enabled: boolean; lastSeen: string | null; hasToken: boolean; standCheckedAt: string | null; standHealth: string | null };
 export function EquipmentCard({ device, editable }: { device: Device | null; editable: boolean }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [token, setToken] = useState("");
@@ -23,6 +25,11 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
     <p>Статус: {device ? device.enabled ? "Разрешено подключение" : "Отключено" : "Не настроено"}</p>
     <p className="text-sm">Последняя активность агента: {device?.lastSeen ? new Date(device.lastSeen).toLocaleString("ru-RU") : "Нет данных"}</p>
+    {device && <div className="space-y-1 text-sm">
+      <p>Связь со стендом: {device.standHealth === "OK" ? "Последняя проверка успешна" : device.standHealth === "UNAUTHORIZED" ? "Ошибка токена стенда" : device.standHealth === "REJECTED" ? "Стенд отклонил запрос" : device.standHealth === "TRANSPORT" ? "Ошибка связи" : "Нет данных"}</p>
+      <p>Время проверки: {device.standCheckedAt ? new Date(device.standCheckedAt).toLocaleString("ru-RU") : "—"}</p>
+      <button className={style} onClick={() => router.refresh()}>Обновить диагностику</button>
+    </div>}
     {editable && <div className="flex flex-wrap gap-2">
       {!device ? <button className={style} disabled={pending} onClick={() => act("create")}>Зарегистрировать стенд</button> : <>
         <button className={style} disabled={pending} onClick={() => act("rotate")}>Сформировать токен агента</button>
