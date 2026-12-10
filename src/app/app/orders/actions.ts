@@ -7,7 +7,7 @@ import { requireSession, type SessionCtx } from "@/lib/auth";
 import { fields, num, rub, run, type FormState } from "@/lib/actions";
 import { guarded } from "@/lib/guard";
 import { prisma } from "@/lib/db";
-import { UserError } from "@/lib/errors";
+import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "@/lib/errors";
 import { createProduct, createWork, createWorkGroup, resolveProductId } from "@/lib/services/catalog";
 import { assertCan, assertFlag, checkDiscount, type Level, type Section } from "@/lib/permissions";
 import {
@@ -27,7 +27,6 @@ import {
   updateWorkLine,
   updateItemLine,
 } from "@/lib/services/orders";
-import { cancelRequest, issueRequest, removeRequestLine, requestPart } from "@/lib/services/parts-requests";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
 import { bookExistingOrder, updateOrderAppointment } from "@/lib/services/appointments";
@@ -37,6 +36,7 @@ export async function createOrderAction(_: FormState, fd: FormData): Promise<For
   const s = await requireSession();
   let id: string | undefined;
   const res = await run(async () => {
+    if (s.cloudReadOnly) throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
     assertCan(s.perms, "orders", "CREATE");
     const data = fields(fd);
     if (!data.clientId) throw new UserError("Выберите клиента");
@@ -51,8 +51,10 @@ export async function createOrderAction(_: FormState, fd: FormData): Promise<For
     id = (await createOrder(s.companyId, data, bookings)).id;
   });
   if (!id) return res;
+  revalidatePath("/app/orders");
   revalidatePath("/app/schedule");
-  redirect(`/app/orders/${id}`);
+  const destination = fd.get("afterSave") === "close" ? "/app/orders" : `/app/orders/${id}`;
+  redirect(`${destination}?created=1`);
 }
 
 /** Действие над заказ-нарядом: по умолчанию нужна правка заказ-нарядов. */
@@ -213,24 +215,6 @@ export async function changeOrderLinesAction(orderId: string, kind: LineKind, op
 
 export async function lineToRecommendationAction(orderId: string, kind: LineKind, lineId: string) {
   return changeOrderLinesAction(orderId, kind, "RECOMMEND", [lineId]);
-}
-
-// --- требования на запчасти ---
-
-export async function requestPartAction(orderId: string, _: FormState, fd: FormData) {
-  return onOrder(orderId, (c, s) => requestPart(c, orderId, s.userId, { ...fields(fd), qty: num(fd, "qty") }));
-}
-
-export async function removeRequestLineAction(orderId: string, requestId: string, lineId: string) {
-  return onOrder(orderId, (c) => removeRequestLine(c, requestId, lineId));
-}
-
-export async function issueRequestAction(orderId: string, requestId: string) {
-  return onOrder(orderId, (c) => issueRequest(c, requestId), "EDIT", "stock");
-}
-
-export async function cancelRequestAction(orderId: string, requestId: string) {
-  return onOrder(orderId, (c) => cancelRequest(c, requestId), "EDIT", "stock");
 }
 
 // --- акт осмотра ---

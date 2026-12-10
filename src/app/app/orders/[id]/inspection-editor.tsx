@@ -66,54 +66,6 @@ export function InspectionEditor({ orderId, damages, types, readOnly }: { orderI
 
   return (
     <div className="flex flex-col gap-4 lg:flex-row">
-      <div className="flex flex-col gap-2 lg:w-[400px] lg:shrink-0">
-        {!readOnly && (
-          <>
-            <div className="flex flex-wrap gap-1.5">
-              {types.map((t) => {
-                const { name } = damageCode(t);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => {
-                      setType(t);
-                      setSize(null);
-                    }}
-                    className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${t === type ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}
-                  >
-                    <Code type={t} className="text-base leading-none" />
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              Размер <SizePicker value={size} onChange={setSize} />
-            </div>
-          </>
-        )}
-        <div onClick={onSheet} className={`border border-slate-300 bg-white p-2 ${pending ? "opacity-60" : ""}`}>
-          <CarScheme damages={damages} selected={sel} interactive={!readOnly} className="mx-auto w-full max-w-[380px]" />
-        </div>
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            Ткните в место на кузове, код встанет туда. Вне схемы:
-            {EXTRA_ZONES.filter((z) => z.key === "interior").map((z) => (
-              <button
-                key={z.key}
-                type="button"
-                onClick={() => add({ zone: z.key })}
-                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 hover:bg-slate-50"
-              >
-                {z.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {error && <p className="text-sm text-red-600">{error}</p>}
-      </div>
-
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         {damages.length === 0 && <p className="text-sm text-slate-500">Повреждений не отмечено</p>}
         <ol className="flex flex-col gap-1.5">
@@ -178,6 +130,53 @@ export function InspectionEditor({ orderId, damages, types, readOnly }: { orderI
             </tbody>
           </table>
         </details>
+      </div>
+      <div className="flex flex-col gap-2 lg:w-[400px] lg:shrink-0">
+        {!readOnly && (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {types.map((t) => {
+                const { name } = damageCode(t);
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setType(t);
+                      setSize(null);
+                    }}
+                    className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${t === type ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}
+                  >
+                    <Code type={t} className="text-base leading-none" />
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              Размер <SizePicker value={size} onChange={setSize} />
+            </div>
+          </>
+        )}
+        <div onClick={onSheet} className={`border border-slate-300 bg-white p-2 ${pending ? "opacity-60" : ""}`}>
+          <CarScheme damages={damages} selected={sel} interactive={!readOnly} className="mx-auto w-full max-w-[380px]" />
+        </div>
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            Ткните в место на кузове, код встанет туда. Вне схемы:
+            {EXTRA_ZONES.filter((z) => z.key === "interior").map((z) => (
+              <button
+                key={z.key}
+                type="button"
+                onClick={() => add({ zone: z.key })}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 hover:bg-slate-50"
+              >
+                {z.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
     </div>
   );

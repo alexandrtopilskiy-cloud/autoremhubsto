@@ -18,6 +18,7 @@ const ICONS = {
     </>
   ),
   post: <path d="M5 12.5l4.5 4.5L19 7" strokeWidth={2.2} />,
+  postExit: <path d="M3 9.5 7 13.5l7-7M13 17h8m-3-3 3 3-3 3" strokeWidth={2} />,
   unpost: (
     <>
       <path d="M9 14L4 9l5-5" />

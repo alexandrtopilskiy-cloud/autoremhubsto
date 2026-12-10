@@ -2,18 +2,16 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/form";
-import { Badge, Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
+import { Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
+import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub, lineTotal } from "@/lib/money";
 import { listGroups, listWorkGroups } from "@/lib/services/catalog";
 import { listEmployees } from "@/lib/services/employees";
 import { prisma } from "@/lib/db";
 import { listCashboxes } from "@/lib/services/cash";
-import { stockBalances } from "@/lib/services/stock";
 import { clientOrderStats, getOrder, orderSummary } from "@/lib/services/orders";
-import { orderPartsRequests, requestStatusLabel } from "@/lib/services/parts-requests";
 import { vehicleRecommendations } from "@/lib/services/recommendations";
 import { RecommendationSections } from "@/app/app/recommendations/sections";
 import { can } from "@/lib/permissions";
@@ -26,16 +24,11 @@ import { OrderLineTables } from "./order-line-tables";
 import {
   addPaymentAction,
   saveInspectionAction,
-  cancelRequestAction,
-  issueRequestAction,
   postAction,
-  removeRequestLineAction,
-  requestPartAction,
   unpostAction,
   updateHeaderAction,
   saveOrderAppointmentAction,
 } from "../actions";
-import { DictList } from "@/components/dict-list";
 import { DocToolbar } from "@/components/doc-toolbar";
 import { listWorkplaces } from "@/lib/services/appointments";
 import { getCompany } from "@/lib/services/settings";
@@ -43,22 +36,13 @@ import { localDate, localTime } from "@/lib/time";
 import { latestVehicleMileages } from "@/lib/services/vehicle-mileage";
 import { OrderVehicleFields } from "../order-vehicle-fields";
 import { OrderBookingFields } from "../order-booking-fields";
+import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
+import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
 
 const METHODS = { CASH: "Наличные", CARD: "Карта", BANK_TRANSFER: "Безнал", SBP: "СБП" } as const;
 
 const money = (kop: number) => (kop / 100).toFixed(2).replace(".", ",");
-
-/** Внутренние вкладки документа; выбранная хранится в адресе (?tab=), чтобы после сохранения форм оставаться на ней. */
-const TABS = [
-  { key: "info", label: "Информация и запись" },
-  { key: "inspection", label: "Акт осмотра" },
-  { key: "lines", label: "Работы и запчасти" },
-  { key: "recommendations", label: "Рекомендации" },
-  { key: "payment", label: "Оплата" },
-  { key: "client", label: "Свод по клиенту" },
-] as const;
-type Tab = (typeof TABS)[number]["key"];
 
 function Tile({ label, children, note, tone }: { label: string; children: ReactNode; note?: ReactNode; tone?: "red" | "green" }) {
   return (
@@ -75,34 +59,32 @@ export default async function OrderPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; created?: string }>;
 }) {
   const s = await requireSession();
   const { id } = await params;
   const sp = await searchParams;
-  const tab: Tab = TABS.find((x) => x.key === sp.tab)?.key ?? "info";
+  const tab = orderTab(sp.tab);
   const o = await getOrder(s.companyId, id).catch((e) => {
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
-  const [managers, executors, products, cashboxes, summary, recommendations, requests, stats] = await Promise.all([
+  const [managers, executors, cashboxes, summary, recommendations, stats] = await Promise.all([
     listEmployees(s.companyId, "MANAGER"),
     listEmployees(s.companyId, "EXECUTOR"),
-    tab === "lines" ? stockBalances(s.companyId) : [],
     listCashboxes(s.companyId).then((b) => b.filter((x) => !x.hidden)),
     orderSummary(s.companyId, id),
     vehicleRecommendations(s.companyId, o.vehicleId),
-    orderPartsRequests(s.companyId, id),
     clientOrderStats(s.companyId, o.clientId),
   ]);
   const [inspection, lists] = await Promise.all([getInspection(s.companyId, id), dicts(s.companyId, ["DAMAGE_TYPE", "KIT_ITEM", "REPAIR_KIND"])]);
-  const issuer = can(s.perms, "stock", "EDIT");
   const cashier = can(s.perms, "cash", "CREATE");
   const car = o.vehicle ? vehicleTitle(o.vehicle) : "автомобиль";
   const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix, s.branchPrefix)} (${car}). ${s.companyName}`;
   const posted = o.status === "POSTED";
   const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
+  const canPost = !s.cloudReadOnly && can(s.perms, "orders", "FULL");
   const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
   const bookingCreatable = linesEditable && can(s.perms, "schedule", "CREATE");
   const appointments = o.appointments.filter(({ stage }) => stage !== "CANCELLED");
@@ -123,34 +105,23 @@ export default async function OrderPage({
   ]);
   const stockByProduct = new Map(balances.map((balance) => [balance.productId, Number(balance._sum.qty ?? 0)]));
   const t = o.totals;
-  const counts: Partial<Record<Tab, number>> = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
+  const counts = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
     <div className="flex flex-col gap-4">
+      {sp.created === "1" && <CloseCreatedOrderTab />}
       <PageTitle tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
         actions={
-          <DocToolbar exitHref="/app/orders" editable={!posted} post={postAction.bind(null, o.id)} unpost={unpostAction.bind(null, o.id)} />
+          <DocToolbar exitHref="/app/orders" editable={linesEditable} post={canPost ? postAction.bind(null, o.id) : undefined}
+            postAndClose unpost={canPost && posted ? unpostAction.bind(null, o.id) : undefined} />
         }
       >
         {orderNo(o.number, o.numberPrefix, s.branchPrefix)} от {formatDate(o.acceptedAt)}{" "}
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
-      <nav className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200">
-        {TABS.map((x, i) => (
-          <Link
-            key={x.key}
-            href={`/app/orders/${o.id}?tab=${x.key}`}
-            scroll={false}
-            className={`-mb-px flex items-center gap-1.5 border-b-2 py-2 text-[15px] ${x.key === tab ? "border-blue-500 font-medium text-blue-600" : "border-transparent text-slate-600 hover:text-blue-600"}`}
-          >
-            {i + 1}. {x.label}
-            {!!counts[x.key] && <span className="rounded-full bg-slate-100 px-1.5 text-xs font-medium text-slate-600">{counts[x.key]}</span>}
-            {x.key === "payment" && t.due > 0 && <span className="rounded-full bg-red-600 px-1.5 text-xs font-medium text-white">долг</span>}
-          </Link>
-        ))}
-      </nav>
+      <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
         <span>
@@ -187,66 +158,45 @@ export default async function OrderPage({
 
       {tab === "info" && (
         <>
-          <Card title="Клиент">
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
-              <dt className="text-slate-500">ФИО / наименование</dt>
-              <dd>
-                <Link href={`/app/clients/${o.client.id}`} className="font-medium text-blue-600 hover:underline">
-                  {o.client.name}
-                </Link>
-              </dd>
-              <dt className="text-slate-500">Телефон</dt>
-              <dd>
-                {o.client.phone ?? "не указан"}
-                <ContactLinks phone={o.client.phone} text={message} />
-              </dd>
-              {(o.client.discount > 0 || o.client.partsDiscount > 0) && (
-                <>
-                  <dt className="text-slate-500">Скидка</dt>
-                  <dd>
-                    {[o.client.discount > 0 && `работы ${o.client.discount}%`, o.client.partsDiscount > 0 && `товары ${o.client.partsDiscount}%`]
-                      .filter(Boolean)
-                      .join(", ")}
-                  </dd>
-                </>
-              )}
-              {o.client.source && (
-                <>
-                  <dt className="text-slate-500">Откуда узнал</dt>
-                  <dd>{o.client.source}</dd>
-                </>
-              )}
-            </dl>
-          </Card>
-
-          <ActionForm doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-col gap-3">
+          <ActionForm id="order-header" doc action={updateHeaderAction.bind(null, o.id)} className="flex flex-col gap-3">
             <input type="hidden" name="clientId" value={o.clientId} />
             <input type="hidden" name="organizationId" value={o.organizationId ?? ""} />
-            <Card title="Автомобиль">
+            <OrderCustomerVehicle customer={
+              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
+                <dt className="text-slate-500">ФИО / наименование</dt>
+                <dd className="min-w-0 wrap-break-word">
+                  <Link href={`/app/clients/${o.client.id}`} className="font-medium text-blue-600 hover:underline">
+                    {o.client.name}
+                  </Link>
+                </dd>
+                <dt className="text-slate-500">Телефон</dt>
+                <dd>
+                  {o.client.phone ?? "не указан"}
+                  <ContactLinks phone={o.client.phone} text={message} />
+                </dd>
+                {(o.client.discount > 0 || o.client.partsDiscount > 0) && (
+                  <>
+                    <dt className="text-slate-500">Скидка</dt>
+                    <dd>
+                      {[o.client.discount > 0 && `работы ${o.client.discount}%`, o.client.partsDiscount > 0 && `товары ${o.client.partsDiscount}%`]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </dd>
+                  </>
+                )}
+                {o.client.source && (
+                  <>
+                    <dt className="text-slate-500">Откуда узнал</dt>
+                    <dd>{o.client.source}</dd>
+                  </>
+                )}
+              </dl>
+            } vehicle={
               <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable}
                 vehicles={o.client.vehicles.map(({ id, make, model, year, vin, plate }) => ({
                   id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
                 }))} />
-            </Card>
-            <Card title="Обращение">
-              <div className="flex flex-wrap items-end gap-3">
-                <Field label="Ответственный">
-                  <Select name="managerId" defaultValue={o.managerId ?? ""} disabled={!linesEditable}>
-                    <option value="">Не указан</option>
-                    {(o.manager && !managers.some((e) => e.id === o.managerId) ? [o.manager, ...managers] : managers).map((e) => (
-                      <option key={e.id} value={e.id}>{e.name}</option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Причина обращения" className="min-w-48 flex-1">
-                  <Input name="reason" list="repair-kinds" defaultValue={o.reason ?? ""} disabled={!linesEditable} />
-                  <DictList id="repair-kinds" items={lists.REPAIR_KIND} />
-                </Field>
-                <Field label="Комментарий" className="w-full">
-                  <Input name="comment" defaultValue={o.comment ?? ""} disabled={!linesEditable} />
-                </Field>
-              </div>
-            </Card>
+            } />
           </ActionForm>
           <Card title="Записи на ремонт">
             <div className="space-y-4">
@@ -280,6 +230,10 @@ export default async function OrderPage({
               ) : <p className="text-sm text-slate-600">Сохраните автомобиль в заказ-наряде, чтобы добавить запись.</p>)}
             </div>
           </Card>
+          <OrderReasonFields form="order-header"
+            managers={o.manager && !managers.some(({ id }) => id === o.managerId) ? [o.manager, ...managers] : managers}
+            managerId={o.managerId} reason={o.reason} comment={o.comment} reasons={lists.REPAIR_KIND} disabled={!linesEditable}
+          />
         </>
       )}
 
@@ -385,73 +339,6 @@ export default async function OrderPage({
             })}
           />
 
-          <Card title="Требования на запчасти">
-            {requests.length > 0 && (
-              <ul className="mb-3 flex flex-col gap-2 text-sm">
-                {requests.map((r) => (
-                  <li key={r.id} className="rounded-md border border-slate-200 p-2">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <b>{docNo("ТР", r.number, null, s.branchPrefix)}</b>
-                      <Badge tone={r.status === "NEW" ? "amber" : r.status === "ISSUED" ? "green" : "slate"}>{requestStatusLabel(r.status)}</Badge>
-                      <span className="text-slate-500">
-                        {formatDate(r.createdAt, true)}
-                        {r.requestedBy && `, ${r.requestedBy.name}`}
-                      </span>
-                      {r.status === "NEW" && issuer && !posted && (
-                        <span className="ml-auto flex gap-2">
-                          <ActionForm action={issueRequestAction.bind(null, o.id, r.id)}>
-                            <Submit variant="ghost">Выдать</Submit>
-                          </ActionForm>
-                          <ActionForm action={cancelRequestAction.bind(null, o.id, r.id)}>
-                            <Submit variant="danger">Отклонить</Submit>
-                          </ActionForm>
-                        </span>
-                      )}
-                    </div>
-                    <ul>
-                      {r.lines.map((l) => (
-                        <li key={l.id} className="flex gap-2">
-                          {l.product.name} {l.product.article && <span className="text-slate-500">{l.product.article}</span>} ·{" "}
-                          {formatQty(Number(l.qty))} {l.product.unit}
-                          {r.status === "NEW" && !posted && (
-                            <ActionForm action={removeRequestLineAction.bind(null, o.id, r.id, l.id)}>
-                              <button className="text-red-600 hover:underline" title="Убрать из требования">
-                                ✕
-                              </button>
-                            </ActionForm>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!posted && products.length > 0 && (
-              <ActionForm action={requestPartAction.bind(null, o.id)} reset className="flex flex-wrap items-end gap-3">
-                <Field label="Запросить со склада" className="min-w-64 flex-1">
-                  <Select name="productId" defaultValue="">
-                    <option value="">Выберите товар</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {[p.name, p.article, p.brand].filter(Boolean).join(" · ")} · остаток {formatQty(p.qty)} {p.unit}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Кол-во">
-                  <Input name="qty" defaultValue="1" inputMode="decimal" className="w-20" />
-                </Field>
-                <Submit variant="ghost">Запросить</Submit>
-              </ActionForm>
-            )}
-            {requests.length === 0 && posted && <p className="text-sm text-slate-500">Требований не было</p>}
-            {!posted && products.length === 0 && (
-              <p className="text-sm text-slate-500">
-                Запросить товар со склада можно, когда в <Link href="/app/catalog/products" className="text-blue-600 hover:underline">номенклатуре</Link> есть товары.
-              </p>
-            )}
-          </Card>
         </>
       )}
 

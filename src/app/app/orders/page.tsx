@@ -17,6 +17,7 @@ import { trashDocAction } from "@/app/app/trash-actions";
 import { previewSession } from "@/lib/preview";
 import { LiveForm } from "@/components/busy";
 import { ORDER_PROGRESS } from "@/lib/order-progress";
+import { CloseCreatedOrderTab } from "./new/close-created-order-tab";
 import { OrderProgressBadge } from "./order-progress-badge";
 
 const PATH = "/app/orders";
@@ -74,7 +75,8 @@ async function loadPreview(query: OrderQuery, id: string) {
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const s = await requireSession();
-  const query = parseListQuery(await searchParams, { sorts: ORDER_SORTS, sort: "number", filters: ORDER_FILTERS });
+  const params = await searchParams;
+  const query = parseListQuery(params, { sorts: ORDER_SORTS, sort: "number", filters: ORDER_FILTERS });
   const now = new Date();
   const [list, employees] = await Promise.all([
     getCompany(s.companyId).then((c) => searchOrders(s.companyId, query, c.utcOffset, now)),
@@ -84,6 +86,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const remover = can(s.perms, "orders", "FULL");
   return (
     <div className="flex flex-col gap-4">
+      {params.created === "1" && <CloseCreatedOrderTab />}
       <PageTitle actions={
         <Link href="/app/orders/new" className="silver-primary rounded-lg px-4 py-2.5 text-sm font-semibold print:hidden">
           Новый заказ-наряд
