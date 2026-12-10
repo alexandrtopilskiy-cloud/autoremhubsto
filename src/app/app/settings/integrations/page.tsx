@@ -36,7 +36,7 @@ export default async function IntegrationsPage() {
   });
 
   const local = isLocalRuntime();
-  const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true } });
+  const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true, standCheckedAt: true, standHealth: true } });
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Интеграции</PageTitle>
@@ -116,7 +116,7 @@ export default async function IntegrationsPage() {
           </Card>
           
           <Card title="ТехноВектор (Стенд развала-схождения)">
-            {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash) } : null} />}
+            {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash), standCheckedAt: equipment.standCheckedAt?.toISOString() ?? null, standHealth: equipment.standHealth } : null} />}
           </Card>
 
         </div>
