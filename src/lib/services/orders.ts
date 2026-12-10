@@ -10,7 +10,7 @@ import { activeEmployeeWhere } from "./employees";
 import { defaultCashbox } from "./cash";
 import { averageCosts, orderStockCosts, returnOrderToStock, writeOffOrder } from "./stock";
 import { pricing } from "./prices";
-import { saveOrderBooking, type BookingFields } from "./order-booking";
+import { lockSchedule, saveOrderBooking, type BookingFields, type OrderBookingChange } from "./order-booking";
 
 export const STAGES: { value: OrderStage; label: string }[] = [
   { value: "NEW", label: "Новый" },
@@ -108,7 +108,7 @@ export async function editableOrder(tx: Tx, companyId: string, orderId: string) 
   return o;
 }
 
-export async function createOrderInTransaction(tx: Tx, companyId: string, input: unknown, booking?: BookingFields | BookingFields[]) {
+export async function createOrderInTransaction(tx: Tx, companyId: string, input: unknown, booking?: BookingFields | BookingFields[], checkWorkday = false) {
   const data = orderHeaderSchema.parse(input);
   await checkRefs(tx, companyId, data);
   const organizationId =
@@ -119,19 +119,20 @@ export async function createOrderInTransaction(tx: Tx, companyId: string, input:
   const order = await tx.workOrder.create({ data: { ...data, organizationId, companyId, number } });
   const bookings = booking ? Array.isArray(booking) ? booking : [booking] : [];
   for (const slot of bookings) {
-    if (Object.values(slot).some(Boolean)) await saveOrderBooking(tx, order, slot);
+    if (Object.values(slot).some(Boolean)) await saveOrderBooking(tx, order, slot, { checkWorkday });
   }
   return order;
 }
 
-export async function createOrder(companyId: string, input: unknown, booking?: BookingFields | BookingFields[]) {
-  return prisma.$transaction((tx) => createOrderInTransaction(tx, companyId, input, booking));
+export async function createOrder(companyId: string, input: unknown, booking?: BookingFields | BookingFields[], checkWorkday = false) {
+  return prisma.$transaction((tx) => createOrderInTransaction(tx, companyId, input, booking, checkWorkday));
 }
 
-export async function updateOrderHeader(companyId: string, orderId: string, input: unknown) {
+export async function updateOrderHeader(companyId: string, orderId: string, input: unknown, bookings: OrderBookingChange[] = []) {
   const data = orderHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const previous = await lockEditableOrder(tx, companyId, orderId);
+    if (bookings.length) await lockSchedule(tx, companyId);
     await checkRefs(tx, companyId, data, previous.managerId);
     const order = await tx.workOrder.update({ where: { id: orderId }, data });
     if (previous.clientId !== order.clientId || previous.vehicleId !== order.vehicleId) {
@@ -139,6 +140,12 @@ export async function updateOrderHeader(companyId: string, orderId: string, inpu
         where: { companyId, orderId },
         data: { clientId: order.clientId, vehicleId: order.vehicleId },
       });
+    }
+    const pendingIds = new Set(bookings.flatMap(({ appointmentId }) => appointmentId ? [appointmentId] : []));
+    for (const booking of bookings) {
+      if (booking.appointmentId && !pendingIds.delete(booking.appointmentId)) throw new UserError("Запись указана дважды");
+      // A later booking edit will check against all changes already saved in this transaction.
+      await saveOrderBooking(tx, order, booking, { appointmentId: booking.appointmentId, checkWorkday: true, pendingIds: [...pendingIds] });
     }
     return order;
   });

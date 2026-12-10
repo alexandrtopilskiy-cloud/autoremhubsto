@@ -9,8 +9,9 @@ import { bookExistingOrderAction, bookingOrdersAction } from "../actions";
 type Choice = { id: string; label: string };
 type Client = Choice & { vehicles: Choice[] };
 
-export function ExistingOrderPicker({ clients, workplaces, slot }: {
+export function ExistingOrderPicker({ clients, workplaces, slot, dayStart, dayEnd }: {
   clients: Client[]; workplaces: { id: string; name: string }[];
+  dayStart: number; dayEnd: number;
   slot: { start: string; end: string; workplaceId: string };
 }) {
   const [client, setClient] = useState<Client>();
@@ -64,7 +65,7 @@ export function ExistingOrderPicker({ clients, workplaces, slot }: {
     </Field>
     {options?.error && <p role="alert" className="text-sm text-red-700">{options.error}</p>}
     {Boolean(selectedOrder?.bookingCount) && <p className="text-sm text-slate-600">К этому ЗН будет добавлена ещё одна запись.</p>}
-    <OrderBookingFields workplaces={workplaces} defaults={slot} />
+    <OrderBookingFields workplaces={workplaces} defaults={slot} dayStart={dayStart} dayEnd={dayEnd} />
     {orderId && <Submit>Записать выбранный заказ-наряд</Submit>}
   </ActionForm>;
 }

@@ -1,21 +1,23 @@
 import type { Prisma, WorkOrder } from "@prisma/client";
 import { NotFoundError, UserError } from "../errors";
-import { isDateStr, isTimeStr, localDate, localToUtc } from "../time";
+import { addDays, isDateStr, isTimeStr, localDate, localToUtc, minutesToTime } from "../time";
 
 type Tx = Prisma.TransactionClient;
 export type BookingFields = { bookingStart?: string; bookingEnd?: string; workplaceId?: string };
+export type OrderBookingChange = BookingFields & { appointmentId?: string };
 
 export function readBookingFields(input: Record<string, string>): BookingFields | undefined {
   if (!("bookingStart" in input || "bookingEnd" in input || "workplaceId" in input)) return;
   return { bookingStart: input.bookingStart, bookingEnd: input.bookingEnd, workplaceId: input.workplaceId };
 }
 
-function localDateTime(value: string, offset: number) {
+function localDateTime(value: string, offset: number, allowMidnight = false) {
   const [date, time, extra] = value.split("T");
-  if (extra !== undefined || !isDateStr(date) || !isTimeStr(time)) throw new UserError("Проверьте дату и время записи");
-  const utc = localToUtc(date, time, offset);
+  const midnight = allowMidnight && time === "24:00";
+  if (extra !== undefined || !isDateStr(date) || (!midnight && !isTimeStr(time))) throw new UserError("Проверьте дату и время записи");
+  const utc = localToUtc(date, midnight ? "00:00" : time, offset);
   if (localDate(utc, offset) !== date) throw new UserError("Проверьте дату и время записи");
-  return utc;
+  return midnight ? localToUtc(addDays(date, 1), "00:00", offset) : utc;
 }
 
 /** Serialize availability checks and writes in the same transaction. */
@@ -25,14 +27,15 @@ export async function lockSchedule(tx: Tx, companyId: string) {
 }
 
 export async function checkBookingSlot(
-  tx: Tx, companyId: string, workplaceId: string, startAt: Date, endAt: Date, existingId?: string,
+  tx: Tx, companyId: string, workplaceId: string, startAt: Date, endAt: Date, existingId?: string, pendingIds: string[] = [],
 ) {
   if (!(endAt > startAt)) throw new UserError("Окончание записи должно быть позже начала");
   const workplace = await tx.workplace.findFirst({ where: { id: workplaceId, companyId } });
   if (!workplace) throw new NotFoundError("Пост");
+  const excludedIds = existingId ? [...pendingIds, existingId] : pendingIds;
   const occupied = await tx.appointment.findFirst({
     where: { companyId, workplaceId, stage: { not: "CANCELLED" }, startAt: { lt: endAt }, endAt: { gt: startAt },
-      ...(existingId ? { id: { not: existingId } } : {}) },
+      ...(excludedIds.length ? { id: { notIn: excludedIds } } : {}) },
     select: { id: true },
   });
   if (occupied) throw new UserError(`На посту «${workplace.name}» это время уже занято`);
@@ -40,7 +43,9 @@ export async function checkBookingSlot(
 
 export async function saveOrderBooking(
   tx: Tx, order: Pick<WorkOrder, "id" | "companyId" | "clientId" | "vehicleId" | "reason">,
-  booking: BookingFields, appointmentId?: string,
+  booking: BookingFields, { appointmentId, checkWorkday = false, pendingIds = [] }: {
+    appointmentId?: string; checkWorkday?: boolean; pendingIds?: string[];
+  } = {},
 ) {
   const { id: orderId, companyId, clientId, vehicleId } = order;
   await lockSchedule(tx, companyId);
@@ -56,10 +61,22 @@ export async function saveOrderBooking(
   if (!workplaceId || !bookingStart || !bookingEnd) throw new UserError("Укажите начало, окончание записи и пост");
   if (!vehicleId) throw new UserError("Выберите автомобиль для записи");
 
-  const { utcOffset } = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { utcOffset: true } });
+  const { utcOffset, dayStart, dayEnd } = await tx.company.findUniqueOrThrow({
+    where: { id: companyId }, select: { utcOffset: true, dayStart: true, dayEnd: true },
+  });
   const startAt = localDateTime(bookingStart, utcOffset);
-  const endAt = localDateTime(bookingEnd, utcOffset);
-  await checkBookingSlot(tx, companyId, workplaceId, startAt, endAt, existing?.id);
+  const endAt = localDateTime(bookingEnd, utcOffset, checkWorkday);
+  if (checkWorkday) {
+    for (const [value, isStart] of [[bookingStart, true], [bookingEnd, false]] as const) {
+      const [hour, minute] = value.split("T")[1].split(":").map(Number);
+      if (minute % 15 !== 0) throw new UserError("Время записи должно быть кратно 15 минутам");
+      const minutes = hour * 60 + minute;
+      if (minutes < dayStart || minutes > dayEnd || (isStart && minutes === dayEnd)) {
+        throw new UserError(`Выберите время записи в пределах рабочего дня: ${minutesToTime(dayStart)}–${minutesToTime(dayEnd)}`);
+      }
+    }
+  }
+  await checkBookingSlot(tx, companyId, workplaceId, startAt, endAt, existing?.id, pendingIds);
   const data = { workplaceId, startAt, endAt, clientId, vehicleId };
   if (existing) return tx.appointment.update({ where: { id: existing.id }, data });
   return tx.appointment.create({ data: { ...data, companyId, orderId, reason: order.reason } });

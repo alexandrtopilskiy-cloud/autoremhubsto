@@ -116,3 +116,50 @@ it("добавляет вторую запись из календаря и ко
   expect(await prisma.appointment.count({ where: { orderId: order.id, vehicleId: otherCar.id } })).toBe(3);
   await expect(bookExistingOrder(companyId, completed.id, slot, data)).rejects.toThrow("проведён");
 });
+
+it("сохраняет записи из формы вместе с заказом и проверяет рабочий день СТО", async () => {
+  const { companyId, clientId, vehicleId, workplaceId } = await fixture();
+  await prisma.company.update({ where: { id: companyId }, data: { utcOffset: 420, dayStart: 550, dayEnd: 1210 } });
+  const header = { clientId, vehicleId, comment: "До изменения" };
+  const slot = { workplaceId, bookingStart: "2026-12-01T09:15", bookingEnd: "2026-12-01T09:30" };
+  await expect(createOrder(companyId, header, { ...slot, bookingStart: "2026-12-01T09:00" }, true)).rejects.toThrow("рабочего дня");
+  expect(await prisma.workOrder.count({ where: { companyId } })).toBe(0);
+  const order = await createOrder(companyId, header, slot, true);
+  const existing = await prisma.appointment.findFirstOrThrow({ where: { orderId: order.id } });
+  expect(existing.startAt.toISOString()).toBe("2026-12-01T02:15:00.000Z");
+
+  const second = { workplaceId, bookingStart: "2026-12-01T19:45", bookingEnd: "2026-12-01T20:00" };
+  for (const [bookingEnd, error] of [
+    ["2026-12-01T19:45", "позже начала"],
+    ["2026-12-01T19:30", "позже начала"],
+    ["2026-12-01T19:50", "кратно 15 минутам"],
+    ["2026-12-01T20:15", "рабочего дня"],
+  ]) {
+    await expect(updateOrderHeader(companyId, order.id, { ...header, comment: "Не сохранится" }, [
+      { ...slot, appointmentId: existing.id, bookingEnd: "2026-12-01T10:00" },
+      { ...second, bookingEnd },
+    ])).rejects.toThrow(error);
+  }
+  expect(await prisma.workOrder.findUnique({ where: { id: order.id } })).toMatchObject({ comment: "До изменения" });
+  expect(await prisma.appointment.findMany({ where: { orderId: order.id } })).toEqual([existing]);
+
+  await updateOrderHeader(companyId, order.id, { ...header, comment: "Сохранено" }, [second]);
+  const later = await prisma.appointment.findFirstOrThrow({ where: { orderId: order.id, id: { not: existing.id } } });
+  await updateOrderHeader(companyId, order.id, header, [
+    { ...second, appointmentId: existing.id }, { ...slot, appointmentId: later.id },
+  ]);
+  expect(await prisma.appointment.findUnique({ where: { id: existing.id } })).toMatchObject({ startAt: later.startAt });
+  expect(await prisma.appointment.findUnique({ where: { id: later.id } })).toMatchObject({ startAt: existing.startAt });
+
+  await prisma.company.update({ where: { id: companyId }, data: { dayEnd: 1440 } });
+  await updateOrderHeader(companyId, order.id, header, [{
+    workplaceId, bookingStart: "2026-12-01T23:45", bookingEnd: "2026-12-01T24:00",
+  }]);
+  expect(await prisma.appointment.count({
+    where: { orderId: order.id, endAt: new Date("2026-12-01T17:00:00.000Z") },
+  })).toBe(1);
+
+  await prisma.company.update({ where: { id: companyId }, data: { dayStart: 600, dayEnd: 1200 } });
+  await updateOrderHeader(companyId, order.id, { ...header, comment: "Поменяли рабочие часы" });
+  expect(await prisma.appointment.count({ where: { orderId: order.id, stage: { not: "CANCELLED" } } })).toBe(3);
+});
