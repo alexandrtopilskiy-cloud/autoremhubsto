@@ -64,6 +64,12 @@ export async function POST(request: Request) {
       }
       return 200;
     }
+    // A lost HTTP acknowledgement must not trap the agent's durable journal.
+    const completionError = input.outcome === "NOT_READY" ? "REPORT_NOT_READY" : input.errorCode ?? null;
+    const expectedFailure = input.outcome === "UNCERTAIN" ||
+      (["ADD", "UPDATE", "REMOVE"].includes(command.kind) && input.errorCode === "TRANSPORT") ? "NEEDS_REVIEW" : "FAILED";
+    if (input.outcome !== "SUCCESS" && command.status === expectedFailure &&
+        command.leaseUntil === null && command.errorCode === completionError) return 200;
     if (command.status !== "LEASED" && !(command.status === "NEEDS_REVIEW" && command.errorCode === "LEASE_EXPIRED")) return 409;
     const mutation = ["ADD", "UPDATE", "REMOVE"].includes(command.kind);
     const status = input.outcome === "SUCCESS" ? "SUCCEEDED" :
