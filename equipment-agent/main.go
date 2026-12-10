@@ -56,6 +56,7 @@ func (a *agent) post(ctx context.Context,path string,body any,out any) (int,erro
  req.Header.Set("Content-Type","application/json")
  resp,err:=a.http.Do(req);if err!=nil{return 0,err}
  defer resp.Body.Close()
+ log.Printf("cloud endpoint=%s status=%d",path,resp.StatusCode)
  if resp.StatusCode!=200{return resp.StatusCode,fmt.Errorf("server HTTP %d",resp.StatusCode)}
  if out!=nil {err=json.NewDecoder(io.LimitReader(resp.Body,8<<20)).Decode(out)}
  return resp.StatusCode,err
@@ -70,6 +71,8 @@ func (a *agent) save(j journal) error {
  return os.Rename(f.Name(),a.path)
 }
 func execute(ctx context.Context,c *technovector.Client,cmd command) completion {
+ started:=time.Now()
+ log.Printf("stand command=%q id=%q started",cmd.Kind,cmd.ID)
  r:=completion{ID:cmd.ID,LeaseToken:cmd.LeaseToken,Outcome:"SUCCESS"}
  var err error
  mutation:=false
@@ -94,12 +97,14 @@ func execute(ctx context.Context,c *technovector.Client,cmd command) completion 
   default:r.ErrorCode="TRANSPORT";if mutation{r.Outcome="UNCERTAIN"}
   }
  }
+ log.Printf("stand command=%q id=%q outcome=%s error=%s pdf_bytes=%d duration_ms=%d",cmd.Kind,cmd.ID,r.Outcome,r.ErrorCode,len(r.PDF),time.Since(started).Milliseconds())
  return r
 }
 func (a *agent) step(ctx context.Context) error {
  var j journal
  data,err:=os.ReadFile(a.path)
  if err==nil {
+  log.Print("recovering pending journal")
   if json.Unmarshal(data,&j)!=nil || j.Command.ID=="" {return errors.New("invalid journal; manual recovery required")}
   if j.Result==nil {
    // A crash may have happened after a mutation reached the stand.
@@ -119,9 +124,14 @@ func (a *agent) step(ctx context.Context) error {
   if err=a.save(j);err!=nil{return err}
  }else{return err}
  if _,err=a.post(ctx,"/api/equipment/agent/complete",j.Result,nil);err!=nil{return err}
+ log.Printf("completion acknowledged id=%q",j.Command.ID)
  return os.Remove(a.path)
 }
 func run(ctx context.Context,configPath string) error {
+ logger,err:=openAgentLog(filepath.Dir(configPath));if err!=nil{return err}
+ previous:=log.Writer();log.SetOutput(logger);defer func(){log.Print("agent stopped");log.SetOutput(previous);logger.Close()}()
+ log.SetFlags(log.Ldate|log.Ltime|log.LUTC|log.Lmicroseconds)
+ log.Print("agent starting")
  data,err:=os.ReadFile(configPath);if err!=nil{return errors.New("cannot read configuration")}
  var cfg config
  if json.Unmarshal(data,&cfg)!=nil{return errors.New("invalid configuration")}
