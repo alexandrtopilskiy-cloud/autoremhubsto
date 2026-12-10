@@ -17,7 +17,7 @@ export async function queueAlignment(id: string, kind: "ADD" | "UPDATE" | "REMOV
    if (!request && kind !== "ADD") throw new Error("missing request");
    const device = await tx.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true,...(request ? {id:request.deviceId}: {})},orderBy:{createdAt:"asc"}});
    if (!device) throw new Error("disabled");
-   const payload = {IntegrationSource:0,ClientName:order.client.name,VIN:order.vehicle.vin ?? "",LicensePlate:order.vehicle.plate ?? "",Milleage:order.mileage ?? 0,CarMark:order.vehicle.make,CarModel:order.vehicle.model,CarYear:order.vehicle.year ?? 0,Note:order.reason ?? ""};
+   const payload = {IntegrationSource:0,ClientName:order.client.name,VIN:order.vehicle.vin ?? "",LicensePlate:order.vehicle.plate ?? "",Milleage:order.mileage ?? null,CarMark:order.vehicle.make,CarModel:order.vehicle.model,CarYear:order.vehicle.year ?? null,Note:order.reason ?? ""};
    if (!request) request = await tx.equipmentOrder.create({data:{companyId:s.companyId,workOrderId:id,deviceId:device.id,payload}});
    const active = await tx.equipmentCommand.count({where:{equipmentOrderId:request.id,status:{in:["PENDING","LEASED","NEEDS_REVIEW"]}}});
    if (active) throw new Error("active command");
