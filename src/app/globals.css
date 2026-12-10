@@ -1,42 +1,99 @@
 @import "tailwindcss";
 
-/* Палитра как в АвтоДилер Онлайн: тёмно-синее меню, голубой акцент #369BFF, серо-голубые тексты и фоны. */
 @theme {
-  --font-sans: "Proxima Nova", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
 
-  --color-menu: #182c4b;
-  --color-menu-sub: #2b4062;
+  /* Графитовые акценты для существующих кнопок, ссылок и выбранных строк. */
+  --color-blue-50: #f0f1f3;
+  --color-blue-100: #e2e4e8;
+  --color-blue-200: #d3d6db;
+  --color-blue-300: #b6bbc3;
+  --color-blue-400: #818894;
+  --color-blue-500: #606774;
+  --color-blue-600: #454b55;
+  --color-blue-700: #353a43;
+  --color-blue-800: #292d34;
+  --color-blue-900: #1b1e23;
 
-  --color-blue-50: #eef6ff;
-  --color-blue-100: #dceeff;
-  --color-blue-200: #b9dcff;
-  --color-blue-300: #8cc6ff;
-  --color-blue-400: #5eb0ff;
-  --color-blue-500: #369bff;
-  --color-blue-600: #369bff;
-  --color-blue-700: #1d84eb;
-  --color-blue-800: #176abf;
-
-  --color-slate-50: #f5f8fc;
-  --color-slate-100: #e4ecf6;
-  --color-slate-200: #dbe3ee;
-  --color-slate-300: #c3cfdc;
-  --color-slate-400: #9aa9ba;
-  --color-slate-500: #768798;
-  --color-slate-600: #5d6e80;
-  --color-slate-700: #455363;
-  --color-slate-800: #2c3846;
-  --color-slate-900: #111a24;
+  --color-slate-50: #f6f7f8;
+  --color-slate-100: #edeff1;
+  --color-slate-200: #dde0e4;
+  --color-slate-300: #c8cbd0;
+  --color-slate-400: #9198a2;
+  --color-slate-500: #626973;
+  --color-slate-600: #535962;
+  --color-slate-700: #41464e;
+  --color-slate-800: #2c3037;
+  --color-slate-900: #1c1f24;
 }
 
-/* В Tailwind 4 цвет рамки по умолчанию — currentColor; возвращаем светлые разделители. */
 @layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
+  *, ::after, ::before, ::backdrop, ::file-selector-button {
     border-color: var(--color-slate-200, currentColor);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-blue-500);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .silver-workspace {
+    background:
+      linear-gradient(132deg, #fff9, transparent 38%, #fff8 68%, transparent),
+      repeating-linear-gradient(138deg, #fff3 0 1px, transparent 1px 5px),
+      linear-gradient(114deg, #dce0e4, #eff0f2 54%, #d2d6dc);
+  }
+
+  .silver-sidebar,
+  .silver-toolbar {
+    border: 1px solid #fffe;
+    background: linear-gradient(145deg, #fffffff0, #e1e4e9e8 65%, #f2f3f5f2);
+    box-shadow: inset 0 1px 0 #fff, 0 2px 6px #272e381a;
+  }
+
+  .silver-card {
+    border-color: #fff;
+    background: linear-gradient(150deg, #fff, #f8f9fa);
+    box-shadow: 0 0 0 1px #232b3814, 0 2px 6px #232b3810;
+  }
+
+  .silver-panel-heading {
+    background: linear-gradient(155deg, #f8f9fb, #dfe2e7);
+  }
+
+  .silver-menu-popup {
+    border: 1px solid #fff;
+    background: #f4f5f7;
+    box-shadow: 0 8px 26px #232b382b;
+  }
+
+  @supports (backdrop-filter: blur(1px)) {
+    .silver-menu-popup {
+      background: #f4f5f7ef;
+      backdrop-filter: blur(16px);
+    }
+  }
+
+  .silver-menu-row:hover {
+    background-color: #ffffffa6;
+  }
+
+  .silver-primary, .silver-brand, .silver-menu-current {
+    color: #fff;
+    background: linear-gradient(163deg, #626871, #343941);
+    box-shadow: inset 0 1px 0 #ffffff46, 0 2px 4px #232b3830;
+  }
+
+  .silver-primary:hover,
+  .silver-menu-current:hover {
+    background: linear-gradient(163deg, #515760, #272c33);
+  }
+
+  .silver-control {
+    background-color: #fffffff5;
+    box-shadow: inset 0 1px 2px #232b380c;
   }
 }
 
@@ -44,14 +101,17 @@ body {
   @apply bg-white text-slate-900 antialiased;
 }
 
+@media print {
+  .silver-workspace, .silver-card, .silver-control, .silver-panel-heading {
+    background: white;
+    box-shadow: none;
+  }
+}
+
 /* Полоса загрузки списков (components/busy.tsx) */
 @keyframes busy-bar {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(300%);
-  }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
 }
 .busy-bar {
   animation: busy-bar 1s ease-in-out infinite;

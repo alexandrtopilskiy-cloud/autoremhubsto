@@ -45,12 +45,12 @@ export function ActionForm({
 export function Submit({ children, variant = "primary" }: { children: ReactNode; variant?: "primary" | "ghost" | "danger" }) {
   const { pending } = useFormStatus();
   const styles = {
-    primary: "bg-blue-600 text-white hover:bg-blue-700",
-    ghost: "border border-slate-300 bg-white hover:bg-slate-50",
+    primary: "silver-primary",
+    ghost: "silver-control border border-slate-300 hover:bg-slate-50",
     danger: "border border-red-300 bg-white text-red-700 hover:bg-red-50",
   }[variant];
   return (
-    <button type="submit" disabled={pending} className={`rounded-md px-3 py-2 text-sm font-medium disabled:opacity-50 ${styles}`}>
+    <button type="submit" disabled={pending} className={`rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50 ${styles}`}>
       {pending ? "…" : children}
     </button>
   );

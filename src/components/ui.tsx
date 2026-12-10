@@ -11,7 +11,7 @@ export function Field({ label, children, className = "" }: { label: string; chil
   );
 }
 
-const control = "rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-blue-500";
+const control = "silver-control rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-500";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -29,7 +29,7 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
 
 export function Card({ title, children, actions }: { title?: string; children: ReactNode; actions?: ReactNode }) {
   return (
-    <section className="rounded-md border border-slate-200 bg-white p-4">
+    <section className="silver-card rounded-xl border p-4">
       {(title || actions) && (
         <div className="mb-3 flex items-center justify-between gap-2">
           {title && <h2 className="font-semibold">{title}</h2>}
@@ -42,9 +42,9 @@ export function Card({ title, children, actions }: { title?: string; children: R
 }
 
 const plus =
-  "flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-3xl leading-none font-light text-white shadow-sm hover:bg-blue-700 print:hidden";
+  "flex h-12 w-12 shrink-0 items-center justify-center rounded-lg silver-primary text-3xl leading-none font-light print:hidden";
 
-/** Шапка раздела: крупная синяя «+» (создать), заголовок и кнопки справа. */
+/** Шапка раздела с заголовком и действиями. */
 export function PageTitle({
   children,
   actions,
@@ -74,7 +74,7 @@ export function PageTitle({
               +
             </Link>
           ))}
-        <h1 className="text-[28px] leading-tight font-medium">{children}</h1>
+        <h1 className="text-[28px] leading-tight font-bold tracking-tight">{children}</h1>
       </div>
       {actions}
     </div>
@@ -98,7 +98,7 @@ export function Badge({ children, tone = "slate" }: { children: ReactNode; tone?
     blue: "bg-blue-100 text-blue-800",
     amber: "bg-amber-100 text-amber-800",
   }[tone];
-  return <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${t}`}>{children}</span>;
+  return <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${t}`}>{children}</span>;
 }
 
 export const th = "px-3 py-3 text-left text-[13px] font-semibold text-slate-500";
