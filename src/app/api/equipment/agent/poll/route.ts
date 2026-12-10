@@ -19,6 +19,17 @@ export async function POST(request: Request) {
       where: { ...scope, status: "LEASED", leaseUntil: { lt: now }, kind: { in: ["TEST", "REPORT"] } },
       data: { status: "PENDING", leaseToken: null, leaseUntil: null },
     });
+    // Schedule at most one report check per poll, with a per-order cooldown.
+    const reportDue = await tx.equipmentOrder.findFirst({
+      where: { companyId: agent.companyId, deviceId: agent.id, device: { enabled: true },
+        status: "SENT", result: { is: null }, commands: { none: { OR: [
+          { status: { in: ["PENDING", "LEASED", "NEEDS_REVIEW"] } },
+          { kind: "REPORT", updatedAt: { gt: new Date(now.getTime() - 60000) } },
+        ] } } },
+      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    if (reportDue) await tx.equipmentCommand.create({ data: { equipmentOrderId: reportDue.id, kind: "REPORT" } });
     const candidate = await tx.equipmentCommand.findFirst({
       where: { ...scope, status: "PENDING", equipmentOrder: { ...scope.equipmentOrder, commands: { none: { status: { in: ["LEASED", "NEEDS_REVIEW"] } } } } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
