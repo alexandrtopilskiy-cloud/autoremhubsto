@@ -1324,6 +1324,8 @@ model EquipmentDevice {
   enabled Boolean @default(false)
   createdAt DateTime @default(now())
   orders EquipmentOrder[]
+  agentTokenHash String? @unique
+  agentLastSeenAt DateTime?
   @@unique([companyId, id])
 }
 
