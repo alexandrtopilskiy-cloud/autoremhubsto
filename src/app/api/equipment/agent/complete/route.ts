@@ -94,5 +94,6 @@ export async function POST(request: Request) {
     if (error?.code === "P2034") return 409;
     throw error;
   });
+  console.info(JSON.stringify({ component: "equipment", event: "command_completion", deviceId: agent.id, commandId: input.id, outcome: input.outcome, errorCode: input.errorCode, pdfBytes: pdf?.length ?? 0, status: result }));
   return Response.json(result === 200 ? { ok: true } : { error: "command rejected" }, { status: result, headers: { "Cache-Control": "no-store" } });
 }
