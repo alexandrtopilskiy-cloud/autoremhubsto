@@ -10,6 +10,8 @@ import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSetti
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
+import { EquipmentCard } from "./equipment-card";
+import { isLocalRuntime } from "@/lib/local-runtime";
 
 export default async function IntegrationsPage() {
   const s = await requireSession();
@@ -33,6 +35,8 @@ export default async function IntegrationsPage() {
     select: { id: true },
   });
 
+  const local = isLocalRuntime();
+  const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true } });
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Интеграции</PageTitle>
@@ -112,7 +116,7 @@ export default async function IntegrationsPage() {
           </Card>
           
           <Card title="ТехноВектор (Стенд развала-схождения)">
-            <p className="text-sm text-slate-500">Интеграция находится в разработке.</p>
+            {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash) } : null} />}
           </Card>
 
         </div>
