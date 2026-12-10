@@ -71,7 +71,7 @@ export function AppShell({
           aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
           title={collapsed ? "Развернуть меню" : "Свернуть меню"}
         >
-          <Icon name="collapse" className={`h-4 w-4 ${collapsed ? "rotate-180" : ""}`} />
+          <Icon name={collapsed ? "expand" : "collapse"} className="h-4 w-4" />
         </button>
       </aside>
 
@@ -205,7 +205,7 @@ function MenuEntry({
         <button type="button" className={`${row} ${here ? "silver-menu-current font-medium" : ""}`} onClick={() => setOpen(open ? null : item.key)} aria-expanded={expanded}>
           {icon}
           {label}
-          <span aria-hidden="true" className={`size-1.5 shrink-0 border-r border-b border-current opacity-70 transition-transform ${expanded ? "rotate-45" : "-rotate-45"}`} />
+          <Icon name="submenu" className={`size-3 shrink-0 opacity-70 transition-transform ${expanded ? "rotate-90" : ""}`} />
         </button>
         {expanded && (
           <ul className="bg-white/45 py-1">
@@ -234,7 +234,7 @@ function MenuEntry({
       >
         {icon}
         {label}
-        {!collapsed && <span aria-hidden="true" className="size-1.5 shrink-0 -rotate-45 border-r border-b border-current opacity-70" />}
+        {!collapsed && <Icon name="submenu" className="size-3 shrink-0 opacity-70" />}
       </button>
       {open && (
         <div className={`absolute left-full z-50 ${up ? "bottom-0" : "top-0"} min-w-60 silver-menu-popup rounded-xl py-1.5`} role="menu" aria-label={item.label}>
