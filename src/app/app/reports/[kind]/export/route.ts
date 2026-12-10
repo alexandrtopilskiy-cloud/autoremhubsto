@@ -9,7 +9,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   const s = await currentSession();
   if (!s) return new Response("Нужно войти", { status: 401 });
   if (!can(s.perms, "reports")) return new Response("Недостаточно прав", { status: 403 });
-  const { kind } = await params;
+  const { kind: segment } = await params;
+  const kind = segment === "stock" ? "stock-at" : segment;
   if (!isReportKind(kind)) return new Response("Нет такого отчёта", { status: 404 });
 
   const def = REPORTS[kind];

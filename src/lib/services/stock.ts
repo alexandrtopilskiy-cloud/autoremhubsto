@@ -250,12 +250,19 @@ export async function averageCosts(db: Tx | typeof prisma, companyId: string, pr
 }
 
 /** Остатки товаров; deficit — только товары с остатком ниже минимального. */
-export async function stockBalances(companyId: string, q?: string, opts: { groupId?: string; deficit?: boolean; all?: boolean } = {}) {
+export async function stockBalances(companyId: string, q?: string, opts: { groupId?: string; deficit?: boolean; all?: boolean; article?: string; brand?: string; nonzero?: boolean } = {}) {
   const products = await prisma.product.findMany({
-    where: { companyId, ...productFilter(q, opts.groupId), ...(opts.deficit ? { minQty: { not: null } } : {}) },
+    where: {
+      companyId,
+      ...productFilter(q, opts.groupId),
+      ...(opts.deficit ? { minQty: { not: null } } : {}),
+      ...(opts.article ? { article: { contains: opts.article, mode: "insensitive" } } : {}),
+      ...(opts.brand ? { brand: { contains: opts.brand, mode: "insensitive" } } : {}),
+      ...(opts.nonzero ? { stockMoves: { some: { companyId } } } : {}),
+    },
     include: { group: true },
     orderBy: [{ name: "asc" }, { id: "asc" }],
-    take: opts.deficit || opts.all ? undefined : 500,
+    take: opts.deficit || opts.nonzero || opts.all ? undefined : 500,
   });
   const ids = products.map((p) => p.id);
   const productIds = ids.length > 500 ? undefined : ids;
@@ -272,7 +279,7 @@ export async function stockBalances(companyId: string, q?: string, opts: { group
     const shortage = minQty !== null && q < minQty ? Math.round((minQty - q) * 1000) / 1000 : 0;
     return { ...p, minQty, qty: q, cost, value: Math.round(q * cost), shortage };
   });
-  return opts.deficit ? rows.filter((r) => r.shortage > 0) : rows;
+  return rows.filter((r) => (!opts.deficit || r.shortage > 0) && (!opts.nonzero || r.qty !== 0));
 }
 
 const MOVE_KINDS = { RECEIPT: "Приход", ORDER: "Заказ-наряд", SALE: "Продажа", WRITE_OFF: "Списание", INVENTORY: "Инвентаризация" } as const;
