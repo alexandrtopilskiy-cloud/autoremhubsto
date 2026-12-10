@@ -2,11 +2,26 @@ import axios from "axios";
 import { getIntegration } from "./integrations";
 import { IntegrationProvider } from "@prisma/client";
 
-const EUROAVTO_API_URL = process.env.EURO_AUTO_URL || "https://whls.euroauto.ru/api";
+const EUROAVTO_API_URL = process.env.EURO_AUTO_URL;
 
 // Кэш для токена
 let cachedToken: string | null = null;
 let tokenExpiry: number | null = null;
+
+export type EuroavtoCartSummary = {
+  id: string;
+  created_at: string;
+  items: { number: number; price: number };
+};
+
+export type EuroavtoCartItem = {
+  id: string;
+  offer_id: string;
+  product_id: string;
+  store_id: string;
+  quantity: number;
+  price: number;
+};
 
 async function getEuroavtoToken() {
   if (cachedToken && tokenExpiry && Date.now() < tokenExpiry) {
@@ -120,4 +135,39 @@ export async function fetchEuroavtoOrders() {
       name: `${name}${comment}`,
     };
   });
+}
+
+// Получаем список корзин
+export async function fetchEuroavtoCarts(): Promise<EuroavtoCartSummary[]> {
+  const token = await getEuroavtoToken();
+  const res = await axios.get(`${EUROAVTO_API_URL}/carts`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  
+  if (res.data?.data?.carts) {
+    return res.data.data.carts;
+  }
+  return [];
+}
+
+// Получаем товары конкретной корзины
+export async function fetchEuroavtoCartItems(cartId: string): Promise<{
+  items: EuroavtoCartItem[];
+  products: Record<string, any>;
+  manufacturer_codes: Record<string, any>;
+}> {
+  const token = await getEuroavtoToken();
+  const res = await axios.get(`${EUROAVTO_API_URL}/carts/items`, {
+    headers: { Authorization: `Bearer ${token}` },
+    params: { cart_id: cartId },
+  });
+  
+  if (res.data?.data) {
+    return {
+      items: res.data.data.items || [],
+      products: res.data.data.products || {},
+      manufacturer_codes: res.data.data.manufacturer_codes || {},
+    };
+  }
+  return { items: [], products: {}, manufacturer_codes: {} };
 }
