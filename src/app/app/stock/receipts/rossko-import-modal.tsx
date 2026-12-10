@@ -12,6 +12,9 @@ export function RosskoImportModal() {
   const [orders, setOrders] = useState<RosskoOrder[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // === ДОБАВЛЯЕМ СОСТОЯНИЕ ДЛЯ ВКЛАДОК ===
+  const [activeTab, setActiveTab] = useState<"orders" | "cart">("orders");
+
   const [selectedParts, setSelectedParts] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -21,6 +24,8 @@ export function RosskoImportModal() {
     setLoading(true);
     setError(null);
     setSelectedParts(new Set());
+    setActiveTab("orders"); // Сбрасываем на вкладку заказов при открытии
+    
     const res = await getRosskoOrdersAction();
     if (res.success && res.orders) {
       setOrders(res.orders);
@@ -101,94 +106,128 @@ export function RosskoImportModal() {
               <h2 className="text-lg font-semibold">Заказы из Rossko</h2>
               <button onClick={() => setIsOpen(false)} className="text-slate-500 hover:text-slate-800">✕</button>
             </div>
+
+            {/* === ПЕРЕКЛЮЧАТЕЛЬ ВКЛАДОК === */}
+            <div className="flex border-b px-4">
+              <button 
+                className={`px-4 py-3 text-sm font-medium ${activeTab === "orders" ? "border-b-2 border-blue-600 text-blue-600" : "text-slate-500 hover:text-slate-800"}`}
+                onClick={() => setActiveTab("orders")}
+              >
+                Заказы
+              </button>
+              <button 
+                className={`px-4 py-3 text-sm font-medium ${activeTab === "cart" ? "border-b-2 border-blue-600 text-blue-600" : "text-slate-500 hover:text-slate-800"}`}
+                onClick={() => setActiveTab("cart")}
+              >
+                Корзина
+              </button>
+            </div>
             
             <div className="flex-1 overflow-auto p-4">
-              {loading && <p>Загрузка...</p>}
-              {error && <p className="text-red-600">{error}</p>}
-              {!loading && !error && orders.length === 0 && <p className="text-slate-500">Нет доступных заказов.</p>}
-              
-              {!loading && orders.length > 0 && (
-                <div className="flex flex-col gap-4">
-                  {orders.map((o) => {
-                    // Проверяем, все ли позиции заказа выбраны
-                    const allSelected = o.parts.part.every(p => selectedParts.has(partKey(o.id, p.guid)));
-                    
-                    return (
-                      <div key={o.id} className="border rounded-md overflow-hidden">
-                        <div className="bg-slate-50 p-3 flex items-center justify-between border-b">
-                          <div className="flex items-center gap-3">
-                            <input 
-                              type="checkbox" 
-                              checked={allSelected}
-                              onChange={(e) => toggleOrder(o, e.target.checked)}
-                              className="w-4 h-4 cursor-pointer"
-                            />
-                            <span className="font-semibold">Заказ №{o.id}</span>
-                            <span className="text-sm text-slate-500">от {o.created_date}</span>
-                          </div>
-                          <span className="font-medium">{o.total_price} ₽</span>
-                        </div>
+              {/* === ВКЛАДКА "ЗАКАЗЫ" === */}
+              {activeTab === "orders" && (
+                <>
+                  {loading && <p>Загрузка...</p>}
+                  {error && <p className="text-red-600">{error}</p>}
+                  {!loading && !error && orders.length === 0 && <p className="text-slate-500">Нет доступных заказов.</p>}
+                  
+                  {!loading && orders.length > 0 && (
+                    <div className="flex flex-col gap-4">
+                      {orders.map((o) => {
+                        const allSelected = o.parts.part.every(p => selectedParts.has(partKey(o.id, p.guid)));
                         
-                        <table className="w-full text-sm">
-                          <thead className="text-left text-slate-500 bg-white">
-                            <tr>
-                              <th className="p-2 w-10"></th>
-                              <th className="p-2">Артикул</th>
-                              <th className="p-2">Название</th>
-                              <th className="p-2">Бренд</th>
-                              <th className="p-2 text-right">Кол-во</th>
-                              <th className="p-2 text-right">Цена</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {o.parts.part.map((p) => {
-                              const isSelected = selectedParts.has(partKey(o.id, p.guid));
-                              return (
-                                <tr 
-                                  key={`${o.id}_${p.guid}_${p.partnumber}`} 
-                                  className={`border-t cursor-pointer ${isSelected ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
-                                  onClick={() => togglePart(o.id, p.guid)}
-                                >
-                                  <td className="p-2 text-center">
-                                    <input 
-                                      type="checkbox" 
-                                      checked={isSelected}
-                                      onChange={() => {}} // Обрабатываем клик на строке
-                                      className="w-4 h-4 cursor-pointer"
-                                    />
-                                  </td>
-                                  <td className="p-2 font-mono">{p.partnumber}</td>
-                                  <td className="p-2">{p.name}</td>
-                                  <td className="p-2">{p.brand}</td>
-                                  <td className="p-2 text-right">{p.count}</td>
-                                  <td className="p-2 text-right">{p.price} ₽</td>
+                        return (
+                          <div key={o.id} className="border rounded-md overflow-hidden">
+                            <div className="bg-slate-50 p-3 flex items-center justify-between border-b">
+                              <div className="flex items-center gap-3">
+                                <input 
+                                  type="checkbox" 
+                                  checked={allSelected}
+                                  onChange={(e) => toggleOrder(o, e.target.checked)}
+                                  className="w-4 h-4 cursor-pointer"
+                                />
+                                <span className="font-semibold">Заказ №{o.id}</span>
+                                <span className="text-sm text-slate-500">от {o.created_date}</span>
+                              </div>
+                              <span className="font-medium">{o.total_price} ₽</span>
+                            </div>
+                            
+                            <table className="w-full text-sm">
+                              <thead className="text-left text-slate-500 bg-white">
+                                <tr>
+                                  <th className="p-2 w-10"></th>
+                                  <th className="p-2">Артикул</th>
+                                  <th className="p-2">Название</th>
+                                  <th className="p-2">Бренд</th>
+                                  <th className="p-2 text-right">Кол-во</th>
+                                  <th className="p-2 text-right">Цена</th>
                                 </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    );
-                  })}
+                              </thead>
+                              <tbody>
+                                {o.parts.part.map((p, idx) => {
+                                  const isSelected = selectedParts.has(partKey(o.id, p.guid));
+                                  return (
+                                    <tr 
+                                      key={`${o.id}_${p.guid}_${p.partnumber}_${idx}`} 
+                                      className={`border-t cursor-pointer ${isSelected ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
+                                      onClick={() => togglePart(o.id, p.guid)}
+                                    >
+                                      <td className="p-2 text-center">
+                                        <input 
+                                          type="checkbox" 
+                                          checked={isSelected}
+                                          onChange={() => {}} // Обрабатываем клик на строке
+                                          className="w-4 h-4 cursor-pointer"
+                                        />
+                                      </td>
+                                      <td className="p-2 font-mono">{p.partnumber}</td>
+                                      <td className="p-2">{p.name}</td>
+                                      <td className="p-2">{p.brand}</td>
+                                      <td className="p-2 text-right">{p.count}</td>
+                                      <td className="p-2 text-right">{p.price} ₽</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* === ВКЛАДКА "КОРЗИНА" (ЗАГЛУШКА) === */}
+              {activeTab === "cart" && (
+                <div className="flex flex-col items-center justify-center py-12 text-center">
+                  <p className="text-lg font-medium text-slate-800">Ожидаем доработки API со стороны поставщика</p>
+                  <p className="mt-2 text-sm text-slate-500">
+                    На данный момент API Rossko не предоставляет доступ к корзине. 
+                    Пожалуйста, оформляйте заказы на сайте Rossko, после чего они появятся во вкладке «Заказы».
+                  </p>
                 </div>
               )}
             </div>
 
-            <div className="border-t p-4 flex items-center justify-between bg-slate-50 rounded-b-lg">
-              <div className="text-sm">
-                Выбрано позиций: <span className="font-bold">{selectedParts.size}</span>
-                {totalSum > 0 && (
-                  <span className="ml-4">Сумма: <span className="font-bold">{totalSum.toFixed(2)} ₽</span></span>
-                )}
+            {/* === ПОДВАЛ (КНОПКА СОЗДАНИЯ) - ТОЛЬКО ДЛЯ ВКЛАДКИ "ЗАКАЗЫ" === */}
+            {activeTab === "orders" && (
+              <div className="border-t p-4 flex items-center justify-between bg-slate-50 rounded-b-lg">
+                <div className="text-sm">
+                  Выбрано позиций: <span className="font-bold">{selectedParts.size}</span>
+                  {totalSum > 0 && (
+                    <span className="ml-4">Сумма: <span className="font-bold">{totalSum.toFixed(2)} ₽</span></span>
+                  )}
+                </div>
+                <button 
+                  onClick={handleCreate}
+                  disabled={isPending || selectedParts.size === 0}
+                  className="rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
+                >
+                  {isPending ? "Создание..." : "Создать приход"}
+                </button>
               </div>
-              <button 
-                onClick={handleCreate}
-                disabled={isPending || selectedParts.size === 0}
-                className="rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
-              >
-                {isPending ? "Создание..." : "Создать приход"}
-              </button>
-            </div>
+            )}
           </div>
         </div>
       )}
