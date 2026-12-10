@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Card, Field, Input } from "@/components/ui";
+import { Field, Input } from "@/components/ui";
+import { OrderCustomerVehicle } from "../order-form-fields";
 import { OrderVehicleFields } from "../order-vehicle-fields";
 import { searchOrderCustomers, selectOrderCustomer } from "./customer-actions";
 
@@ -42,8 +43,7 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
     setOpen(false);
   }
 
-  return <>
-    <Card title="Клиент">
+  return <OrderCustomerVehicle customer={<>
       <input type="hidden" name="clientId" value={customer?.id ?? ""} />
       {customer ? (
         <div className="space-y-1 text-sm">
@@ -81,8 +81,7 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
         {selectionError && <p role="alert" className="mt-1 text-sm text-red-600">Не удалось загрузить клиента.</p>}
         <Link href="/app/clients" className="mt-2 inline-block text-sm text-blue-700 hover:underline">Добавить клиента в справочнике</Link>
       </div>}
-    </Card>
-    <Card title="Автомобиль">
+  </>} vehicle={<>
       <OrderVehicleFields key={customer?.id ?? ""} required
         initialId={customer?.vehicles.length === 1 ? customer.vehicles[0].id : undefined}
         vehicles={customer?.vehicles ?? []} disabled={!customer?.vehicles.length} />
@@ -90,6 +89,5 @@ export function NewOrderCustomerFields({ initial }: { initial: Customer | null }
         <Link href={`/app/clients/${customer.id}?tab=cars&car=new`} className="mt-2 inline-block text-sm text-blue-700 hover:underline">
           Добавить автомобиль в карточке клиента
         </Link>}
-    </Card>
-  </>;
+  </>} />;
 }

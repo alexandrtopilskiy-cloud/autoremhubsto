@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormStatus } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FormState } from "@/lib/actions";
@@ -31,7 +32,9 @@ function submit(form: HTMLFormElement): Promise<boolean> {
 export function DocToolbar({
   exitHref,
   editable,
+  create = false,
   post,
+  postAndClose = false,
   postLabel = "Провести",
   unpost,
   children,
@@ -41,6 +44,9 @@ export function DocToolbar({
   exitHref: string;
   /** документ можно менять: показываются кнопки сохранения */
   editable: boolean;
+  /** В новом документе панель находится внутри формы создания. */
+  create?: boolean;
+  postAndClose?: boolean;
   post?: () => Promise<FormState>;
   postLabel?: string;
   unpost?: () => Promise<FormState>;
@@ -53,6 +59,8 @@ export function DocToolbar({
   const pathname = usePathname();
   // не useTransition: ответ формы (useActionState) не дошёл бы до экрана, пока идёт наш переход, и ожидание бы зависло
   const [busy, setBusy] = useState(false);
+  const { pending } = useFormStatus();
+  const blocked = busy || (create && pending);
   const [error, setError] = useState<string>();
   const [asking, setAsking] = useState(false);
   const dirty = useRef(false);
@@ -61,7 +69,8 @@ export function DocToolbar({
   // любое изменение поля в формах документа — есть несохранённые изменения
   useEffect(() => {
     const mark = (e: Event) => {
-      if ((e.target as Element | null)?.closest?.(FORMS)) dirty.current = true;
+      const target = e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+      if (target?.form?.matches(FORMS)) dirty.current = true;
     };
     document.addEventListener("input", mark);
     document.addEventListener("change", mark);
@@ -109,32 +118,33 @@ export function DocToolbar({
       else router.refresh();
     });
 
+  const conduct = (close: boolean) => start(async () => {
+    if (!post || !(await save())) return;
+    const res = await post();
+    if (res?.error) setError(res.error);
+    else if (close) leave();
+    else router.refresh();
+  });
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {editable && (
         <>
-          <IconButton icon="save" label="Сохранить" disabled={busy} onClick={() => start(save)} />
-          <IconButton icon="saveExit" label="Сохранить и выйти" disabled={busy} onClick={() => start(async () => void ((await save()) && leave()))} />
+          <IconButton icon="save" label="Сохранить" disabled={blocked}
+            type={create ? "submit" : "button"} onClick={create ? undefined : () => start(save)} />
+          <IconButton icon="saveExit" label="Сохранить и выйти" disabled={blocked}
+            type={create ? "submit" : "button"} name={create ? "afterSave" : undefined} value={create ? "close" : undefined}
+            onClick={create ? undefined : () => start(async () => void ((await save()) && leave()))} />
         </>
       )}
       {editable && post && (
-        <IconButton
-          icon="post"
-          tone="post"
-          label={postLabel}
-          disabled={busy}
-          onClick={() =>
-            start(async () => {
-              if (!(await save())) return;
-              const res = await post();
-              if (res?.error) setError(res.error);
-              else router.refresh();
-            })
-          }
-        />
+        <>
+          <IconButton icon="post" tone="post" label={postLabel} disabled={blocked} onClick={() => conduct(false)} />
+          {postAndClose && <IconButton icon="postExit" tone="post" label="Провести и закрыть" disabled={blocked} onClick={() => conduct(true)} />}
+        </>
       )}
-      {!editable && unpost && <IconButton icon="unpost" label="Отменить проведение" disabled={busy} onClick={() => call(unpost)} />}
-      <IconButton icon="exit" label={editable ? "Выйти без сохранения" : "Выйти"} disabled={busy} onClick={() => (editable && dirty.current ? setAsking(true) : leave())} />
+      {!editable && unpost && <IconButton icon="unpost" label="Отменить проведение" disabled={blocked} onClick={() => call(unpost)} />}
+      <IconButton icon="exit" label={editable ? "Выйти без сохранения" : "Выйти"} disabled={blocked} onClick={() => (editable && dirty.current ? setAsking(true) : leave())} />
       {children}
       {trash && (
         <>
@@ -156,10 +166,17 @@ export function DocToolbar({
                 Остаться
               </button>
               <button
-                type="button"
-                onClick={() => {
+                type={create ? "submit" : "button"}
+                name={create ? "afterSave" : undefined}
+                value={create ? "close" : undefined}
+                onClick={(event) => {
+                  if (create) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit(event.currentTarget);
+                  } else {
+                    start(async () => void ((await save()) && leave()));
+                  }
                   setAsking(false);
-                  start(async () => void ((await save()) && leave()));
                 }}
                 className="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
               >
