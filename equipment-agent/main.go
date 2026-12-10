@@ -140,7 +140,21 @@ func run(ctx context.Context,configPath string) error {
  cfg.Server=strings.TrimRight(cfg.Server,"/")
  stand,err:=technovector.New(cfg.StandHost,cfg.StandPort,cfg.StandToken);if err!=nil{return err}
  a:=agent{cfg:cfg,stand:stand,path:filepath.Join(filepath.Dir(configPath),"pending-command.json"),http:&http.Client{Timeout:60*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
+ var nextHealth time.Time
  for ctx.Err()==nil {
+  if time.Now().After(nextHealth) {
+   status:="OK"
+   if err:=stand.Test(ctx);err!=nil {
+    switch {
+    case errors.Is(err,technovector.ErrUnauthorized):status="UNAUTHORIZED"
+    case errors.Is(err,technovector.ErrRejected):status="REJECTED"
+    default:status="TRANSPORT"
+    }
+   }
+   log.Printf("stand health=%s",status)
+   if _,err:=a.post(ctx,"/api/equipment/agent/health",map[string]string{"status":status},nil);err!=nil{log.Print("health upload failed")}
+   nextHealth=time.Now().Add(60*time.Second)
+  }
   if err=a.step(ctx);err!=nil{log.Print("equipment operation pending; retrying (check connectivity or journal)")}
   select{case <-ctx.Done():return nil;case <-time.After(5*time.Second):}
  }
