@@ -23,6 +23,31 @@ export type EuroavtoCartItem = {
   price: number;
 };
 
+export type EuroavtoCartProduct = {
+  name: {
+    id?: string;
+    name: string;
+  };
+  condition?: string;
+  comment?: string;
+  manufacturer_code: string;
+};
+
+export type EuroavtoCartManufacturerCode = {
+  code: string;
+  manufacturer: {
+    id: string;
+    name: string;
+  };
+  media?: unknown; // Если нужно, можно описать точнее
+};
+
+export type EuroavtoCartItemsData = {
+  items: EuroavtoCartItem[];
+  products: Record<string, EuroavtoCartProduct>;
+  manufacturer_codes: Record<string, EuroavtoCartManufacturerCode>;
+};
+
 async function getEuroavtoToken() {
   if (cachedToken && tokenExpiry && Date.now() < tokenExpiry) {
     return cachedToken;
@@ -151,11 +176,7 @@ export async function fetchEuroavtoCarts(): Promise<EuroavtoCartSummary[]> {
 }
 
 // Получаем товары конкретной корзины
-export async function fetchEuroavtoCartItems(cartId: string): Promise<{
-  items: EuroavtoCartItem[];
-  products: Record<string, any>;
-  manufacturer_codes: Record<string, any>;
-}> {
+export async function fetchEuroavtoCartItems(cartId: string): Promise<EuroavtoCartItemsData> {
   const token = await getEuroavtoToken();
   const res = await axios.get(`${EUROAVTO_API_URL}/carts/items`, {
     headers: { Authorization: `Bearer ${token}` },

@@ -11,8 +11,11 @@ import {
 import { 
   EuroavtoMappedOrder, 
   EuroavtoCartSummary, 
-  EuroavtoCartItem
+  EuroavtoCartItem,
+  EuroavtoCartProduct,
+  EuroavtoCartManufacturerCode
 } from "@/lib/services/euroavto";
+import { SelectedEuroavtoPart } from "@/lib/services/euroavto-receipt";
 
 export function EuroavtoImportModal() {
   const [isOpen, setIsOpen] = useState(false);
@@ -27,8 +30,8 @@ export function EuroavtoImportModal() {
   const [carts, setCarts] = useState<EuroavtoCartSummary[]>([]);
   const [selectedCartId, setSelectedCartId] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<EuroavtoCartItem[]>([]);
-  const [cartProducts, setCartProducts] = useState<Record<string, any>>({});
-  const [cartManufacturerCodes, setCartManufacturerCodes] = useState<Record<string, any>>({});
+  const [cartProducts, setCartProducts] = useState<Record<string, EuroavtoCartProduct>>({});
+  const [cartManufacturerCodes, setCartManufacturerCodes] = useState<Record<string, EuroavtoCartManufacturerCode>>({});
 
   const [selectedParts, setSelectedParts] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
@@ -151,7 +154,7 @@ export function EuroavtoImportModal() {
   }, [selectedParts, orders, cartItems, activeTab]);
 
   const handleCreate = () => {
-    let itemsToAdd: any[] = [];
+    let itemsToAdd: SelectedEuroavtoPart[] = [];
 
     if (activeTab === "orders") {
       itemsToAdd = orders
