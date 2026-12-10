@@ -27,7 +27,7 @@ async function setup() {
   const a = (await registerCompany({ companyName: "СТО Альфа", name: "Анна", email: "a@x.ru", password: "password1" })).company.id;
   const b = (await registerCompany({ companyName: "СТО Бета", name: "Борис", email: "b@x.ru", password: "password2" })).company.id;
   const master = await createEmployee(a, { name: "Пётр Мастер", workPercent: 40 });
-  const manager = await createEmployee(a, { name: "Ольга Менеджер", salesPercent: 5 });
+  const manager = await createEmployee(a, { name: "Ольга Менеджер", kind: "MANAGER", salesPercent: 5 });
   const sup = await createSupplier(a, { name: "Автодок" });
   const oil = await createProduct(a, { name: "Масло 5W-30", unit: "л", price: 90000 });
   const r = await createReceipt(a, { supplierId: sup.id });
@@ -38,8 +38,8 @@ async function setup() {
   await createClient(a, { name: "Петров" });
   await addVehicle(a, c.id, { make: "Kia", model: "Rio" });
   const o = await createOrder(a, { clientId: c.id, managerId: manager.id });
-  await addWork(a, o.id, { name: "Замена масла", normHours: 1.5, price: 200000, executorId: master.id });
-  await addItemFromCatalog(a, o.id, { refId: oil.id, qty: 4 });
+  await addWork(a, o.id, { name: "Замена масла", normHours: 1.5, price: 200000, executorId: master.id, managerId: manager.id });
+  await addItemFromCatalog(a, o.id, { refId: oil.id, qty: 4, managerId: manager.id });
   await addPayment(a, o.id, { amount: 500000, method: "CASH" });
   await postOrder(a, o.id);
   return { a, b, sup, oil, o, master, manager };

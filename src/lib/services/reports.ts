@@ -5,11 +5,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { orderNo, vehicleTitle, saleNo } from "../format";
 import { lineTotal } from "../money";
-import { executorReward, managerReward, orderLines } from "../pay-scheme";
+import { executorReward, managerAllocations } from "../pay-scheme";
 import { addDays, localDate, localToUtc, weekStart } from "../time";
 import { listCashboxes } from "./cash";
 import { stageLabel, STAGES, totalsOf } from "./orders";
-import { orderCosts } from "./payroll";
+import { orderStockCosts } from "./stock";
 import { saleTotals } from "./warehouse";
 
 export type Period = { from: Date; to: Date };
@@ -36,8 +36,8 @@ function postedOrders(companyId: string, p: Period) {
     include: {
       client: true,
       manager: true,
-      works: { include: { executor: true, work: { select: { executorPercent: true } } } },
-      items: true,
+      works: { include: { executor: true, manager: true, work: { select: { executorPercent: true } } } },
+      items: { include: { manager: true } },
       payments: true,
     },
     orderBy: { number: "asc" },
@@ -155,7 +155,7 @@ export async function executorsReport(companyId: string, p: Period): Promise<Rep
   }
   const rows: Row[] = [...map.values()].map((r) => ({ ...r, orders: r.orders.size })).sort(byDesc("sum"));
   return {
-    title: "Исполнители",
+    title: "Механики",
     columns: [
       { key: "name", label: "Исполнитель" },
       { key: "orders", label: "Заказ-нарядов", kind: "int" },
@@ -174,22 +174,23 @@ export async function executorsReport(companyId: string, p: Period): Promise<Rep
 
 export async function managersReport(companyId: string, p: Period): Promise<ReportTable> {
   const orders = await postedOrders(companyId, p);
-  const costs = await orderCosts(
-    companyId,
-    orders.filter((o) => o.manager?.itemsBase === "PROFIT").map((o) => o.id),
-  );
+  const costs = await orderStockCosts(companyId, orders.map((o) => o.id));
   type Acc = { name: string; orders: number; works: number; items: number; total: number; percent: number; reward: number };
   const map = new Map<string, Acc>();
-  for (const o of orders) {
-    const key = o.managerId ?? "";
-    const t = totalsOf(o);
-    const r = map.get(key) ?? { name: o.manager?.name ?? "Не указан", orders: 0, works: 0, items: 0, total: 0, percent: o.manager?.salesPercent ?? 0, reward: 0 };
-    r.orders += 1;
-    r.works += t.works;
-    r.items += t.items;
-    r.total += t.total;
-    if (o.manager && (!o.manager.paidOnly || t.due <= 0)) r.reward += managerReward(orderLines(o), costs.get(o.id) ?? 0, o.manager);
-    map.set(key, r);
+  for (const order of orders) {
+    const paid = totalsOf(order).due <= 0;
+    for (const { manager, works, items, reward } of managerAllocations(order, costs.get(order.id)?.unitCosts)) {
+      const key = manager?.id ?? "";
+      const row = map.get(key) ?? {
+        name: manager?.name ?? "Не указан", orders: 0, works: 0, items: 0, total: 0, percent: manager?.salesPercent ?? 0, reward: 0,
+      };
+      row.orders += 1;
+      row.works += works;
+      row.items += items;
+      row.total += works + items;
+      if (!manager?.paidOnly || paid) row.reward += reward;
+      map.set(key, row);
+    }
   }
   const rows: Row[] = [...map.values()].sort(byDesc("total"));
   return {
@@ -204,7 +205,7 @@ export async function managersReport(companyId: string, p: Period): Promise<Repo
       { key: "reward", label: "Вознаграждение", kind: "money" },
     ],
     rows,
-    totals: sumRows(rows, ["orders", "works", "items", "total", "reward"]),
+    totals: { ...sumRows(rows, ["works", "items", "total", "reward"]), orders: orders.length },
   };
 }
 

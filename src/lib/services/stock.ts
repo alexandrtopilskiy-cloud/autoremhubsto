@@ -219,6 +219,35 @@ export async function productPreview(companyId: string, id: string) {
   return { ...p, qty: Number(sum._sum.qty ?? 0), cost: costs.get(id) ?? 0, moves };
 }
 
+/** Стоимость списаний и средняя цена каждой запчасти внутри проведённого наряда. */
+export async function orderStockCosts(companyId: string, orderIds: string[]) {
+  const orders = new Map<string, { total: number; unitCosts: Map<string, number> }>();
+  if (!orderIds.length) return orders;
+  const rows = await prisma.stockMove.groupBy({
+    by: ["docId", "productId", "cost"],
+    where: { companyId, kind: "ORDER", docId: { in: orderIds } },
+    _sum: { qty: true },
+  });
+  const quantities = new Map<string, number>();
+  for (const { docId, productId, cost, _sum } of rows) {
+    const qty = -Number(_sum.qty);
+    const entry = orders.get(docId) ?? { total: 0, unitCosts: new Map<string, number>() };
+    entry.total += qty * cost;
+    entry.unitCosts.set(productId, (entry.unitCosts.get(productId) ?? 0) + qty * cost);
+    orders.set(docId, entry);
+    const key = `${docId}/${productId}`;
+    quantities.set(key, (quantities.get(key) ?? 0) + qty);
+  }
+  for (const [docId, entry] of orders) {
+    entry.total = Math.round(entry.total);
+    for (const [productId, value] of entry.unitCosts) {
+      const qty = quantities.get(`${docId}/${productId}`) ?? 0;
+      entry.unitCosts.set(productId, qty > 0 ? value / qty : 0);
+    }
+  }
+  return orders;
+}
+
 /** Списание товаров заказ-наряда со склада. Вызывается при проведении. */
 export async function writeOffOrder(tx: Tx, companyId: string, orderId: string, date: Date) {
   const items = await tx.workOrderItem.findMany({ where: { orderId, productId: { not: null } } });

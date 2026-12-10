@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { listHref, paginate, parseListQuery, docNumber } from "@/lib/list-query";
 import { registerCompany } from "@/lib/services/accounts";
@@ -81,7 +82,7 @@ describe("единые списки", () => {
     const o1 = await createOrder(a, { clientId: ivanov.id, vehicleId: kia.id, managerId: boss.id, reason: "Стук в подвеске" });
     await addWork(a, o1.id, { name: "Диагностика", normHours: 1, price: 100000 });
     const o2 = await createOrder(a, { clientId: petrov.id });
-    await addWork(a, o2.id, { name: "ТО", normHours: 1, price: 500000 });
+    await addWork(a, o2.id, { name: "ТО", normHours: 1, price: 500000, ...await orderStaff(a) });
     await addPayment(a, o2.id, { amount: 500000, method: "CASH" });
     await postOrder(a, o2.id);
     const o3 = await createOrder(a, { clientId: petrov.id });

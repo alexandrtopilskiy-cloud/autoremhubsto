@@ -1,3 +1,4 @@
+import { orderStaff } from "./order-staff";
 import { describe, expect, it } from "vitest";
 import { registerCompany } from "@/lib/services/accounts";
 import { addOperation, cashJournal, listCashboxes } from "@/lib/services/cash";
@@ -58,7 +59,7 @@ describe("корзина", () => {
     const { a } = await companies();
     const c = await createClient(a, { name: "Иванов" });
     const o = await createOrder(a, { clientId: c.id });
-    await addWork(a, o.id, { name: "Диагностика", normHours: 1, price: 100000 });
+    await addWork(a, o.id, { name: "Диагностика", normHours: 1, price: 100000, ...await orderStaff(a) });
     await postOrder(a, o.id);
     await expect(moveToTrash(a, "ORDER", o.id)).rejects.toThrow(/проведён/);
     await unpostOrder(a, o.id);
