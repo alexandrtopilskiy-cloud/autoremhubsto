@@ -1,0 +1,37 @@
+name: Equipment Agent
+on:
+  pull_request:
+    paths:
+      - 'equipment-agent/**'
+      - '.github/workflows/equipment-agent.yml'
+  push:
+    branches: [main, feature/technovector-integration]
+    paths:
+      - 'equipment-agent/**'
+      - '.github/workflows/equipment-agent.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: equipment-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: equipment-agent/go.mod
+          cache-dependency-path: equipment-agent/go.sum
+      - run: go test -v ./...
+      - run: go vet ./...
+      - run: go build -trimpath -o AutoRemHub-Equipment.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoRemHub-Equipment-Windows
+          path: |
+            equipment-agent/AutoRemHub-Equipment.exe
+            equipment-agent/install.ps1
+            equipment-agent/configure.ps1
+          if-no-files-found: error
