@@ -36,5 +36,6 @@ export async function POST(request: Request) {
     if (error?.code === "P2034") return null;
     throw error;
   });
+  if (command) console.info(JSON.stringify({ component: "equipment", event: "command_leased", deviceId: agent.id, commandId: command.id, kind: command.kind }));
   return Response.json({ command }, { headers: { "Cache-Control": "no-store" } });
 }
