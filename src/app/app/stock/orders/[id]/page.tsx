@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/form";
@@ -11,7 +12,6 @@ import { listGroups, listProducts } from "@/lib/services/catalog";
 import { listSuppliers } from "@/lib/services/stock";
 import { getSupplierOrder, supplierOrderStatusLabel } from "@/lib/services/supplier-orders";
 import { ProductSelect } from "../../product-select";
-import { StockTabs } from "../../tabs";
 import {
   addDeficitLinesAction,
   addSupplierOrderLineAction,
@@ -38,10 +38,9 @@ export default async function SupplierOrderPage({ params }: { params: Promise<{ 
   const editable = o.status === "NEW";
   const open = o.status === "NEW" || o.status === "SENT";
   return (
-    <div className="flex flex-col gap-4">
-      <StockTabs active="orders" />
+    <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock" flag="costs">
-        <PageTitle tab={`${docNo("ЗП", o.number, null, s.branchPrefix)} ${o.supplier.name}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${docNo("ЗП", o.number, null, s.branchPrefix)} ${o.supplier.name}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/orders"
@@ -172,6 +171,6 @@ export default async function SupplierOrderPage({ params }: { params: Promise<{ 
           )}
         </Card>
       </Allowed>
-    </div>
+    </DocumentMessages>
   );
 }

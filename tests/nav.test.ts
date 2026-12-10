@@ -24,6 +24,15 @@ describe("главное меню", () => {
     expect(links.map((item) => item.href)).toEqual(["/app/help"]);
   });
 
+  it("показывает приход в складе, поставщиков в справочниках и остатки в отчётах", () => {
+    const menu = allowedMenu(perms(["stock", "reports"]));
+    expect(menu.find((item) => item.key === "stock")?.children?.map(({ label }) => label)).toEqual(["Приход товара"]);
+    expect(menu.find((item) => item.key === "catalog")?.children?.map(({ label }) => label)).toEqual(["Поставщики"]);
+    expect(menu.find((item) => item.key === "reports")?.children?.map(({ label }) => label)).toEqual(["Отчёты", "Склад"]);
+    expect(menuLinks(allowedMenu(perms(["stock"]))).some(({ href }) => href === "/app/reports/stock")).toBe(true);
+    expect(menuLinks(allowedMenu(perms(["reports"]))).some(({ href }) => href === "/app/reports/stock")).toBe(false);
+  });
+
   it("подсвечивает самый точный пункт меню", () => {
     const links = menuLinks([...MENU, ...MENU_BOTTOM]);
     expect(activeLink(links, "/app/staff/payroll")?.label).toBe("Зарплата");

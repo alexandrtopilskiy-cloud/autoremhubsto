@@ -9,7 +9,7 @@ import { guarded } from "@/lib/guard";
 import { prisma } from "@/lib/db";
 import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "@/lib/errors";
 import { createProduct, createWork, createWorkGroup, resolveProductId } from "@/lib/services/catalog";
-import { assertCan, assertFlag, checkDiscount, type Level, type Section } from "@/lib/permissions";
+import { assertCan, assertFlag, can, checkDiscount, type Level, type Section } from "@/lib/permissions";
 import {
   addItem,
   addItemFromCatalog,
@@ -27,6 +27,7 @@ import {
   updateWorkLine,
   updateItemLine,
 } from "@/lib/services/orders";
+import { addVehicle } from "@/lib/services/clients";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
 
@@ -40,6 +41,21 @@ function bookingChanges(fd: FormData) {
     bookingEnd: String(ends[index] ?? ""),
     workplaceId: String(workplaces[index] ?? ""),
   }));
+}
+
+export async function addOrderVehicleAction(clientId: string, fd: FormData) {
+  const session = await requireSession();
+  let vehicle: Awaited<ReturnType<typeof addVehicle>> | undefined;
+  const state = await run(async () => {
+    if (session.cloudReadOnly) throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
+    assertCan(session.perms, "clients", "EDIT");
+    if (!can(session.perms, "orders", "CREATE")) assertCan(session.perms, "orders", "EDIT");
+    vehicle = await addVehicle(session.companyId, clientId, fields(fd));
+  });
+  if (!vehicle) return { state };
+  revalidatePath(`/app/clients/${clientId}`);
+  const { id, make, model, year, vin, plate } = vehicle;
+  return { state, vehicle: { id, make, model, year, vin, plate } };
 }
 
 export async function createOrderAction(_: FormState, fd: FormData): Promise<FormState> {

@@ -9,7 +9,6 @@ import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { getWriteOff, listWriteOffs } from "@/lib/services/warehouse";
 import { docStatus } from "../product-select";
-import { StockTabs } from "../tabs";
 import { createWriteOffAction } from "../warehouse-actions";
 import { dicts } from "@/lib/services/dictionaries";
 import { DictList } from "@/components/dict-list";
@@ -48,7 +47,6 @@ export default async function WriteOffsPage({ searchParams }: { searchParams: Pr
   return (
     <div className="flex flex-col gap-4">
       <PageTitle create="#new" createLabel="Новое списание">Склад</PageTitle>
-      <StockTabs active="writeoffs" />
       <Allowed perms={s.perms} section="stock">
         <NewPanel>
           <Card title="Новое списание">

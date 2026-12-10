@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
 import type { FormState } from "@/lib/actions";
+import { useDocumentMessages } from "./document-messages";
 import { IconButton } from "./icon-button";
 
 /** Кнопка «Удалить в корзину» с подтверждением; ошибка (например, документ проведён) показывается рядом. */
@@ -25,6 +26,10 @@ export function TrashButton({
   icon?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
+  const setMessage = useDocumentMessages()?.setMessage;
+  useEffect(() => {
+    if (state?.error) setMessage?.({ text: state.error, error: true });
+  }, [state, setMessage]);
   return (
     <form
       action={formAction}
@@ -44,7 +49,7 @@ export function TrashButton({
         {pending ? "…" : label}
       </button>
       )}
-      {state?.error && <span className="text-sm text-red-600">{state.error}</span>}
+      {!setMessage && state?.error && <span className="text-sm text-red-600">{state.error}</span>}
     </form>
   );
 }

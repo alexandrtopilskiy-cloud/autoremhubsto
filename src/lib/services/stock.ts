@@ -3,7 +3,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
-import { productFilter } from "./catalog";
+import { createProduct, productFilter } from "./catalog";
+import { RECEIPT_PAYMENT } from "./cash-categories";
 
 type Tx = Prisma.TransactionClient;
 
@@ -74,8 +75,14 @@ async function ownReceipt(tx: Tx | typeof prisma, companyId: string, id: string)
   return r;
 }
 
+export async function lockReceipt(tx: Tx, companyId: string, id: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+  await tx.$queryRaw`SELECT id FROM "Receipt" WHERE id = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+  return ownReceipt(tx, companyId, id);
+}
+
 async function draftReceipt(tx: Tx, companyId: string, id: string) {
-  const r = await ownReceipt(tx, companyId, id);
+  const r = await lockReceipt(tx, companyId, id);
   if (r.status === "POSTED") throw new UserError("Накладная проведена. Сначала отмените проведение.");
   return r;
 }
@@ -92,7 +99,10 @@ export async function createReceipt(companyId: string, input: unknown) {
 export async function updateReceipt(companyId: string, id: string, input: unknown) {
   const data = receiptHeaderSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await draftReceipt(tx, companyId, id);
+    const existing = await draftReceipt(tx, companyId, id);
+    if (existing.supplierId !== data.supplierId && await tx.cashOperation.count({ where: { companyId, receiptId: id } })) {
+      throw new UserError("Поставщика нельзя изменить после оплаты прихода");
+    }
     await checkSupplier(tx, companyId, data.supplierId);
     return tx.receipt.update({ where: { id }, data });
   });
@@ -118,6 +128,66 @@ export async function getReceipt(companyId: string, id: string) {
   // оплаты поставщику — расход денег, поэтому суммы отрицательные
   const paid = -r.payments.reduce((sum, p) => sum + p.amount, 0);
   return { ...r, total, paid, due: total - paid };
+}
+
+export async function addReceiptPayment(companyId: string, id: string, input: unknown) {
+  const d = z.object({
+    cashboxId: z.string().min(1, "Выберите кассу или счёт"),
+    amount: z.number().int().positive("Сумма должна быть больше нуля").max(2147483647),
+    comment: opt,
+  }).parse(input);
+  return prisma.$transaction(async (tx) => {
+    const receipt = await lockReceipt(tx, companyId, id);
+    if (!receipt.supplierId) throw new UserError("Укажите поставщика в приходе перед оплатой");
+    const cashbox = await tx.cashbox.findFirst({ where: { id: d.cashboxId, companyId, hidden: false } });
+    if (!cashbox) throw new UserError("Выбранная касса или счёт недоступны");
+    return tx.cashOperation.create({ data: {
+      companyId, receiptId: id, supplierId: receipt.supplierId, cashboxId: cashbox.id,
+      amount: -d.amount, category: RECEIPT_PAYMENT, comment: d.comment,
+    } });
+  });
+}
+
+const importedLine = receiptLineSchema.omit({ productId: true }).extend({
+  article: z.string().trim(),
+  brand: z.string().trim(),
+  name: z.string().trim().min(1, "В позиции поставщика отсутствует наименование"),
+  qty: z.coerce.number().positive("Количество больше нуля").max(999999999.999)
+    .refine((qty) => qty === Math.round(qty * 1000) / 1000, "Количество должно содержать до трёх знаков после запятой"),
+  cost: z.number().int().min(0).max(2147483647),
+});
+
+/** API поставщиков создают обычный черновик прихода. Движения записываются при проведении. */
+export async function createImportedReceipt(companyId: string, supplierName: string, supplierDoc: string, input: unknown) {
+  const parts = z.array(importedLine).min(1, "Не выбрано ни одной позиции").parse(input);
+  const total = receiptTotal(parts);
+  if (!Number.isSafeInteger(total) || total > 2147483647) throw new UserError("Сумма прихода превышает допустимую");
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+    const number = await nextNumber(tx, companyId, "receipt");
+    const supplier = await tx.supplier.findFirst({
+      where: { companyId, name: { equals: supplierName, mode: "insensitive" } }, orderBy: { id: "asc" },
+    }) ?? await tx.supplier.create({ data: { companyId, name: supplierName } });
+    const lines: { productId: string; qty: number; cost: number; position: number }[] = [];
+    for (const { article, brand, name, qty, cost } of parts) {
+      const match = await tx.product.findFirst({
+        where: {
+          companyId,
+          AND: [
+            article ? { article: { equals: article, mode: "insensitive" } }
+              : { name: { equals: name, mode: "insensitive" }, OR: [{ article: null }, { article: "" }] },
+            brand ? { brand: { equals: brand, mode: "insensitive" } } : { OR: [{ brand: null }, { brand: "" }] },
+          ],
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      const product = match ?? await createProduct(companyId, { article, brand, name, unit: "шт", price: cost }, tx);
+      lines.push({ productId: product.id, qty, cost, position: lines.length });
+    }
+    return tx.receipt.create({
+      data: { companyId, number, supplierId: supplier.id, supplierDoc, total, lines: { create: lines } },
+    });
+  });
 }
 
 export async function addReceiptLine(companyId: string, receiptId: string, input: unknown) {
@@ -159,7 +229,7 @@ export async function postReceipt(companyId: string, id: string) {
 
 export async function unpostReceipt(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const r = await ownReceipt(tx, companyId, id);
+    const r = await lockReceipt(tx, companyId, id);
     if (r.status !== "POSTED") return r;
     await tx.stockMove.deleteMany({ where: { docId: id, kind: "RECEIPT", companyId } });
     return tx.receipt.update({ where: { id }, data: { status: "DRAFT" } });
@@ -180,17 +250,18 @@ export async function averageCosts(db: Tx | typeof prisma, companyId: string, pr
 }
 
 /** Остатки товаров; deficit — только товары с остатком ниже минимального. */
-export async function stockBalances(companyId: string, q?: string, opts: { groupId?: string; deficit?: boolean } = {}) {
+export async function stockBalances(companyId: string, q?: string, opts: { groupId?: string; deficit?: boolean; all?: boolean } = {}) {
   const products = await prisma.product.findMany({
     where: { companyId, ...productFilter(q, opts.groupId), ...(opts.deficit ? { minQty: { not: null } } : {}) },
     include: { group: true },
-    orderBy: { name: "asc" },
-    take: opts.deficit ? undefined : 500,
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    take: opts.deficit || opts.all ? undefined : 500,
   });
   const ids = products.map((p) => p.id);
+  const productIds = ids.length > 500 ? undefined : ids;
   const [sums, costs] = await Promise.all([
-    prisma.stockMove.groupBy({ by: ["productId"], where: { companyId, productId: { in: ids } }, _sum: { qty: true } }),
-    averageCosts(prisma, companyId, ids),
+    prisma.stockMove.groupBy({ by: ["productId"], where: { companyId, ...(productIds ? { productId: { in: productIds } } : {}) }, _sum: { qty: true } }),
+    averageCosts(prisma, companyId, productIds),
   ]);
   const qty = new Map(sums.map((r) => [r.productId, Number(r._sum.qty ?? 0)]));
   const rows = products.map((p) => {

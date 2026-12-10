@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/form";
 import { Allowed } from "@/components/manager-only";
@@ -11,7 +12,6 @@ import { listProducts } from "@/lib/services/catalog";
 import { listClients } from "@/lib/services/clients";
 import { getSale } from "@/lib/services/warehouse";
 import { docStatus, ProductSelect } from "../../product-select";
-import { StockTabs } from "../../tabs";
 import {
   addSaleLineAction,
   addSalePaymentAction,
@@ -42,10 +42,9 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const posted = sale.status === "POSTED";
   const t = sale.totals;
   return (
-    <div className="flex flex-col gap-4">
-      <StockTabs active="sales" />
+    <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`${saleNo(sale.number, sale.numberPrefix, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${saleNo(sale.number, sale.numberPrefix, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/sales"
@@ -184,6 +183,6 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
           </ActionForm>
         </Card>
       </Allowed>
-    </div>
+    </DocumentMessages>
   );
 }

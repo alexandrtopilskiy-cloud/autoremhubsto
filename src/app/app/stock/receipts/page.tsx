@@ -1,3 +1,4 @@
+import { can } from "@/lib/permissions";
 import { ActionForm, Submit } from "@/components/form";
 import { Allowed } from "@/components/manager-only";
 import { Badge, Card, Field, Input, NewPanel, PageTitle, Select, td, th } from "@/components/ui";
@@ -11,7 +12,6 @@ import { getReceipt, listSuppliers } from "@/lib/services/stock";
 import { RECEIPT_FILTERS, RECEIPT_SORTS, searchReceipts } from "@/lib/services/lists";
 import { getCompany } from "@/lib/services/settings";
 import { createReceiptAction } from "../actions";
-import { StockTabs } from "../tabs";
 import { previewSession } from "@/lib/preview";
 import { RosskoImportModal } from "./rossko-import-modal";
 import { EuroavtoImportModal } from "./euroavto-import-modal";
@@ -49,22 +49,25 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
   const s = await requireSession();
   const query = parseListQuery(await searchParams, { sorts: RECEIPT_SORTS, sort: "number", filters: RECEIPT_FILTERS });
   const preview = query.preview;
+  const canCreate = !s.cloudReadOnly && s.perms.flags.costs && can(s.perms, "stock", "CREATE");
   const [list, suppliers] = await Promise.all([
     getCompany(s.companyId).then((c) => searchReceipts(s.companyId, query, c.utcOffset)),
     listSuppliers(s.companyId),
   ]);
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle create="#new" createLabel="Новый приход">Склад</PageTitle>
-      <StockTabs active="receipts" />
+      <PageTitle actions={canCreate && <a href="#new" className="silver-primary rounded-lg px-4 py-2 text-sm font-medium">
+        Новый приход товара
+      </a>}>Приход товара</PageTitle>
       <Allowed perms={s.perms} section="stock" flag="costs">
-        <div className="flex justify-end mb-2">
+        {canCreate && <>
+        <div className="mb-2 flex flex-wrap justify-end gap-2">
           <RosskoImportModal />
           <EuroavtoImportModal />
           <AutoeuroImportModal />
         </div>
         <NewPanel>
-          <Card title="Новый приход">
+          <Card title="Новый приход товара">
             <ActionForm action={createReceiptAction} className="flex flex-wrap items-end gap-3">
               <Field label="Поставщик">
                 <Select name="supplierId" defaultValue="">
@@ -83,6 +86,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
             </ActionForm>
           </Card>
         </NewPanel>
+        </>}
         <PreviewPane
           load={loadPreview}
           selected={preview}

@@ -9,7 +9,6 @@ import { docNo, formatDate, formatQty } from "@/lib/format";
 import { formatRub } from "@/lib/money";
 import { getInventory, listInventories } from "@/lib/services/warehouse";
 import { docStatus } from "../product-select";
-import { StockTabs } from "../tabs";
 import { createInventoryAction } from "../warehouse-actions";
 import { previewSession } from "@/lib/preview";
 
@@ -51,7 +50,6 @@ export default async function InventoriesPage({ searchParams }: { searchParams: 
   return (
     <div className="flex flex-col gap-4">
       <PageTitle create="#new" createLabel="Новая инвентаризация">Склад</PageTitle>
-      <StockTabs active="inventory" />
       <Allowed perms={s.perms} section="stock">
         <NewPanel>
           <Card title="Новая инвентаризация">

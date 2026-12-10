@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import { useDocumentMessages } from "./document-messages";
 import type { FormState } from "@/lib/actions";
 
 /** Форма документа сообщила результат сохранения. */
@@ -17,6 +18,7 @@ export function ActionForm({
   reset = false,
   successMessage,
   doc = false,
+  inlineMessage = false,
 }: {
   id?: string;
   action: Action;
@@ -26,18 +28,30 @@ export function ActionForm({
   successMessage?: string;
   /** форма полей документа: её сохраняют кнопки панели документа (DocToolbar) */
   doc?: boolean;
+  inlineMessage?: boolean;
 }) {
   const [state, formAction] = useActionState(action, undefined);
   const ref = useRef<HTMLFormElement>(null);
+  const setMessage = useDocumentMessages()?.setMessage;
+  const inHeader = !!setMessage && !inlineMessage;
   useEffect(() => {
+    if (state && inHeader) setMessage(state.error ? { text: state.error, error: true }
+      : successMessage ? { text: successMessage, error: false } : undefined);
     if (reset && state?.ok) ref.current?.reset();
     if (doc && state && ref.current) window.dispatchEvent(new CustomEvent(DOC_SAVED_EVENT, { detail: { form: ref.current, ok: !state.error } }));
-  }, [state, reset, doc]);
+  }, [state, reset, doc, inHeader, setMessage, successMessage]);
   return (
-    <form id={id} ref={ref} action={formAction} className={className} {...(doc ? { "data-doc-form": "" } : {})}>
+    <form id={id} ref={ref} action={formAction} className={className} {...(doc ? { "data-doc-form": "" } : {})}
+      onInvalid={inHeader ? (event) => {
+        if (event.defaultPrevented) return;
+        const field = event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+        if (!field.validationMessage) return;
+        event.preventDefault();
+        setMessage({ text: field.validationMessage, error: true });
+      } : undefined}>
       {children}
-      {state?.ok && successMessage && <p role="status" className="text-sm text-green-700">{successMessage}</p>}
-      {state?.error && <p className="w-full text-sm text-red-600">{state.error}</p>}
+      {!inHeader && state?.ok && successMessage && <p role="status" className="text-sm text-green-700">{successMessage}</p>}
+      {!inHeader && state?.error && <p className="w-full text-sm text-red-600">{state.error}</p>}
     </form>
   );
 }

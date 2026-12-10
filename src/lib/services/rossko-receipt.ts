@@ -1,8 +1,9 @@
-import { prisma } from "@/lib/db";
+import { parseRub } from "@/lib/money";
 import { requireSession } from "@/lib/auth";
-import { assertCan } from "@/lib/permissions";
+import { assertCan, assertFlag } from "@/lib/permissions";
 import { RosskoPart } from "./rossko-types";
-import { UserError } from "@/lib/errors";
+import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "@/lib/errors";
+import { createImportedReceipt } from "./stock";
 
 // Выбранная позиция, которую мы передаем с клиента
 export type SelectedRosskoPart = RosskoPart & {
@@ -12,83 +13,12 @@ export type SelectedRosskoPart = RosskoPart & {
 
 export async function createReceiptFromRosskoParts(parts: SelectedRosskoPart[]) {
   const s = await requireSession();
+  if (s.cloudReadOnly) throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
   assertCan(s.perms, "stock", "CREATE");
-
-  if (parts.length === 0) {
-    throw new UserError("Не выбрано ни одной позиции");
-  }
-
-  // 1. Поставщик
-  let supplier = await prisma.supplier.findFirst({
-    where: { companyId: s.companyId, name: "Rossko" },
-  });
-  if (!supplier) {
-    supplier = await prisma.supplier.create({
-      data: { companyId: s.companyId, name: "Rossko" },
-    });
-  }
-
-  // 2. Номер прихода
-  const counter = await prisma.counter.upsert({
-    where: { companyId_key: { companyId: s.companyId, key: "receipt" } },
-    create: { companyId: s.companyId, key: "receipt", value: 1 },
-    update: { value: { increment: 1 } },
-  });
-
-  // 3. Строки
-  const lines = [];
-  let totalSum = 0;
-
-  for (const part of parts) {
-    // Ищем товар по артикулу и бренду
-    let product = await prisma.product.findFirst({
-      where: {
-        companyId: s.companyId,
-        article: part.partnumber,
-        brand: part.brand,
-      },
-    });
-
-    if (!product) {
-      product = await prisma.product.create({
-        data: {
-          companyId: s.companyId,
-          name: part.name,
-          article: part.partnumber,
-          brand: part.brand,
-          price: Math.round(parseFloat(part.price) * 100),
-          unit: "шт",
-        },
-      });
-    }
-
-    const cost = Math.round(parseFloat(part.price) * 100);
-    totalSum += cost * part.count;
-
-    lines.push({
-      productId: product.id,
-      qty: part.count,
-      cost: cost,
-    });
-  }
-
-  // Собираем номера заказов для комментария
-  const orderIds = Array.from(new Set(parts.map(p => p.orderId))).join(", ");
-
-  // 4. Создаем приход
-  const receipt = await prisma.receipt.create({
-    data: {
-      companyId: s.companyId,
-      number: counter.value,
-      status: "DRAFT",
-      supplierId: supplier.id,
-      supplierDoc: `Заказы Rossko: ${orderIds}`,
-      total: totalSum,
-      lines: {
-        create: lines,
-      },
-    },
-  });
-
+  assertFlag(s.perms, "costs");
+  const orderIds = [...new Set(parts.map((part) => part.orderId))].join(", ");
+  const receipt = await createImportedReceipt(s.companyId, "Rossko", `Заказы Rossko: ${orderIds}`, parts.map((part) => ({
+    name: part.name, brand: part.brand ?? "", article: part.partnumber ?? "", qty: part.count, cost: parseRub(part.price),
+  })));
   return receipt.id;
 }

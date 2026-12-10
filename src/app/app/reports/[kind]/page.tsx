@@ -1,3 +1,4 @@
+import { can } from "@/lib/permissions";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card, Field, Input, td, th } from "@/components/ui";
@@ -19,6 +20,7 @@ export default async function ReportPage({
   const { kind } = await params;
   if (!isReportKind(kind)) notFound();
   const s = await requireSession();
+  if (!can(s.perms, "reports")) notFound();
   const def = REPORTS[kind];
   if (def.costs && !s.perms.flags.costs) notFound();
   const company = await getCompany(s.companyId);

@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
@@ -7,6 +8,7 @@ import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
 import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub, lineTotal } from "@/lib/money";
+import { carModelsByMake } from "@/lib/services/car-catalog";
 import { listGroups, listWorkGroups } from "@/lib/services/catalog";
 import { listEmployees } from "@/lib/services/employees";
 import { prisma } from "@/lib/db";
@@ -88,10 +90,13 @@ export default async function OrderPage({
   const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
   const bookingCreatable = linesEditable && can(s.perms, "schedule", "CREATE");
   const appointments = o.appointments.filter(({ stage }) => stage !== "CANCELLED");
-  const [workplaces, odometers, company] = await Promise.all([
+  const canAddVehicle = tab === "info" && !o.vehicleId && linesEditable && can(s.perms, "clients", "EDIT");
+  const [workplaces, odometers, company, carForm] = await Promise.all([
     tab === "info" && (bookingEditable || bookingCreatable) ? listWorkplaces(s.companyId) : [],
     latestVehicleMileages(s.companyId, tab === "info" ? o.client.vehicles.map((v) => v.id) : [], { orderId: o.id, acceptedAt: o.acceptedAt }),
     tab === "info" ? getCompany(s.companyId) : null,
+    canAddVehicle ? Promise.all([carModelsByMake(s.companyId), dicts(s.companyId, ["COLOR"])]).then(([catalog, { COLOR }]) =>
+      ({ clientId: o.clientId, catalog, colors: COLOR })) : undefined,
   ]);
   const offset = company?.utcOffset ?? 0;
   const timeInput = (instant: Date) => `${localDate(instant, offset)}T${localTime(instant, offset)}`;
@@ -110,9 +115,9 @@ export default async function OrderPage({
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
-    <div className="flex flex-col gap-4">
+    <DocumentMessages className="flex flex-col gap-4">
       {sp.created === "1" && <CloseCreatedOrderTab />}
-      <PageTitle tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
+      <PageTitle notice={<DocumentNotice />} tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
         actions={
           <DocToolbar exitHref="/app/orders" editable={linesEditable} post={canPost ? postAction.bind(null, o.id) : undefined}
             postAndClose unpost={canPost && posted ? unpostAction.bind(null, o.id) : undefined} />
@@ -192,7 +197,7 @@ export default async function OrderPage({
               )}
             </dl>
           } vehicle={
-            <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable}
+            <OrderVehicleFields key={`${o.vehicleId}:${o.mileage}`} initialId={o.vehicleId} mileage={o.mileage} disabled={!linesEditable} locked={!!o.vehicleId} creation={carForm}
               vehicles={o.client.vehicles.map(({ id, make, model, year, vin, plate }) => ({
                 id, make, model, year, vin, plate, lastMileage: odometers[id]?.mileage,
               }))} />
@@ -500,6 +505,6 @@ export default async function OrderPage({
 
         </>
       )}
-    </div>
+    </DocumentMessages>
   );
 }

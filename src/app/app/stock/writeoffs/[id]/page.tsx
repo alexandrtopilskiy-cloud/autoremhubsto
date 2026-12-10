@@ -1,3 +1,4 @@
+import { DocumentMessages, DocumentNotice } from "@/components/document-messages";
 import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/form";
 import { Allowed } from "@/components/manager-only";
@@ -9,7 +10,6 @@ import { formatRub } from "@/lib/money";
 import { listProducts } from "@/lib/services/catalog";
 import { getWriteOff } from "@/lib/services/warehouse";
 import { docStatus, ProductSelect } from "../../product-select";
-import { StockTabs } from "../../tabs";
 import {
   addWriteOffLineAction,
   postWriteOffAction,
@@ -35,10 +35,9 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
   const products = await listProducts(s.companyId);
   const posted = w.status === "POSTED";
   return (
-    <div className="flex flex-col gap-4">
-      <StockTabs active="writeoffs" />
+    <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock">
-        <PageTitle tab={`${docNo("СП", w.number, null, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${docNo("СП", w.number, null, s.branchPrefix)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/writeoffs"
@@ -113,6 +112,6 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
           )}
         </Card>
       </Allowed>
-    </div>
+    </DocumentMessages>
   );
 }

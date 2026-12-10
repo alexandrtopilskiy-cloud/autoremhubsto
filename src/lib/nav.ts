@@ -21,14 +21,7 @@ export const MENU: MenuItem[] = [
     label: "Склад",
     icon: "stock",
     children: [
-      { href: "/app/stock", section: "stock", label: "Остатки" },
       { href: "/app/stock/receipts", section: "stock", label: "Приход товара" },
-      { href: "/app/stock/orders", section: "stock", label: "Заказы поставщикам" },
-      { href: "/app/stock/sales", section: "stock", label: "Продажи" },
-      { href: "/app/stock/writeoffs", section: "stock", label: "Списания" },
-      { href: "/app/stock/inventory", section: "stock", label: "Инвентаризация" },
-      { href: "/app/stock/requests", section: "stock", label: "Требования" },
-      { href: "/app/stock/suppliers", section: "stock", label: "Поставщики" },
     ],
   },
   {
@@ -41,7 +34,13 @@ export const MENU: MenuItem[] = [
       { href: "/app/staff/payroll", section: "staff", label: "Зарплата" },
     ],
   },
-  { key: "reports", label: "Отчёты", icon: "reports", href: "/app/reports", section: "reports" },
+  {
+    key: "reports", label: "Отчёты", icon: "reports",
+    children: [
+      { href: "/app/reports", section: "reports", label: "Отчёты" },
+      { href: "/app/reports/stock", section: "stock", label: "Склад" },
+    ],
+  },
   {
     key: "catalog",
     label: "Справочники",
@@ -51,6 +50,7 @@ export const MENU: MenuItem[] = [
       { href: "/app/staff", section: "staff", label: "Сотрудники" },
       { href: "/app/catalog/works", section: "catalog", label: "Работы" },
       { href: "/app/catalog/products", section: "catalog", label: "Товары и материалы" },
+      { href: "/app/stock/suppliers", section: "stock", label: "Поставщики" },
       { href: "/app/catalog/cars", section: "catalog", label: "Автомобили" },
       { href: "/app/catalog/prices", section: "catalog", label: "Категории цен" },
       { href: "/app/catalog/dictionaries", section: "catalog", label: "Общие справочники" },
