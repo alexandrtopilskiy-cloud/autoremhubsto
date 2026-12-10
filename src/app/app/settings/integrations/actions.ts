@@ -9,6 +9,7 @@ import { can } from "@/lib/permissions";
 import { getIntegration, saveIntegration } from "@/lib/services/integrations";
 import { checkRosskoConnection } from "@/lib/services/rossko";
 import { checkEuroavtoConnection } from "@/lib/services/euroavto";
+import { checkAutoeuroConnection } from "@/lib/services/autoeuro";
 
 const PATH = "/app/settings/integrations";
 
@@ -67,5 +68,35 @@ export async function checkEuroavtoConnectionAction() {
     return { error: result.message };
   } catch (error: unknown) {
     return { error: error instanceof Error ? error.message : "Ошибка при проверке подключения" };
+  }
+}
+
+export async function saveAutoeuroSettingsAction(
+  prevState: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const apiKey = formData.get("apiKey") as string;
+
+  if (!apiKey) {
+    return { error: "API-ключ обязателен" };
+  }
+
+  try {
+    await saveIntegration(IntegrationProvider.AUTOEVRO, { apiKey });
+    return { ok: 1 };
+  } catch (e: unknown) {
+    return { error: e instanceof Error ? e.message : "Ошибка при сохранении ключа" };
+  }
+}
+
+export async function checkAutoeuroConnectionAction() {
+  try {
+    const result = await checkAutoeuroConnection();
+    if (result.success) {
+      return { ok: true, message: result.message };
+    }
+    return { error: result.message };
+  } catch (e: unknown) {
+    return { error: e instanceof Error ? e.message : "Ошибка при проверке подключения" };
   }
 }

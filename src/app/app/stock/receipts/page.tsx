@@ -15,6 +15,7 @@ import { StockTabs } from "../tabs";
 import { previewSession } from "@/lib/preview";
 import { RosskoImportModal } from "./rossko-import-modal";
 import { EuroavtoImportModal } from "./euroavto-import-modal";
+import { AutoeuroImportModal } from "./autoeuro-import-modal";
 
 const PATH = "/app/stock/receipts";
 
@@ -60,6 +61,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
         <div className="flex justify-end mb-2">
           <RosskoImportModal />
           <EuroavtoImportModal />
+          <AutoeuroImportModal />
         </div>
         <NewPanel>
           <Card title="Новый приход">

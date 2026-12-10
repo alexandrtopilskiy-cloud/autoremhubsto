@@ -6,9 +6,10 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { IntegrationProvider } from "@prisma/client";
-import { saveRosskoSettingsAction, saveEuroavtoSettingsAction } from "./actions";
+import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSettingsAction } from "./actions";
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
+import { CheckAutoeuroButton } from "./check-autoeuro-button";
 
 export default async function IntegrationsPage() {
   const s = await requireSession();
@@ -24,6 +25,11 @@ export default async function IntegrationsPage() {
   // Получаем настройки ЕвроАвто
   const euroavto = await prisma.integration.findUnique({
     where: { companyId_provider: { companyId: s.companyId, provider: IntegrationProvider.EUROAVTO } },
+    select: { id: true },
+  });
+
+  const autoeuro = await prisma.integration.findUnique({
+    where: { companyId_provider: { companyId: s.companyId, provider: IntegrationProvider.AUTOEVRO } },
     select: { id: true },
   });
 
@@ -84,8 +90,25 @@ export default async function IntegrationsPage() {
             </div>
           </Card>
           
+          {/* Карточка АвтоЕвро */}
           <Card title="АвтоЕвро">
-            <p className="text-sm text-slate-500">Интеграция находится в разработке.</p>
+            <p className="mb-4 text-sm text-slate-600">
+              Интеграция позволяет получать заказы из системы АвтоЕвро (API v2).
+            </p>
+            
+            {editable && <ActionForm action={saveAutoeuroSettingsAction} reset successMessage="API-ключ сохранен"
+              className="flex flex-col gap-3">
+              {autoeuro && <p className="text-sm text-slate-600">Введите новый ключ, чтобы обновить данные.</p>}
+              <Field label="API-ключ">
+                <Input name="apiKey" type="password" autoComplete="off" required={!autoeuro} />
+              </Field>
+              <div><Submit>Сохранить настройки</Submit></div>
+            </ActionForm>}
+            
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {autoeuro && <CheckAutoeuroButton />}
+              {autoeuro && <span className="text-sm text-slate-600">Настройки сохранены</span>}
+            </div>
           </Card>
           
           <Card title="ТехноВектор (Стенд развала-схождения)">
