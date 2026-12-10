@@ -1,3 +1,4 @@
+import { PAYROLL_CATEGORY, RECEIPT_PAYMENT, SALE_PAYMENT } from "../cash-operation-names";
 // Перенос документов из АвтоДилера: заказ-наряды, приходные и расходные накладные, движение денег без привязки.
 // Файл — выгрузка, собранная из АвтоДилера: листы «ЗН», «Работы», «Запчасти», «Оплаты» у заказ-нарядов;
 // «Приходные» или «Расходные», «Позиции», «Оплаты» у накладных. Строки связаны с документом по номеру.
@@ -16,8 +17,6 @@ import { formatRub } from "../money";
 import { normalizeVin } from "../vin";
 import { contactCode, MAX_VEHICLES, nextClientCode, nextNumber, vehicleCode } from "../client-codes";
 import { cleanName } from "./excel-autodealer";
-import { SALE_PAYMENT } from "./warehouse";
-import { PAYROLL_CATEGORY } from "./payroll";
 
 type Tx = Prisma.TransactionClient;
 type Raw = ExcelJS.CellValue;
@@ -35,7 +34,6 @@ export type AdDocsReport = {
   saved: boolean;
 };
 
-export const RECEIPT_PAYMENT = "Оплата поставщикам";
 const CHUNK = 1000;
 
 // ---------- чтение листов ----------

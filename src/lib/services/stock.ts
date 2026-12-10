@@ -4,7 +4,7 @@ import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
 import { createProduct, productFilter } from "./catalog";
-import { RECEIPT_PAYMENT } from "./cash-categories";
+import { RECEIPT_PAYMENT } from "../cash-operation-names";
 
 type Tx = Prisma.TransactionClient;
 

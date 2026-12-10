@@ -1,18 +1,15 @@
+import { PAYROLL_CATEGORY, RECEIPT_PAYMENT, SALE_PAYMENT } from "../cash-operation-names";
 // Статьи доходов и расходов (отчёт ДДС) и счета учёта. Операция хранит статью названием (CashOperation.category),
 // оплаты заказ-нарядов статьи не хранят — их относят к системным статьям «Выручка» и «Возвраты клиентам».
 import { z } from "zod";
 import type { CashCategory } from "@prisma/client";
 import { prisma } from "../db";
 import { isOfflineReadOnlyError, NotFoundError, UserError } from "../errors";
-import { PAYROLL_CATEGORY } from "./payroll";
-import { SALE_PAYMENT } from "./warehouse";
 
 export type SystemKey = "revenue" | "refund" | "suppliers" | "payroll";
 
 /** Перемещение между своими счетами — не доход и не расход, статьёй не считается. */
 export const TRANSFER = "Перемещение";
-/** Так пишет оплаты приходных накладных перенос из АвтоДилера. */
-export const RECEIPT_PAYMENT = "Оплата поставщикам";
 
 /** Названия, под которыми программа сама пишет операции системных статей: после переименования статьи они не меняются. */
 const SYSTEM_ALIASES: Record<string, SystemKey> = {

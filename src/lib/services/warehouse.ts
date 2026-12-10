@@ -1,3 +1,4 @@
+import { SALE_PAYMENT } from "../cash-operation-names";
 import { branchPrefixOf } from "./settings";
 // Складские документы без поставщика: реализация (продажа без ремонта), списание и инвентаризация.
 // Все три при проведении создают движения StockMove с документом в docId и снимаются при отмене проведения.
@@ -90,7 +91,6 @@ export const salePaymentSchema = z.object({
     .refine((v) => v !== 0, "Сумма не может быть нулевой"),
 });
 
-export const SALE_PAYMENT = "Оплата реализаций";
 
 export function saleTotals(sale: {
   lines: { qty: Prisma.Decimal | number; price: number; discount: number; discountSum?: number | null }[];
