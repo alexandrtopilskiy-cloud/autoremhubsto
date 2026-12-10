@@ -13,7 +13,8 @@ describe("главное меню", () => {
     const menu = allowedMenu(perms(["orders", "clients"]), MENU);
     expect(menu.map((m) => m.key)).toEqual(["service", "catalog"]);
     expect(menu[1].children!.map((c) => c.label)).toEqual(["Клиенты"]);
-    expect(menu[0].children!.map((c) => c.href)).toEqual(["/app/orders", "/app/estimates", "/app/recommendations"]);
+    expect(menu[0].label).toBe("СТО");
+    expect(menu[0].children!.map((c) => c.href)).toEqual(["/app/orders", "/app/recommendations"]);
     expect(allowedMenu(perms(["orders"]), MENU_BOTTOM).map((m) => m.key)).toEqual(["help"]);
   });
 

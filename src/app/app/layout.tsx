@@ -3,7 +3,8 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { OFFLINE_READ_ONLY_MESSAGE } from "@/lib/errors";
 import { isLocalRuntime } from "@/lib/local-runtime";
 import { requireSession } from "@/lib/auth";
-import { allowedMenu, MENU, MENU_BOTTOM } from "@/lib/nav";
+import { allowedMenu, MENU, MENU_BOTTOM, WORKSPACE_LINKS } from "@/lib/nav";
+import { can } from "@/lib/permissions";
 import { logoutAction } from "./actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -28,6 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <AppShell
       menu={allowedMenu(s.perms, MENU)}
       bottom={bottom}
+      workspaceLinks={WORKSPACE_LINKS.filter((link) => !link.section || can(s.perms, link.section))}
       user={{ name: s.userName, company: s.companyName, role: s.roleName }}
       logout={logoutAction}
     >

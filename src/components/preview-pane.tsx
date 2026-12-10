@@ -165,7 +165,7 @@ export function PreviewPane({
   }
 
   return (
-    <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:gap-0">
+    <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:gap-1">
       <div className={`min-w-0 flex-1 transition-opacity lg:pr-3 ${busy && !loading ? "opacity-60" : ""}`} aria-busy={busy || undefined}>
         <Selection.Provider value={loadPanel ? { selected: chosen, select } : null}>{list}</Selection.Provider>
       </div>
@@ -190,8 +190,8 @@ export function PreviewPane({
           >
             <span className="h-8 w-0.5 rounded bg-slate-400" />
           </div>
-          <aside aria-label="Панель просмотра" className="w-full overflow-auto rounded-md border border-slate-200 bg-white lg:w-[var(--pw)] lg:rounded-none lg:border-0">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+          <aside aria-label="Панель просмотра" className="w-full overflow-auto silver-card rounded-xl border lg:w-[var(--pw)]">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 silver-panel-heading px-3 py-2 text-sm text-slate-500">
               <span>Просмотр</span>
               <button
                 type="button"

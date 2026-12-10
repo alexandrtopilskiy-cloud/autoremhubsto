@@ -84,7 +84,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const remover = can(s.perms, "orders", "FULL");
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle create="/app/orders/new" createLabel="Новый заказ-наряд">
+      <PageTitle actions={
+        <Link href="/app/orders/new" className="silver-primary rounded-lg px-4 py-2.5 text-sm font-semibold print:hidden">
+          Новый заказ-наряд
+        </Link>
+      }>
         Заказ-наряды
       </PageTitle>
       <PreviewPane
@@ -99,7 +103,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         }
         list={
           <>
-            <LiveForm action={PATH} className="mb-3 grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+            <LiveForm action={PATH} className="mb-3 grid gap-2 silver-card rounded-xl border p-3">
               <input type="hidden" name="sort" value={query.sort} />
               <input type="hidden" name="dir" value={query.dir} />
               <div className="grid gap-2 sm:grid-cols-[minmax(9rem,11rem)_minmax(9rem,11rem)_minmax(0,1fr)]">
@@ -123,9 +127,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 <Link href={PATH} scroll={false} className="px-2 py-1.5 text-sm text-blue-700 hover:underline">Сбросить</Link>
               </div>
             </LiveForm>
-            <div className="overflow-x-auto">
+            <div className="silver-card overflow-x-auto rounded-xl border">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="silver-panel-heading">
                   <tr className="border-b">
                     <SortTh path={PATH} query={query} sort="number">
                       Номер
@@ -151,7 +155,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   {list.rows.map((o) => (
                     <ListRow key={o.id} previewHref={listHref(PATH, query, { preview: o.id })} openHref={`/app/orders/${o.id}`} selected={query.preview === o.id}>
                       <td className={td}>
-                        <span className="text-blue-600">
+                        <span className="font-semibold text-slate-900">
                           {orderNo(o.number, o.numberPrefix, s.branchPrefix)}
                         </span>
                       </td>

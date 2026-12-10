@@ -8,13 +8,11 @@ export type MenuItem = { key: string; label: string; icon: MenuIcon; href?: stri
 export const MENU: MenuItem[] = [
   {
     key: "service",
-    label: "Сервис",
+    label: "СТО",
     icon: "service",
     children: [
       { href: "/app/orders", section: "orders", label: "Заказ-наряды" },
-      { href: "/app/estimates", section: "orders", label: "Калькуляции" },
       { href: "/app/recommendations", section: "orders", label: "Рекомендации" },
-      { href: "/app/documents", section: "documents", label: "Все документы" },
     ],
   },
   { key: "schedule", label: "Запись", icon: "schedule", href: "/app/schedule", section: "schedule" },
@@ -59,6 +57,12 @@ export const MENU: MenuItem[] = [
       { href: "/app/excel", section: "catalog", label: "Загрузка из Excel" },
     ],
   },
+];
+
+/** Маршруты вне меню, которые по-прежнему открываются во вкладках рабочего стола. */
+export const WORKSPACE_LINKS: MenuLink[] = [
+  { href: "/app/estimates", section: "orders", label: "Калькуляции" },
+  { href: "/app/documents", section: "documents", label: "Все документы" },
 ];
 
 /** Нижняя часть меню, как «Управление» в АвтоДилере. */
