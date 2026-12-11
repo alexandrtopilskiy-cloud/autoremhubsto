@@ -10,6 +10,7 @@ const TABS = [
   { key: "recommendations", label: "Рекомендации" },
   { key: "payment", label: "Оплата" },
   { key: "client", label: "Свод по клиенту" },
+  { key: "documents", label: "Документы по авто" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
