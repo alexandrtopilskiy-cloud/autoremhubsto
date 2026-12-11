@@ -40,7 +40,7 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
     {editable && <div className="rounded border p-4 space-y-3">
       <h4 className="font-medium">Подключение оборудования</h4>
-      <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом. Настройки АвтоДилера менять не нужно.</p>
+      <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом.</p>
       <div className="space-y-1 text-sm">
         <p>1. {device ? "Стенд зарегистрирован" : "Регистрация стенда"}</p>
         <p>2. {device?.hasToken ? "Токен агента сформирован" : "Получение токена агента"}</p>
