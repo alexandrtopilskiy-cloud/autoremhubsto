@@ -22,4 +22,4 @@ RUN npm run build && rm -rf .git
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
 # при каждом запуске докатываем новые миграции базы, затем стартуем сайт
-CMD ["sh", "-c", "npx prisma migrate deploy && npm start"]
+CMD ["sh", "-c", "npx prisma migrate deploy && STO_DIAGNOSTIC_WORKER=1 npm start"]
