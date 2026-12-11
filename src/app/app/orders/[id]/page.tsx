@@ -131,7 +131,7 @@ export default async function OrderPage({
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
-      {tab === "info" && (equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} lastSeen={equipment?.device.agentLastSeenAt?.toISOString() ?? null} />}
+
       <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
@@ -299,7 +299,7 @@ export default async function OrderPage({
               <Link href={`/app/orders/${o.id}?tab=recommendations`} className="font-medium underline">Открыть рекомендации</Link>
             </div>
           )}
-          <OrderLineTables key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
+          <OrderLineTables equipment={(equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} lastSeen={equipment?.device.agentLastSeenAt?.toISOString() ?? null} />} key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
             canPrice={s.perms.flags.prices} canDiscount={s.perms.flags.discounts}
             executors={executors.map(({ id, name }) => ({ id, name }))} managers={managers.map(({ id, name }) => ({ id, name }))} workGroups={workGroups.map(({ id, name }) => ({ id, name }))}
             productGroups={productGroups.map(({ id, name }) => ({ id, name }))}
