@@ -5,6 +5,7 @@ import {prisma} from "@/lib/db";
 import {encrypt} from "@/lib/crypto";
 import {isLocalRuntime} from "@/lib/local-runtime";
 import {revalidatePath} from "next/cache";
+import {checkDiagnosticMailbox} from "@/lib/services/diagnostic-mail";
 import type {FormState} from "@/lib/actions";
 
 export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<FormState>{
@@ -33,4 +34,10 @@ export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<F
  }catch{return {error:"Не удалось сохранить настройки. Проверьте пароль и доступность почтового ящика."};}
  revalidatePath("/app/settings/integrations");
  return {ok:1};
+}
+
+export async function checkDiagnosticConnection(_:FormState,_form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
+ return await checkDiagnosticMailbox(s.companyId)?{ok:1}:{error:"Не удалось подключиться к IMAP. Проверьте сервер, логин и пароль приложения."};
 }
