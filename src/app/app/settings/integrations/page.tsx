@@ -10,6 +10,7 @@ import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSetti
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
+import { saveDiagnosticMailbox } from "./diagnostic-actions";
 import { EquipmentCard } from "./equipment-card";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -37,6 +38,7 @@ export default async function IntegrationsPage() {
 
   const local = isLocalRuntime();
   const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true, standCheckedAt: true, standHealth: true } });
+  const mailbox = local ? null : await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId},orderBy:{id:"asc"},select:{host:true,login:true,enabled:true,intervalSeconds:true,lastCheckedAt:true,lastError:true,sources:{where:{parser:"LAUNCH"},select:{subjects:true,senders:true},take:1}}});
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Интеграции</PageTitle>
@@ -115,6 +117,25 @@ export default async function IntegrationsPage() {
             </div>
           </Card>
           
+          <Card title="Диагностическое оборудование">
+            {local ? <p>Настройка доступна в облачном кабинете.</p> : <>
+              <p className="mb-3 text-sm">Получение диагностических PDF из почты по IMAP с TLS (порт 993).</p>
+              <p className="text-sm">Статус: {mailbox?.enabled ? "Включено" : "Отключено"}</p>
+              <p className="text-sm">Последняя проверка: {mailbox?.lastCheckedAt?.toISOString() ?? "Нет данных"}</p>
+              {mailbox?.lastError && <p role="alert" className="text-sm text-red-600">Ошибка получения почты. Проверьте настройки.</p>}
+              {!s.cloudReadOnly && can(s.perms,"settings","FULL") && <ActionForm action={saveDiagnosticMailbox} successMessage="Настройки сохранены" className="mt-3 flex flex-col gap-3">
+                <Field label="IMAP-сервер"><Input name="host" defaultValue={mailbox?.host ?? ""} required /></Field>
+                <Field label="Почтовый ящик"><Input name="login" defaultValue={mailbox?.login ?? ""} required /></Field>
+                <Field label="Пароль приложения"><Input name="password" type="password" autoComplete="new-password" required={!mailbox} /></Field>
+                {mailbox && <p className="text-sm">Оставьте пароль пустым, если он не изменился.</p>}
+                <Field label="Темы писем LAUNCH (по одной на строку)"><textarea className="w-full rounded border p-2" name="subjects" required defaultValue={mailbox?.sources[0]?.subjects.join("\n") ?? "Отчет о диагностике\n.pdf"} /></Field>
+                <Field label="Разрешённые отправители (по одному на строку)"><textarea className="w-full rounded border p-2" name="senders" required defaultValue={mailbox?.sources[0]?.senders.join("\n") ?? "diagnostic_report@verify.cnlaunch.com"} /></Field>
+                <Field label="Интервал проверки, секунд"><Input name="interval" type="number" min={60} max={3600} defaultValue={mailbox?.intervalSeconds ?? 60} required /></Field>
+                <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={mailbox?.enabled ?? false} />Включить получение отчётов</label>
+                <div><Submit>Сохранить настройки</Submit></div>
+              </ActionForm>}
+            </>}
+          </Card>
           <Card title="ТехноВектор (Стенд развала-схождения)">
             {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash), standCheckedAt: equipment.standCheckedAt?.toISOString() ?? null, standHealth: equipment.standHealth } : null} />}
           </Card>
