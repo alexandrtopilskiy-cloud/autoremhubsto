@@ -192,6 +192,7 @@ model Company {
   integrations     Integration[]
   equipmentDevices EquipmentDevice[]
   vehicleDocuments VehicleDocument[]
+  diagnosticInbox DiagnosticInbox[]
 
   @@unique([holdingId, branchPrefix])
 }
@@ -1397,4 +1398,19 @@ model VehicleDocument {
   parserVersion String?
   @@unique([companyId, vehicleId, sha256])
   @@index([companyId, vehicleId, performedAt])
+}
+
+model DiagnosticInbox {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  source String
+  sha256 String
+  pdf Bytes
+  receivedAt DateTime @default(now())
+  status String @default("PENDING")
+  documentId String?
+  errorCode String?
+  @@unique([companyId, sha256])
+  @@index([companyId, status, receivedAt])
 }
