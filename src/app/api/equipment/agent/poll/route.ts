@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       where: { companyId: agent.companyId, deviceId: agent.id, device: { enabled: true },
         status: "SENT", result: { is: null }, commands: { none: { OR: [
           { status: { in: ["PENDING", "LEASED", "NEEDS_REVIEW"] } },
-          { kind: "REPORT", updatedAt: { gt: new Date(now.getTime() - 60000) } },
+          { kind: "REPORT", updatedAt: { gt: new Date(now.getTime() - 15000) } },
         ] } } },
       orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
       select: { id: true },
