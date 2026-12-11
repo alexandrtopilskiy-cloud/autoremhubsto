@@ -35,12 +35,16 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
       } catch { setError("Ошибка подключения"); }
     });
   }
+  const [now, setNow] = useState(0);
+  useEffect(() => { const tick = () => setNow(Date.now()); tick(); const timer = window.setInterval(tick, 5000); return () => window.clearInterval(timer); }, []);
+  const online = !!(now && device?.enabled && device.lastSeen && now - Date.parse(device.lastSeen) < 90000);
+  const ready = !!(online && device?.standHealth === "OK" && device.standCheckedAt && now - Date.parse(device.standCheckedAt) < 120000);
   const style = "rounded border px-3 py-2 text-sm disabled:opacity-50";
   return <div className="flex flex-col gap-3">
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
     {editable && <div className="rounded border p-4 space-y-3">
       <h4 className="font-medium">Подключение оборудования</h4>
-      <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом. Настройки АвтоДилера менять не нужно.</p>
+      <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом.</p>
       <div className="space-y-1 text-sm">
         <p>1. {device ? "Стенд зарегистрирован" : "Регистрация стенда"}</p>
         <p>2. {device?.hasToken ? "Токен агента сформирован" : "Получение токена агента"}</p>
@@ -50,10 +54,15 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
       {!device ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("create")}>Начать подключение ТехноВектора</button>
       : !device.hasToken ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("rotate")}>Получить токен агента</button>
       : !device.enabled ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("enable")}>Включить подключение и перейти к установке</button>
-      : <a className="inline-block rounded bg-blue-600 px-4 py-2 text-white" href="https://github.com/alexandrtopilskiy-cloud/autoremhubsto/releases/download/equipment-agent/AutoRemHub-Equipment-Setup.exe">Скачать установщик для Windows (.exe)</a>}
+      : <a className="inline-block rounded bg-blue-600 px-4 py-2 text-white" href="https://github.com/alexandrtopilskiy-cloud/autoremhubsto/releases/download/equipment-agent/AutoRemHub-Equipment-Setup.exe">Скачать установщик / изменить настройки (.exe)</a>}
       {device?.enabled && device.hasToken && <p className="text-sm">Запустите установщик на компьютере в сети со стендом. Введите IP, порт и оба токена. Затем проверьте диагностику ниже.</p>}
       {pending && <p role="status" className="text-sm">Сохраняем настройки...</p>}
     </div>}
+    <div role="status" className={ready ? "rounded border border-green-600 p-3 text-green-700" : "rounded border p-3 text-amber-700"}>
+      <strong>{ready ? "Оборудование готово к работе" : !device?.enabled ? "Интеграция отключена" : !online ? "Нет связи с агентом" : "Ожидается успешная проверка стенда"}</strong>
+      <p className="text-sm">{ready ? "Можно отправлять заявки из заказ-нарядов." : "Работа с заказ-нарядами не ограничена."}</p>
+      {device?.enabled && !online && <p className="text-sm">Проверьте питание компьютера, сеть и токен агента. Для повторной настройки запустите установщик.</p>}
+    </div>
     <p>Статус: {device ? device.enabled ? "Разрешено подключение" : "Отключено" : "Не настроено"}</p>
     <p className="text-sm">Последняя активность агента: {device?.lastSeen ? new Date(device.lastSeen).toLocaleString("ru-RU") : "Нет данных"}</p>
     {device && <div className="space-y-1 text-sm">
