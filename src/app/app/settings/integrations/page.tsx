@@ -10,7 +10,7 @@ import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSetti
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
-import { saveDiagnosticMailbox } from "./diagnostic-actions";
+import { saveDiagnosticMailbox, checkDiagnosticConnection } from "./diagnostic-actions";
 import { EquipmentCard } from "./equipment-card";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -134,6 +134,7 @@ export default async function IntegrationsPage() {
                 <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={mailbox?.enabled ?? false} />Включить получение отчётов</label>
                 <div><Submit>Сохранить настройки</Submit></div>
               </ActionForm>}
+              {mailbox && !s.cloudReadOnly && can(s.perms,"settings","FULL") && <ActionForm action={checkDiagnosticConnection} successMessage="Подключение к почте успешно"><Submit>Проверить подключение</Submit></ActionForm>}
             </>}
           </Card>
           <Card title="ТехноВектор (Стенд развала-схождения)">
