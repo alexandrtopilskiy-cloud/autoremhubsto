@@ -190,6 +190,7 @@ model Company {
   trash            TrashItem[]
   customDicts      DictKind[]        @default([]) // справочники, которые СТО уже меняла; остальные — стандартные
   integrations     Integration[]
+  equipmentDevices EquipmentDevice[]
 
   @@unique([holdingId, branchPrefix])
 }
@@ -601,7 +602,9 @@ model WorkOrder {
   recommendations Recommendation[] @relation("RecommendationSource")
   partsRequests   PartsRequest[]
   inspection      Inspection?
+  equipmentOrder  EquipmentOrder?
 
+  @@unique([companyId, id])
   @@unique([companyId, numberPrefix, number])
   @@unique([companyId, externalId])
   @@index([companyId, acceptedAt])
@@ -1286,4 +1289,88 @@ model Integration {
 
   @@unique([companyId, provider])
   @@index([companyId])
+}
+
+enum EquipmentOrderStatus {
+  PENDING
+  SENT
+  WITHDRAWN
+  COMPLETED
+  NEEDS_REVIEW
+}
+
+enum EquipmentCommandKind {
+  TEST
+  ADD
+  UPDATE
+  REMOVE
+  REPORT
+}
+
+enum EquipmentCommandStatus {
+  PENDING
+  LEASED
+  SUCCEEDED
+  FAILED
+  NEEDS_REVIEW
+}
+
+model EquipmentDevice {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name String
+  kind String @default("TECHNOVECTOR")
+  enabled Boolean @default(false)
+  createdAt DateTime @default(now())
+  orders EquipmentOrder[]
+  agentTokenHash String? @unique
+  agentLastSeenAt DateTime?
+  standCheckedAt DateTime?
+  standHealth String?
+  @@unique([companyId, id])
+}
+
+model EquipmentOrder {
+  id String @id @default(cuid())
+  companyId String
+  workOrderId String @unique
+  workOrder WorkOrder @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict)
+  deviceId String
+  device EquipmentDevice @relation(fields: [companyId, deviceId], references: [companyId, id], onDelete: Restrict)
+  externalId String @unique @default(uuid()) @db.Uuid
+  payload Json
+  status EquipmentOrderStatus @default(PENDING)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  result EquipmentResult?
+  commands EquipmentCommand[]
+  @@unique([companyId, workOrderId])
+  @@index([companyId, status])
+}
+
+model EquipmentResult {
+  id String @id @default(cuid())
+  equipmentOrderId String @unique
+  equipmentOrder EquipmentOrder @relation(fields: [equipmentOrderId], references: [id], onDelete: Restrict)
+  pdf Bytes
+  sha256 String
+  measurements Json?
+  createdAt DateTime @default(now())
+}
+
+model EquipmentCommand {
+  id String @id @default(cuid())
+  equipmentOrderId String
+  equipmentOrder EquipmentOrder @relation(fields: [equipmentOrderId], references: [id], onDelete: Restrict)
+  kind EquipmentCommandKind
+  status EquipmentCommandStatus @default(PENDING)
+  payload Json?
+  attempts Int @default(0)
+  leaseUntil DateTime?
+  leaseToken String?
+  errorCode String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([equipmentOrderId, status, createdAt])
 }

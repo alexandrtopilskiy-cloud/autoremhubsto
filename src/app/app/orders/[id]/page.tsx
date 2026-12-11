@@ -41,6 +41,8 @@ import { OrderBookingRows } from "../order-booking-rows";
 import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
 import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
+import { EquipmentPanel } from "./equipment-panel";
+import { isLocalRuntime } from "@/lib/local-runtime";
 
 const METHODS = { CASH: "Наличные", CARD: "Карта", BANK_TRANSFER: "Безнал", SBP: "СБП" } as const;
 
@@ -112,6 +114,8 @@ export default async function OrderPage({
   const stockByProduct = new Map(balances.map((balance) => [balance.productId, Number(balance._sum.qty ?? 0)]));
   const t = o.totals;
   const counts = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
+  const equipment = isLocalRuntime() || !can(s.perms,"orders") ? null : await prisma.equipmentOrder.findFirst({where:{companyId:s.companyId,workOrderId:id},select:{status:true,device:{select:{enabled:true}},result:{select:{id:true}},commands:{orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{kind:true,status:true,errorCode:true}}}});
+  const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
@@ -127,6 +131,7 @@ export default async function OrderPage({
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
+      {tab === "info" && (equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} />}
       <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
