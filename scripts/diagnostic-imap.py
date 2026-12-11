@@ -5,10 +5,39 @@ import imaplib
 import json
 import ssl
 import sys
+import re
+import html
+import urllib.parse
+import urllib.request
 from email import policy
 
 MAX_MESSAGE = 36 * 1024 * 1024
 MAX_PDF = 24 * 1024 * 1024
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def launch_pdf(msg):
+    urls = set()
+    for part in msg.walk():
+        if part.get_content_type() not in ("text/plain", "text/html"):
+            continue
+        body = html.unescape(part.get_content())
+        for url in re.findall(r'https://[^\s<>"\']+', body):
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.hostname == "usglfile.dbscar.com" and parsed.netloc.lower() == "usglfile.dbscar.com" and not parsed.fragment:
+                urls.add(url)
+    if len(urls) != 1:
+        return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(urllib.request.Request(next(iter(urls)), headers={"Accept": "application/pdf"}), timeout=20) as response:
+        if response.status != 200:
+            return None
+        data = response.read(MAX_PDF + 1)
+        if len(data) <= MAX_PDF and data.startswith(b"%PDF-"):
+            return base64.b64encode(data).decode("ascii")
+    return None
 
 def main():
     cfg = json.load(sys.stdin)
@@ -49,6 +78,10 @@ def main():
                     payload = part.get_payload(decode=True)
                     if payload and payload.startswith(b"%PDF-") and len(payload) <= MAX_PDF:
                         attachments.append(base64.b64encode(payload).decode("ascii"))
+                if not attachments and matches[0]["parser"] == "LAUNCH" and sender == "diagnostic_report@verify.cnlaunch.com":
+                    pdf = launch_pdf(msg)
+                    if pdf:
+                        attachments.append(pdf)
             print(json.dumps({"uid": int(uid), "uidValidity": validity, "subject": subject, "sender": sender, "source": matches[0]["parser"] if len(matches) == 1 else None, "pdfs": attachments}), flush=True)
 
 if __name__ == "__main__":
