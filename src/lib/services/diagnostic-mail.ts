@@ -40,3 +40,12 @@ export async function pollDiagnosticMailbox(companyId:string,id:string){
   return {status:"FAILED"};
  }
 }
+
+export async function checkDiagnosticMailbox(companyId:string){
+ const mailbox=await prisma.diagnosticMailbox.findFirst({where:{companyId},orderBy:{id:"asc"}});
+ if(!mailbox)return false;
+ const allowed=(process.env.STO_DIAGNOSTIC_IMAP_HOSTS??"").split(",").map(x=>x.trim().toLowerCase());
+ if(!allowed.includes(mailbox.host)||mailbox.port!==993)return false;
+ try{return (await readMail({host:mailbox.host,port:mailbox.port,login:mailbox.login,password:decrypt(mailbox.encryptedPassword),checkOnly:true})).trim()==="OK";}
+ catch{return false;}
+}
