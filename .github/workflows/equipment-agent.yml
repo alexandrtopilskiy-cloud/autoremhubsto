@@ -5,7 +5,7 @@ on:
       - 'equipment-agent/**'
       - '.github/workflows/equipment-agent.yml'
   push:
-    branches: [main, feature/technovector-integration]
+    branches: [main, feature/technovector-integration, feature/equipment-installer]
     paths:
       - 'equipment-agent/**'
       - '.github/workflows/equipment-agent.yml'
@@ -27,6 +27,12 @@ jobs:
       - run: go test -v ./...
       - run: go vet ./...
       - run: go build -trimpath -o AutoRemHub-Equipment.exe .
+      - name: Build graphical installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: AutoRemHub-Equipment-Windows
@@ -34,4 +40,25 @@ jobs:
             equipment-agent/AutoRemHub-Equipment.exe
             equipment-agent/install.ps1
             equipment-agent/configure.ps1
+            equipment-agent/dist/AutoRemHub-Equipment-Setup.exe
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AutoRemHub-Equipment-Windows
+          path: package
+      - name: Publish stable installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view equipment-agent >/dev/null 2>&1; then
+            gh release create equipment-agent --target "$GITHUB_SHA" --title "AutoRemHub Equipment Agent" --notes "Windows equipment installer" --latest=false
+          fi
+          gh release upload equipment-agent package/dist/AutoRemHub-Equipment-Setup.exe --clobber

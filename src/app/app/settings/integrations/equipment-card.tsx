@@ -23,6 +23,13 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
   const style = "rounded border px-3 py-2 text-sm disabled:opacity-50";
   return <div className="flex flex-col gap-3">
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
+    {editable && <div className="rounded border p-3 space-y-2">
+      <h4 className="font-medium">Подключение оборудования</h4>
+      <p className="text-sm">1. Зарегистрируйте стенд, сформируйте токен агента и включите подключение.</p>
+      <p className="text-sm">2. Скачайте и запустите установщик на компьютере, который видит стенд. Разрешите установку Windows.</p>
+      <a className="inline-block rounded bg-blue-600 px-4 py-2 text-white" href="https://github.com/alexandrtopilskiy-cloud/autoremhubsto/releases/download/equipment-agent/AutoRemHub-Equipment-Setup.exe">Скачать установщик для Windows (.exe)</a>
+      <p className="text-sm">3. Введите IP, порт и оба токена в окне установщика. После установки обновите диагностику.</p>
+    </div>}
     <p>Статус: {device ? device.enabled ? "Разрешено подключение" : "Отключено" : "Не настроено"}</p>
     <p className="text-sm">Последняя активность агента: {device?.lastSeen ? new Date(device.lastSeen).toLocaleString("ru-RU") : "Нет данных"}</p>
     {device && <div className="space-y-1 text-sm">
