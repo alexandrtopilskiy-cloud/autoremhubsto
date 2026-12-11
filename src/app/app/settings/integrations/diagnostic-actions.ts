@@ -32,5 +32,5 @@ export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<F
   },{isolationLevel:"Serializable"});
  }catch{return {error:"Не удалось сохранить настройки. Проверьте пароль и доступность почтового ящика."};}
  revalidatePath("/app/settings/integrations");
- return {ok:1,message:"Настройки сохранены"};
+ return {ok:1};
 }
