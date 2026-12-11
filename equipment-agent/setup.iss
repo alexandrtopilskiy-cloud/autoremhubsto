@@ -1,7 +1,7 @@
 [Setup]
 AppId=AutoRemHubEquipment
 AppName=AutoRemHub — подключение оборудования
-AppVersion=1.2
+AppVersion=1.3
 SetupLogging=yes
 DefaultDirName={autopf}\AutoRemHub\EquipmentAgent
 DisableDirPage=yes
@@ -63,7 +63,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    WizardForm.StatusLabel.Caption := 'Настройка и запуск службы Windows...';
+    WizardForm.StatusLabel.Caption := 'Проверка связи и настройка службы Windows...';
     WizardForm.StatusLabel.Update;
     ConfigPath := ExpandConstant('{tmp}\connection.txt');
     SetArrayLength(Lines, 4);
@@ -81,6 +81,12 @@ begin
       ConnectionPage.Values[2] := '';
       ConnectionPage.Values[3] := '';
     end;
+    if Started and (ExitCode = 2) then
+      RaiseException('Сервер отклонил токен агента (401). Проверьте актуальный токен в кабинете.');
+    if Started and (ExitCode = 3) then
+      RaiseException('Не удалось связаться с сервером AutoRemHubSTO.');
+    if Started and (ExitCode = 4) then
+      RaiseException('Не удалось проверить стенд. Проверьте IP, порт и токен стенда.');
     if (not Started) or (ExitCode <> 0) then
       RaiseException('Не удалось установить службу. Журнал: %TEMP%\AutoRemHub-Equipment-install.log');
   end;
