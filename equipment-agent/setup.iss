@@ -1,7 +1,8 @@
 [Setup]
 AppId=AutoRemHubEquipment
 AppName=AutoRemHub — подключение оборудования
-AppVersion=1.0
+AppVersion=1.1
+SetupLogging=yes
 DefaultDirName={autopf}\AutoRemHub\EquipmentAgent
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -18,4 +19,4 @@ Source: "AutoRemHub-Equipment.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "install.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "configure-gui.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{tmp}\configure-gui.ps1"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -STA -ExecutionPolicy Bypass -File ""{tmp}\configure-gui.ps1"""; Flags: runhidden waituntilterminated; StatusMsg: "Ожидается ввод параметров в окне подключения ТехноВектора..."
