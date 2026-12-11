@@ -27,23 +27,32 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
   const [token, setToken] = useState("");
   function act(operation: "create" | "enable" | "disable" | "rotate") {
     if (operation === "rotate" && device?.hasToken && !window.confirm("Заменить токен? Агент потребуется настроить заново.")) return;
-    setError(""); setToken(""); setCopyStatus("");
+    setError(""); if (operation === "rotate" || operation === "disable") { setToken(""); setCopyStatus(""); }
     start(async () => {
       try {
         const result = await configureEquipment(device?.id ?? null, operation);
-        setError(result.error ?? ""); setToken(result.token ?? "");
+        setError(result.error ?? ""); if (result.token) setToken(result.token);
       } catch { setError("Ошибка подключения"); }
     });
   }
   const style = "rounded border px-3 py-2 text-sm disabled:opacity-50";
   return <div className="flex flex-col gap-3">
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
-    {editable && <div className="rounded border p-3 space-y-2">
+    {editable && <div className="rounded border p-4 space-y-3">
       <h4 className="font-medium">Подключение оборудования</h4>
-      <p className="text-sm">1. Зарегистрируйте стенд, сформируйте токен агента и включите подключение.</p>
-      <p className="text-sm">2. Скачайте и запустите установщик на компьютере, который видит стенд. Разрешите установку Windows.</p>
-      {device?.enabled && device.hasToken ? <a className="inline-block rounded bg-blue-600 px-4 py-2 text-white" href="https://github.com/alexandrtopilskiy-cloud/autoremhubsto/releases/download/equipment-agent/AutoRemHub-Equipment-Setup.exe">Скачать установщик для Windows (.exe)</a> : <p className="text-sm">Сначала зарегистрируйте стенд, получите токен и включите подключение.</p>}
-      <p className="text-sm">3. Введите IP, порт и оба токена в окне установщика. После установки обновите диагностику.</p>
+      <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом. Настройки АвтоДилера менять не нужно.</p>
+      <div className="space-y-1 text-sm">
+        <p>1. {device ? "Стенд зарегистрирован" : "Регистрация стенда"}</p>
+        <p>2. {device?.hasToken ? "Токен агента сформирован" : "Получение токена агента"}</p>
+        <p>3. {device?.enabled ? "Подключение разрешено" : "Разрешение подключения"}</p>
+        <p>4. {device?.lastSeen ? "Агент подключался" : "Установка службы Windows"}</p>
+      </div>
+      {!device ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("create")}>Начать подключение ТехноВектора</button>
+      : !device.hasToken ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("rotate")}>Получить токен агента</button>
+      : !device.enabled ? <button className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50" disabled={pending} onClick={() => act("enable")}>Включить подключение и перейти к установке</button>
+      : <a className="inline-block rounded bg-blue-600 px-4 py-2 text-white" href="https://github.com/alexandrtopilskiy-cloud/autoremhubsto/releases/download/equipment-agent/AutoRemHub-Equipment-Setup.exe">Скачать установщик для Windows (.exe)</a>}
+      {device?.enabled && device.hasToken && <p className="text-sm">Запустите установщик на компьютере в сети со стендом. Введите IP, порт и оба токена. Затем проверьте диагностику ниже.</p>}
+      {pending && <p role="status" className="text-sm">Сохраняем настройки...</p>}
     </div>}
     <p>Статус: {device ? device.enabled ? "Разрешено подключение" : "Отключено" : "Не настроено"}</p>
     <p className="text-sm">Последняя активность агента: {device?.lastSeen ? new Date(device.lastSeen).toLocaleString("ru-RU") : "Нет данных"}</p>
@@ -52,14 +61,12 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
       <p>Время проверки: {device.standCheckedAt ? new Date(device.standCheckedAt).toLocaleString("ru-RU") : "—"}</p>
       <button className={style} disabled={refreshing} onClick={() => {setChecked(true); refreshStart(() => router.refresh());}}>{refreshing ? "Обновляем данные..." : "Обновить диагностику"}</button>
       <p role="status" aria-live="polite">{refreshing ? "Получаем последние данные от сервера..." : checkedAt ? "Данные обновлены: " + checkedAt : ""}</p>
-      {device.enabled && !device.lastSeen && <p className="text-amber-700">Агент ещё не подключался. Установите и запустите программу на компьютере стенда. Данные обновляются автоматически каждые 15 секунд.</p>}
+      {device.enabled && !device.lastSeen && <p className="text-amber-700">Агент ещё не подключался. Установите и запустите программу на любом компьютере Windows в сети со стендом. Данные обновляются автоматически каждые 15 секунд.</p>}
       {device.enabled && device.lastSeen && !device.standCheckedAt && <p>Агент подключился. Ожидаем первую проверку стенда.</p>}
     </div>}
-    {editable && <div className="flex flex-wrap gap-2">
-      {!device ? <button className={style} disabled={pending} onClick={() => act("create")}>Зарегистрировать стенд</button> : <>
-        <button className={style} disabled={pending} onClick={() => act("rotate")}>Сформировать токен агента</button>
-        <button className={style} disabled={pending || (!device.enabled && !device.hasToken)} onClick={() => act(device.enabled ? "disable" : "enable")}>{device.enabled ? "Отключить" : "Включить"}</button>
-      </>}
+    {editable && device && <div className="flex flex-wrap gap-2">
+      {device.hasToken && <button className={style} disabled={pending} onClick={() => act("rotate")}>Заменить токен агента</button>}
+      {device.enabled && <button className={style} disabled={pending} onClick={() => act("disable")}>Отключить интеграцию</button>}
     </div>}
     {token && <div className="rounded border p-3"><p>Скопируйте токен сейчас. Повторно он не отображается.</p><input className="w-full border p-2" readOnly value={token} onFocus={e => e.target.select()} /><button className={style} onClick={async () => {try {await navigator.clipboard.writeText(token); setCopyStatus("Токен скопирован");} catch {setCopyStatus("Выделите токен и скопируйте вручную");}}}>Копировать токен</button> <button className={style} onClick={() => {setToken("");setCopyStatus("");}}>Скрыть</button><p role="status">{copyStatus}</p></div>}
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
