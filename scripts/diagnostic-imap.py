@@ -46,6 +46,9 @@ def main():
         status, _ = client.select("INBOX", readonly=True)
         if status != "OK":
             raise RuntimeError("SELECT_FAILED")
+        if cfg.get("checkOnly"):
+            print("OK", flush=True)
+            return
         status, data = client.uid("search", None, "ALL")
         if status != "OK":
             raise RuntimeError("SEARCH_FAILED")
