@@ -41,6 +41,7 @@ import { OrderBookingRows } from "../order-booking-rows";
 import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
 import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
+import { VehicleDocuments } from "./vehicle-documents";
 import { EquipmentPanel } from "./equipment-panel";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -115,6 +116,7 @@ export default async function OrderPage({
   const t = o.totals;
   const counts = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const equipment = isLocalRuntime() || !can(s.perms,"orders") ? null : await prisma.equipmentOrder.findFirst({where:{companyId:s.companyId,workOrderId:id},select:{status:true,device:{select:{enabled:true,agentLastSeenAt:true}},result:{select:{id:true}},commands:{orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{kind:true,status:true,errorCode:true}}}});
+  const vehicleReports = !isLocalRuntime() && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.equipmentResult.findMany({where:{equipmentOrder:{companyId:s.companyId,workOrder:{vehicleId:o.vehicleId}}},select:{id:true,createdAt:true,equipmentOrder:{select:{workOrderId:true}}},orderBy:{createdAt:"desc"}}) : [];
   const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
@@ -340,6 +342,7 @@ export default async function OrderPage({
         </>
       )}
 
+      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:r.createdAt.toISOString(),orderId:r.equipmentOrder.workOrderId}))} hasVehicle={!!o.vehicleId} />}
       {tab === "recommendations" && (o.vehicle ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
