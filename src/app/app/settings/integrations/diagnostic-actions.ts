@@ -1,0 +1,36 @@
+"use server";
+import {requireSession} from "@/lib/auth";
+import {can} from "@/lib/permissions";
+import {prisma} from "@/lib/db";
+import {encrypt} from "@/lib/crypto";
+import {isLocalRuntime} from "@/lib/local-runtime";
+import {revalidatePath} from "next/cache";
+import type {FormState} from "@/lib/actions";
+
+export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
+ const host=String(form.get("host")??"").trim().toLowerCase();
+ const login=String(form.get("login")??"").trim();
+ const password=String(form.get("password")??"");
+ const subjects=String(form.get("subjects")??"").split("\n").map(x=>x.trim()).filter(Boolean);
+ const senders=String(form.get("senders")??"").split("\n").map(x=>x.trim().toLowerCase()).filter(Boolean);
+ const intervalSeconds=Number(form.get("interval")??60);
+ const allowedHosts=(process.env.STO_DIAGNOSTIC_IMAP_HOSTS??"").split(",").map(x=>x.trim().toLowerCase());
+ if(!allowedHosts.includes(host)||!host)return {error:"IMAP-сервер не разрешён администратором"};
+ if(!login||login.length>254||password.length>1024||!subjects.length||!senders.length||subjects.length>20||senders.length>20||!Number.isInteger(intervalSeconds)||intervalSeconds<60||intervalSeconds>3600)return {error:"Проверьте настройки"};
+ try{
+  await prisma.$transaction(async tx=>{
+   const current=await tx.diagnosticMailbox.findFirst({where:{companyId:s.companyId},orderBy:{id:"asc"}});
+   if(!password&&(!current||current.host!==host||current.login!==login))throw new Error("PASSWORD_REQUIRED");
+   const changed=current&&(current.host!==host||current.login!==login);
+   const data={host,login,intervalSeconds,enabled:form.get("enabled")==="on",...(password?{encryptedPassword:encrypt(password)}:{}),...(changed?{afterUid:BigInt(0),uidValidity:null,lastCheckedAt:null,lastError:null}:{})};
+   const mailbox=current?await tx.diagnosticMailbox.update({where:{id:current.id},data}):await tx.diagnosticMailbox.create({data:{...data,companyId:s.companyId,encryptedPassword:encrypt(password)}});
+   const source=await tx.diagnosticMailSource.findFirst({where:{mailboxId:mailbox.id,parser:"LAUNCH"}});
+   if(source)await tx.diagnosticMailSource.update({where:{id:source.id},data:{subjects,senders}});
+   else await tx.diagnosticMailSource.create({data:{mailboxId:mailbox.id,name:"LAUNCH",parser:"LAUNCH",subjects,senders}});
+  },{isolationLevel:"Serializable"});
+ }catch{return {error:"Не удалось сохранить настройки. Проверьте пароль и доступность почтового ящика."};}
+ revalidatePath("/app/settings/integrations");
+ return {ok:1,message:"Настройки сохранены"};
+}
