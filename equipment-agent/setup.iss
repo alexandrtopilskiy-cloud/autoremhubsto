@@ -1,7 +1,7 @@
 [Setup]
 AppId=AutoRemHubEquipment
 AppName=AutoRemHub — подключение оборудования
-AppVersion=1.1
+AppVersion=1.2
 SetupLogging=yes
 DefaultDirName={autopf}\AutoRemHub\EquipmentAgent
 DisableDirPage=yes
@@ -17,6 +17,71 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "AutoRemHub-Equipment.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "install.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "configure-gui.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
-[Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -STA -ExecutionPolicy Bypass -File ""{tmp}\configure-gui.ps1"""; Flags: runhidden waituntilterminated; StatusMsg: "Ожидается ввод параметров в окне подключения ТехноВектора..."
+Source: "configure-unattended.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
+[Code]
+var
+  ConnectionPage: TInputQueryWizardPage;
+
+procedure InitializeWizard;
+begin
+  ConnectionPage := CreateInputQueryPage(wpWelcome,
+    'Подключение ТехноВектора', 'Введите параметры подключения',
+    'Укажите адрес стенда и два токена. Настройки сохраняются на этом компьютере.');
+  ConnectionPage.Add('IP-адрес стенда:', False);
+  ConnectionPage.Add('Порт:', False);
+  ConnectionPage.Add('Токен агента AutoRemHubSTO:', True);
+  ConnectionPage.Add('Токен интеграции ТехноВектора:', True);
+  ConnectionPage.Values[0] := '192.168.1.53';
+  ConnectionPage.Values[1] := '4444';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Port: Integer;
+begin
+  Result := True;
+  if CurPageID = ConnectionPage.ID then
+  begin
+    Port := StrToIntDef(ConnectionPage.Values[1], 0);
+    if (Trim(ConnectionPage.Values[0]) = '') or (Port < 1) or
+       (Port > 65535) or (Length(ConnectionPage.Values[2]) <> 43) or
+       (Trim(ConnectionPage.Values[3]) = '') then
+    begin
+      MsgBox('Проверьте IP, порт и оба токена.', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ConfigPath: String;
+  Lines: TArrayOfString;
+  ExitCode: Integer;
+  Started: Boolean;
+  I: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    WizardForm.StatusLabel.Caption := 'Настройка и запуск службы Windows...';
+    WizardForm.StatusLabel.Update;
+    ConfigPath := ExpandConstant('{tmp}\connection.txt');
+    SetArrayLength(Lines, 4);
+    for I := 0 to 3 do
+      Lines[I] := ConnectionPage.Values[I];
+    if not SaveStringsToUTF8File(ConfigPath, Lines, False) then
+      RaiseException('Не удалось сохранить временные параметры.');
+    try
+      Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+        ExpandConstant('{tmp}\configure-unattended.ps1') + '"',
+        '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+    finally
+      DeleteFile(ConfigPath);
+      ConnectionPage.Values[2] := '';
+      ConnectionPage.Values[3] := '';
+    end;
+    if (not Started) or (ExitCode <> 0) then
+      RaiseException('Не удалось установить службу. Журнал: %TEMP%\AutoRemHub-Equipment-install.log');
+  end;
+end;
