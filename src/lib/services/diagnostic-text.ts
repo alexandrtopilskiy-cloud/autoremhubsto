@@ -4,7 +4,7 @@ export function parseLaunchText(text:string) {
  const time=field("Время испытания");
  const match=time?.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*(AM|PM)?$/i);
  let localDateTime:string|null=null;
- if(match){
+ if(match && (!match[7] || (Number(match[4])>=1 && Number(match[4])<=12))){
   let hour=Number(match[4]);const meridiem=match[7]?.toUpperCase();
   if(meridiem&&hour>=1&&hour<=12)hour=hour%12+(meridiem==="PM"?12:0);
   const candidate=match[1]+"-"+match[2]+"-"+match[3]+"T"+String(hour).padStart(2,"0")+":"+match[5]+":"+match[6];
