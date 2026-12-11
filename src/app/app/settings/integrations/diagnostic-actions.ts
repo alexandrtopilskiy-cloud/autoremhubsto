@@ -6,6 +6,7 @@ import {encrypt} from "@/lib/crypto";
 import {isLocalRuntime} from "@/lib/local-runtime";
 import {revalidatePath} from "next/cache";
 import {checkDiagnosticMailbox} from "@/lib/services/diagnostic-mail";
+import {runDiagnosticCycle} from "@/lib/services/diagnostic-cycle";
 import type {FormState} from "@/lib/actions";
 
 export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<FormState>{
@@ -40,4 +41,17 @@ export async function checkDiagnosticConnection(_:FormState,_form:FormData):Prom
  const s=await requireSession();
  if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
  return await checkDiagnosticMailbox(s.companyId)?{ok:1}:{error:"Не удалось подключиться к IMAP. Проверьте сервер, логин и пароль приложения."};
+}
+
+export async function receiveDiagnosticReports(_:FormState,_form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
+ const mailbox=await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId,enabled:true},select:{id:true}});
+ if(!mailbox)return {error:"Сначала включите получение отчётов"};
+ try{
+  if(!await runDiagnosticCycle(s.companyId))return {error:"Уже выполняется обработка почты. Повторите немного позже."};
+  const result=await prisma.diagnosticMailbox.findFirst({where:{id:mailbox.id,companyId:s.companyId},select:{lastError:true}});
+  revalidatePath("/app/settings/integrations");
+  return result&&!result.lastError?{ok:1}:{error:"Не удалось получить почту. Проверьте настройки."};
+ }catch{return {error:"Ошибка обработки почты"};}
 }
