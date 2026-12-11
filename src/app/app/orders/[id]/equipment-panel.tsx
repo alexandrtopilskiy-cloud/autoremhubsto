@@ -1,34 +1,56 @@
 "use client";
-import {useState,useTransition} from "react";
+import {useEffect,useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {queueAlignment} from "../equipment-actions";
 
-export function EquipmentPanel({id,status,command,editable,enabled,hasReport}:{id:string;status:string|null;command:{kind:string;status:string;errorCode:string|null}|null;editable:boolean;enabled:boolean;hasReport:boolean}){
+type Kind = "ADD"|"UPDATE"|"REMOVE"|"REPORT";
+const progress:Record<string,string>={ADD:"Отправляем заявку",UPDATE:"Передаём изменения",REMOVE:"Отзываем заявку",REPORT:"Проверяем наличие отчёта"};
+export function EquipmentPanel({id,status,command,editable,enabled,hasReport,lastSeen}:{id:string;status:string|null;command:{kind:string;status:string;errorCode:string|null}|null;editable:boolean;enabled:boolean;hasReport:boolean;lastSeen:string|null}){
  const router=useRouter();
  const [pending,start]=useTransition();
+ const [refreshing,refresh]=useTransition();
  const [error,setError]=useState("");
- const busy=command && ["PENDING","LEASED","NEEDS_REVIEW"].includes(command.status);
- const labels:Record<string,string>={PENDING:"Ожидает отправки",SENT:"На стенде",WITHDRAWN:"Отозвана",COMPLETED:"Отчёт получен",NEEDS_REVIEW:"Требуется проверка"};
- function act(kind:"ADD"|"UPDATE"|"REMOVE"|"REPORT"){
-  if(kind==="REMOVE"&&!window.confirm("Отозвать заявку со стенда?"))return;
-  start(async()=>{try{const r=await queueAlignment(id,kind);setError(r.error??"");router.refresh();}catch{setError("Ошибка подключения");}});
+ const [requested,setRequested]=useState<Kind|null>(null);
+ const [now,setNow]=useState(0);
+ const [deadline,setDeadline]=useState(0);
+ const active=!!command&&["PENDING","LEASED"].includes(command.status);
+ const review=command?.status==="NEEDS_REVIEW"||status==="NEEDS_REVIEW";
+ const offline=!!now&&(!lastSeen||now-Date.parse(lastSeen)>90000);
+ const waiting=!!requested&&now<deadline;
+ const busy=pending||active||waiting||review;
+ useEffect(()=>{const tick=()=>setNow(Date.now());tick();const timer=window.setInterval(tick,1000);return()=>window.clearInterval(timer);},[]);
+ useEffect(()=>{if(hasReport||!status||status==="WITHDRAWN"&&!active&&!requested)return;const timer=window.setInterval(()=>refresh(()=>router.refresh()),5000);return()=>window.clearInterval(timer);},[router,status,hasReport,active,requested]);
+ function act(kind:Kind){
+  if(kind==="REMOVE"&&!window.confirm("Отозвать заявку? Заказ-наряд останется без изменений."))return;
+  setError("");setRequested(kind);setDeadline(Date.now()+45000);
+  start(async()=>{try{const r=await queueAlignment(id,kind);if(r.error){setError(r.error);setRequested(null);}router.refresh();}catch{setError("Не удалось отправить запрос. Проверьте связь.");setRequested(null);}});
  }
  const style="rounded border px-3 py-2 text-sm disabled:opacity-50";
+ const cancelUnsent=status==="PENDING"&&command?.kind==="ADD"&&command.status==="PENDING";
+ const reportPending=command?.kind==="REPORT"&&active;
+ const message=hasReport?"Отчёт получен":review?"Требуется проверка результата операции":status==="WITHDRAWN"?"Заявка отозвана":status==="SENT"?"Заявка на стенде — ожидается отчёт":status==="PENDING"?"Заявка ожидает отправки":"Заявка не создана";
  return <section className="rounded border p-3 space-y-2">
   <h3 className="font-medium">Сход-развал · ТехноВектор</h3>
-  <p>Заявка: {status ? labels[status]??status : "Не создана"}</p>
-  {command && <p className="text-sm">Последняя команда: {command.kind} / {command.status} {command.errorCode??""}</p>}
-  {!enabled && <p>Оборудование отключено.</p>}
-  {hasReport && <div className="space-y-2"><p>Отчёт сохранён в базе данных.</p><div className="flex flex-wrap gap-2"><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">Открыть отчёт / печать</a><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}?download=1`}>Скачать PDF</a></div></div>}
+  <p className={hasReport?"font-medium text-green-700":"font-medium"}>{message}</p>
+  {status==="SENT"&&!hasReport&&<p className="text-sm">Мастер выбирает заявку на стенде, выполняет регулировку и нажимает «Завершить работу с клиентом». Отчёт загрузится автоматически.</p>}
+  {!enabled&&<p>Оборудование отключено.</p>}
+  {enabled&&status&&!hasReport&&offline&&<p className="text-amber-700">Нет свежих данных от агента. Ожидающие команды будут обработаны после восстановления связи.</p>}
+  {(pending||active||waiting)&&!hasReport&&<p role="status" className="flex items-center gap-2 text-sm"><span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent"/>{progress[active?command!.kind:requested??""]??"Ожидаем ответ"}… {active&&command?.status==="PENDING"?"В очереди.":"Ожидаем подтверждение."}</p>}
+  {requested&&!waiting&&!pending&&active&&<p role="status">Ответ пока не получен. Команда остаётся в очереди; повторять её не нужно.</p>}
+  {command?.status==="FAILED"&&command.errorCode==="REPORT_NOT_READY"&&!hasReport&&<p role="status">Отчёт пока не сформирован. Проверка продолжится автоматически.</p>}
+  {command?.status==="FAILED"&&!["REPORT_NOT_READY","CANCELLED"].includes(command.errorCode??"")&&<p role="alert" className="text-red-600">Операция не выполнена. Проверьте подключение оборудования.</p>}
+  {command?.status==="SUCCEEDED"&&command.kind==="UPDATE"&&<p role="status">Изменения переданы на стенд.</p>}
+  {hasReport&&<div className="space-y-2"><p>Документ сохранён в заказ-наряде.</p><div className="flex flex-wrap gap-2"><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">Просмотреть / распечатать</a><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}?download=1`}>Скачать PDF</a></div></div>}
   <div className="flex flex-wrap gap-2">
-   {editable&&enabled&&(!status||["PENDING","WITHDRAWN"].includes(status))&&<button className={style} disabled={pending||!!busy} onClick={()=>act("ADD")}>Отправить на стенд</button>}
-   {editable&&enabled&&status==="SENT"&&<>
-    <button className={style} disabled={pending||!!busy} onClick={()=>act("UPDATE")}>Обновить заявку</button>
-    <button className={style} disabled={pending||!!busy} onClick={()=>act("REMOVE")}>Отозвать</button>
-    <button className={style} disabled={pending||!!busy} onClick={()=>act("REPORT")}>Получить отчёт</button>
+   {editable&&enabled&&(!status||["PENDING","WITHDRAWN"].includes(status))&&<button className={style} disabled={busy} onClick={()=>act("ADD")}>Отправить на стенд</button>}
+   {editable&&cancelUnsent&&<button className={style} disabled={pending} onClick={()=>act("REMOVE")}>Отменить отправку</button>}
+   {editable&&enabled&&status==="SENT"&&!hasReport&&<>
+    <button className={style} disabled={busy&&!reportPending||pending||command?.status==="LEASED"} onClick={()=>act("UPDATE")}>Обновить заявку</button>
+    <button className={style} disabled={busy&&!reportPending||pending||command?.status==="LEASED"} onClick={()=>act("REMOVE")}>Отозвать заявку</button>
+    <button className={style} disabled={busy} onClick={()=>act("REPORT")}>Проверить наличие отчёта</button>
    </>}
-   <button className={style} onClick={()=>router.refresh()}>Обновить статус</button>
   </div>
+  {refreshing&&<p className="text-xs text-slate-500">Обновляем данные…</p>}
   {error&&<p role="alert" className="text-red-600">{error}</p>}
  </section>;
 }
