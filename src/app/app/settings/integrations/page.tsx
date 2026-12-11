@@ -39,6 +39,7 @@ export default async function IntegrationsPage() {
   const local = isLocalRuntime();
   const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true, standCheckedAt: true, standHealth: true } });
   const mailbox = local ? null : await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId},orderBy:{id:"asc"},select:{host:true,login:true,enabled:true,intervalSeconds:true,lastCheckedAt:true,lastError:true,sources:{where:{parser:"LAUNCH"},select:{subjects:true,senders:true},take:1}}});
+  const diagnosticInbox = local || !can(s.perms,"settings","FULL") ? [] : await prisma.diagnosticInbox.findMany({where:{companyId:s.companyId},orderBy:{receivedAt:"desc"},take:50,select:{id:true,source:true,receivedAt:true,status:true,errorCode:true,documentId:true}});
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Интеграции</PageTitle>
@@ -138,6 +139,19 @@ export default async function IntegrationsPage() {
               {mailbox?.enabled && !s.cloudReadOnly && can(s.perms,"settings","FULL") && <ActionForm action={receiveDiagnosticReports} successMessage="Проверка почты завершена"><Submit>Получить отчёты сейчас</Submit></ActionForm>}
             </>}
           </Card>
+          {!local && can(s.perms,"settings","FULL") && <div className="md:col-span-2"><Card title="Журнал входящих диагностических отчётов">
+            <p className="mb-3 text-sm text-slate-600">Последние 50 полученных PDF. Документы с ошибками сохраняются для дальнейшей обработки.</p>
+            {!diagnosticInbox.length ? <p className="text-sm">Отчёты ещё не поступали.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+              <thead><tr className="border-b"><th className="p-2">Получен (UTC)</th><th className="p-2">Источник</th><th className="p-2">Статус</th><th className="p-2">Причина</th><th className="p-2">Документ</th></tr></thead>
+              <tbody>{diagnosticInbox.map(entry=><tr key={entry.id} className="border-b">
+                <td className="p-2">{entry.receivedAt.toISOString().slice(0,19).replace("T"," ")}</td>
+                <td className="p-2">{entry.source}</td>
+                <td className="p-2">{entry.status==="STORED"?"Сохранён":entry.status==="PENDING"?"Ожидает обработки":entry.status==="NEEDS_REVIEW"?"Требует проверки":entry.status==="FAILED"?"Ошибка обработки":"Неизвестный статус"}</td>
+                <td className="p-2">{entry.errorCode==="UNMATCHED_VIN"?"Автомобиль не определён":entry.errorCode==="UNSUPPORTED_SOURCE"?"Источник не поддерживается":entry.errorCode==="PROCESSING_FAILED"?"Не удалось обработать PDF":entry.errorCode?"Требуется проверка":"—"}</td>
+                <td className="p-2">{entry.documentId && can(s.perms,"orders","VIEW") ? <a className="text-blue-600 underline" href={`/api/vehicle-documents/${entry.documentId}`} target="_blank" rel="noreferrer">Открыть PDF</a> : "—"}</td>
+              </tr>)}</tbody>
+            </table></div>}
+          </Card></div>}
           <Card title="ТехноВектор (Стенд развала-схождения)">
             {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash), standCheckedAt: equipment.standCheckedAt?.toISOString() ?? null, standHealth: equipment.standHealth } : null} />}
           </Card>
