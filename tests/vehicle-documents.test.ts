@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { prisma } from "@/lib/db";
+import { registerCompany } from "@/lib/services/accounts";
+import { addVehicle, createClient } from "@/lib/services/clients";
+import { enqueueDiagnosticPdf } from "@/lib/services/diagnostic-inbox";
+
+async function fixture() {
+  const a = await registerCompany({
+    companyName: "Test A", name: "Owner A", email: "docs-a@example.com", password: "password1",
+  });
+  const b = await registerCompany({
+    companyName: "Test B", name: "Owner B", email: "docs-b@example.com", password: "password2",
+  });
+  const client = await createClient(a.company.id, { name: "Test client" });
+  const vehicle = await addVehicle(a.company.id, client.id, { make: "Test", model: "Car" });
+  return { a: a.company.id, b: b.company.id, vehicleId: vehicle.id };
+}
+
+describe("vehicle document database constraints", () => {
+  it("rejects cross-organization documents and duplicate vehicle hashes", async () => {
+    const { a, b, vehicleId } = await fixture();
+    const data = {
+      companyId: a, vehicleId, source: "LAUNCH",
+      pdf: Buffer.from("%PDF-synthetic"), sha256: "a".repeat(64),
+    };
+    try {
+      await expect(prisma.vehicleDocument.create({ data: { ...data, companyId: b } }))
+        .rejects.toMatchObject({ code: "P2003" });
+      const document = await prisma.vehicleDocument.create({ data });
+      await expect(prisma.vehicleDocument.create({ data }))
+        .rejects.toMatchObject({ code: "P2002" });
+      expect(await prisma.vehicleDocument.findUnique({ where: { id: document.id } }))
+        .toMatchObject({ companyId: a, vehicleId, parseStatus: "PENDING" });
+    } finally {
+      await prisma.vehicleDocument.deleteMany({ where: { companyId: { in: [a, b] } } });
+    }
+  });
+
+  it("deduplicates incoming PDFs within but not across organizations", async () => {
+    const { a, b } = await fixture();
+    const pdf = Buffer.from("%PDF-synthetic");
+    try {
+      const first = await enqueueDiagnosticPdf(a, "LAUNCH", pdf);
+      const repeated = await enqueueDiagnosticPdf(a, "LAUNCH", pdf);
+      const other = await enqueueDiagnosticPdf(b, "LAUNCH", pdf);
+      expect(repeated.id).toBe(first.id);
+      expect(other.id).not.toBe(first.id);
+      expect(await prisma.diagnosticInbox.count({ where: { companyId: a } })).toBe(1);
+      await expect(enqueueDiagnosticPdf(a, "LAUNCH", Buffer.from("invalid")))
+        .rejects.toThrow("INVALID_PDF");
+    } finally {
+      await prisma.diagnosticInbox.deleteMany({ where: { companyId: { in: [a, b] } } });
+    }
+  });
+});
