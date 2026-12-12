@@ -278,30 +278,13 @@ export async function diagnosticCloseWarning(id:string):Promise<string|null>{
  }catch{return "Не удалось проверить наличие нового отчёта диагностики. Продолжить проведение?";}
 }
 
-export async function addAlignmentReminderWork(orderId:string,_:FormState,fd:FormData){
- return onOrder(orderId,async(companyId,s)=>{
-  const {isLocalRuntime}=await import("@/lib/local-runtime");
-  const {isAlignmentOverdue}=await import("@/lib/services/alignment-reminder");
-  if(isLocalRuntime())throw new UserError("Недоступно в автономном режиме");
-  const requestedId = String(fd.get("refId") ?? "");
-  await prisma.$transaction(async tx=>{
-   await lockEditableOrder(tx,companyId,orderId);
-   const order=await tx.workOrder.findFirst({where:{id:orderId,companyId},select:{vehicleId:true}});
-   if(!order?.vehicleId)throw new UserError("Автомобиль не выбран");
-   const settings = await tx.company.findUnique({
-     where: { id: companyId }, select: { alignmentReminderWorkId: true },
-   });
-   const refId = settings?.alignmentReminderWorkId;
-   if (!refId || refId !== requestedId) throw new UserError("Настройка услуги изменилась. Обновите страницу.");
-   const work = await tx.work.findFirst({ where: { id: refId, companyId }, select: { id: true } });
-   if (!work) throw new UserError("Настроенная работа удалена из справочника");
-   const last=await tx.vehicleDocument.findFirst({where:{companyId,vehicleId:order.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date()},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}});
-   if(!last?.performedAt||!isAlignmentOverdue(last.performedAt,new Date()))throw new UserError("Напоминание больше не актуально");
-   const existing=await tx.workOrderWork.findFirst({where:{orderId,workId:refId},select:{id:true}});
-   if(existing)throw new UserError("Эта работа уже добавлена");
-   await addWorkFromCatalog(companyId,orderId,{refId,discount:s.perms.flags.discounts?undefined:0},tx);
+export async function addAlignmentReminderWork(orderId: string, _: FormState, fd: FormData) {
+  return onOrder(orderId, async (companyId, session) => {
+    const { isLocalRuntime } = await import("@/lib/local-runtime");
+    if (isLocalRuntime()) throw new UserError("Недоступно в автономном режиме");
+    const { addConfiguredAlignmentWork } = await import("@/lib/services/alignment-reminder-work");
+    await addConfiguredAlignmentWork(companyId, orderId, String(fd.get("refId") ?? ""), session.perms.flags.discounts);
   });
- });
 }
 
 export async function confirmAlignmentAdjustment(orderId: string, _: FormState, fd: FormData) {
