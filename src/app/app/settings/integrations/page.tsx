@@ -10,7 +10,7 @@ import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSetti
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
-import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports, retryDiagnosticReport, reparseDiagnosticReport, retryDiagnosticMailAction } from "./diagnostic-actions";
+import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports, retryDiagnosticReport, reparseDiagnosticReport, retryDiagnosticMailAction, saveAlignmentReminderWork } from "./diagnostic-actions";
 import { DiagnosticAttach } from "./diagnostic-attach";
 import { EquipmentCard } from "./equipment-card";
 import { isLocalRuntime } from "@/lib/local-runtime";
@@ -38,6 +38,15 @@ export default async function IntegrationsPage() {
   });
 
   const local = isLocalRuntime();
+  const canConfigureAlignment = !local && !s.cloudReadOnly && can(s.perms, "settings", "FULL");
+  const alignmentSettings = canConfigureAlignment ? await prisma.company.findUnique({
+    where: { id: s.companyId }, select: { alignmentReminderWorkId: true },
+  }) : null;
+  const alignmentCatalog = canConfigureAlignment ? await prisma.work.findMany({
+    where: { companyId: s.companyId },
+    select: { id: true, name: true },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  }) : [];
   const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true, standCheckedAt: true, standHealth: true } });
   const mailbox = local ? null : await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId},orderBy:{id:"asc"},select:{host:true,login:true,enabled:true,intervalSeconds:true,lastCheckedAt:true,lastError:true,sources:{where:{parser:"LAUNCH"},select:{subjects:true,senders:true},take:1}}});
   const mailIssues = local || !can(s.perms,"settings","FULL") ? [] : await prisma.diagnosticMailIssue.findMany({where:{mailbox:{companyId:s.companyId}},orderBy:{createdAt:"desc"},take:50,select:{id:true,uid:true,createdAt:true,errorCode:true}});
@@ -170,6 +179,21 @@ export default async function IntegrationsPage() {
               </tr>)}</tbody>
             </table></div>}
           </Card></div>}
+          {canConfigureAlignment && <Card title="Напоминание о сход-развале">
+            <p className="mb-3 text-sm text-slate-600">
+              Через шесть месяцев после подтверждённой регулировки менеджер сможет добавить выбранную работу в заказ-наряд.
+            </p>
+            <ActionForm action={saveAlignmentReminderWork} successMessage="Настройка сохранена" className="flex flex-col gap-3">
+              <Field label="Работа из справочника">
+                <select name="workId" className="w-full rounded border p-2" defaultValue={alignmentCatalog.some(work => work.id === alignmentSettings?.alignmentReminderWorkId) ? alignmentSettings?.alignmentReminderWorkId ?? "" : ""}>
+                  <option value="">Не выбрана</option>
+                  {alignmentCatalog.map(work => <option key={work.id} value={work.id}>{work.name}</option>)}
+                </select>
+              </Field>
+              {alignmentSettings?.alignmentReminderWorkId && !alignmentCatalog.some(work => work.id === alignmentSettings.alignmentReminderWorkId) && <p className="text-sm text-amber-700">Ранее выбранная работа удалена. Выберите другую услугу.</p>}
+              <div><Submit>Сохранить настройки</Submit></div>
+            </ActionForm>
+          </Card>}
           <Card title="ТехноВектор (Стенд развала-схождения)">
             {local ? <p>Настройка оборудования доступна в облачном кабинете.</p> : <EquipmentCard editable={!s.cloudReadOnly && can(s.perms, "settings", "FULL")} device={equipment ? { id: equipment.id, name: equipment.name, enabled: equipment.enabled, lastSeen: equipment.agentLastSeenAt?.toISOString() ?? null, hasToken: Boolean(equipment.agentTokenHash), standCheckedAt: equipment.standCheckedAt?.toISOString() ?? null, standHealth: equipment.standHealth } : null} />}
           </Card>
