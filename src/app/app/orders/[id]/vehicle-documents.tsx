@@ -1,8 +1,10 @@
 "use client";
-import {useState} from "react";
-type Report={id:string;date:string;source:string;parseStatus:string;actualDate:boolean};
+import { useState } from "react";
+import { ActionForm, Submit } from "@/components/form";
+import { confirmAlignmentAdjustment } from "../actions";
+type Report={id:string;date:string;source:string;parseStatus:string;actualDate:boolean;adjustmentConfirmed:boolean;canConfirm:boolean};
 const label=(source:string)=>source==="TECHNOVECTOR"?"Отчёт сход-развала · ТехноВектор":source==="LAUNCH"?"Компьютерная диагностика · LAUNCH":"Диагностический отчёт";
-export function VehicleDocuments({reports,hasVehicle}:{reports:Report[];hasVehicle:boolean}){
+export function VehicleDocuments({reports,hasVehicle,orderId}:{reports:Report[];hasVehicle:boolean;orderId:string}){
  const [query,setQuery]=useState("");
  const [source,setSource]=useState("");
  const [from,setFrom]=useState("");
@@ -13,7 +15,7 @@ export function VehicleDocuments({reports,hasVehicle}:{reports:Report[];hasVehic
  {!hasVehicle?<p>Выберите автомобиль в заказ-наряде.</p>:<>
  <div className="flex flex-wrap gap-3"><input aria-label="Поиск документов" placeholder="Поиск по названию или дате" className="rounded border p-2" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Тип отчёта" value={source} onChange={e=>setSource(e.target.value)}><option value="">Все типы</option>{Array.from(new Set(reports.map(r=>r.source))).map(s=><option key={s} value={s}>{label(s)}</option>)}</select><label>С <input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>По <input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
  {!filtered.length&&<p>Документы не найдены.</p>}
- {filtered.map(r=><div key={r.id} className="flex flex-wrap items-center gap-3 border-t py-3"><div className="flex-1"><p className="font-medium">{label(r.source)}</p><p className="text-sm">{new Date(r.date).toLocaleString("ru-RU")} · {r.actualDate?"Дата диагностики":"Дата получения"}</p></div><a className="rounded border px-3 py-2" target="_blank" rel="noopener noreferrer" href={`/api/vehicle-documents/${encodeURIComponent(r.id)}`}>Просмотреть / распечатать</a><a className="rounded border px-3 py-2" href={`/api/vehicle-documents/${encodeURIComponent(r.id)}?download=1`}>Скачать PDF</a></div>)}
+ {filtered.map(r=><div key={r.id} className="flex flex-wrap items-center gap-3 border-t py-3"><div className="flex-1"><p className="font-medium">{label(r.source)}</p><p className="text-sm">{new Date(r.date).toLocaleString("ru-RU")} · {r.actualDate?"Дата диагностики":"Дата получения"}</p></div><a className="rounded border px-3 py-2" target="_blank" rel="noopener noreferrer" href={`/api/vehicle-documents/${encodeURIComponent(r.id)}`}>Просмотреть / распечатать</a><a className="rounded border px-3 py-2" href={`/api/vehicle-documents/${encodeURIComponent(r.id)}?download=1`}>Скачать PDF</a>{r.source === "TECHNOVECTOR" && (r.adjustmentConfirmed ? <span className="text-sm font-medium">Регулировка подтверждена</span> : r.canConfirm ? <ActionForm action={confirmAlignmentAdjustment.bind(null, orderId)}><input type="hidden" name="documentId" value={r.id}/><label className="flex items-center gap-2 text-sm"><input type="checkbox" name="confirmed" required/>Регулировка действительно выполнена</label><Submit>Подтвердить регулировку</Submit></ActionForm> : <span className="text-sm">Регулировка не подтверждена</span>)}</div>)}
  </>}
  </section>;
 }
