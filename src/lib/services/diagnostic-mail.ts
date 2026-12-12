@@ -29,11 +29,14 @@ export async function pollDiagnosticMailbox(companyId:string,id:string){
   const output=await readMail({host:mailbox.host,port:mailbox.port,login:mailbox.login,password:decrypt(mailbox.encryptedPassword),afterUid:mailbox.afterUid.toString(),uidValidity:mailbox.uidValidity,sources:mailbox.sources.map(s=>({parser:s.parser,subjects:s.subjects,senders:s.senders}))});
   for(const line of output.split("\n").filter(Boolean)){
    const message=messageSchema.parse(JSON.parse(line));
-   if(message.error)throw new Error("IMAP_MESSAGE_REVIEW");
    if(mailbox.uidValidity&&mailbox.uidValidity!==message.uidValidity)throw new Error("IMAP_UID_CHANGED");
-   if(message.source&&(!message.pdfs||!message.pdfs.length))throw new Error("IMAP_ATTACHMENT_MISSING");
-   if(message.source)for(const encoded of message.pdfs??[])await enqueueDiagnosticPdf(companyId,message.source,Buffer.from(encoded,"base64"));
-   await prisma.diagnosticMailbox.updateMany({where:{id,companyId,enabled:true,afterUid:mailbox.afterUid,uidValidity:mailbox.uidValidity},data:{afterUid:BigInt(message.uid),uidValidity:message.uidValidity,lastCheckedAt:new Date(),lastError:null}});
+   const errorCode=message.error?"IMAP_MESSAGE_REVIEW":message.source&&!message.pdfs?.length?"IMAP_ATTACHMENT_MISSING":null;
+   if(!errorCode&&message.source)for(const encoded of message.pdfs??[])await enqueueDiagnosticPdf(companyId,message.source,Buffer.from(encoded,"base64"));
+   await prisma.$transaction(async tx=>{
+    const advanced=await tx.diagnosticMailbox.updateMany({where:{id,companyId,enabled:true,afterUid:mailbox.afterUid,uidValidity:mailbox.uidValidity},data:{afterUid:BigInt(message.uid),uidValidity:message.uidValidity,lastCheckedAt:new Date(),lastError:null}});
+    if(advanced.count!==1)throw new Error("IMAP_CURSOR_CHANGED");
+    if(errorCode)await tx.diagnosticMailIssue.upsert({where:{mailboxId_uidValidity_uid:{mailboxId:id,uidValidity:message.uidValidity,uid:BigInt(message.uid)}},create:{mailboxId:id,uidValidity:message.uidValidity,uid:BigInt(message.uid),errorCode},update:{errorCode}});
+   });
   }
   await prisma.diagnosticMailbox.updateMany({where:{id,companyId},data:{lastCheckedAt:new Date(),lastError:null}});
   return {status:"OK"};
