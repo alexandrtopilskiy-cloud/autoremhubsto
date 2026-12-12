@@ -86,6 +86,42 @@ class DiagnosticImapTests(unittest.TestCase):
         with patch.object(imap, "launch_pdf", side_effect=OSError("network")):
             self.assertEqual(self.run_mail(pdf=False)["pdfs"], [])
 
+    def test_public_address_filter(self):
+        for address in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "224.0.0.1", "::1", "fc00::1"):
+            with self.subTest(address=address), patch.object(
+                imap.socket, "getaddrinfo", return_value=[(2, 1, 6, "", (address, 443))]
+            ):
+                with self.assertRaisesRegex(ValueError, "NON_PUBLIC_HOST"):
+                    imap.public_addresses("example.com", 443)
+
+    def test_mixed_dns_answers_rejected(self):
+        addresses = [(2, 1, 6, "", (ip, 443)) for ip in ("8.8.8.8", "127.0.0.1")]
+        with patch.object(imap.socket, "getaddrinfo", return_value=addresses):
+            with self.assertRaisesRegex(ValueError, "NON_PUBLIC_HOST"):
+                imap.public_addresses("example.com", 443)
+
+    def test_https_pins_address_and_preserves_tls_hostname(self):
+        address = ("8.8.8.8", 443)
+        context = MagicMock()
+        connection = imap.PublicHTTPSConnection("usglfile.dbscar.com", timeout=20, context=context)
+        with patch.object(imap.socket, "getaddrinfo", return_value=[(2, 1, 6, "", address)]) as dns, \
+                patch.object(imap.socket, "socket") as factory:
+            connection.connect()
+            dns.assert_called_once()
+            factory.return_value.connect.assert_called_once_with(address)
+            context.wrap_socket.assert_called_once_with(
+                factory.return_value, server_hostname="usglfile.dbscar.com"
+            )
+
+    def test_cloud_link_rejects_other_hosts(self):
+        for url in ("https://example.com/report.pdf", "https://usglfile.dbscar.com.evil.example/report.pdf",
+                    "https://usglfile.dbscar.com:444/report.pdf", "https://user@usglfile.dbscar.com/report.pdf"):
+            message = EmailMessage()
+            message.set_content(url)
+            with self.subTest(url=url), patch.object(imap.urllib.request, "build_opener") as opener:
+                self.assertIsNone(imap.launch_pdf(message))
+                opener.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
