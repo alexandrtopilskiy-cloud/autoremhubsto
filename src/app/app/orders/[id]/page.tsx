@@ -359,7 +359,7 @@ export default async function OrderPage({
         </>
       )}
 
-      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:(r.performedAt??r.receivedAt).toISOString(),source:r.source,parseStatus:r.parseStatus,actualDate:!!r.performedAt,rawData:r.source === "TECHNOVECTOR" ? r.rawData : undefined,adjustmentConfirmed:!!(r.rawData && typeof r.rawData === "object" && !Array.isArray(r.rawData) && r.rawData.adjustmentConfirmed === true),canConfirm:!s.cloudReadOnly && can(s.perms,"orders","EDIT") && r.parseStatus === "PARTIAL" && !!r.performedAt && r.performedAt <= new Date(now)})).sort((a,b)=>b.date.localeCompare(a.date))} hasVehicle={!!o.vehicleId} orderId={id} />}
+      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:(r.performedAt??r.receivedAt).toISOString(),source:r.source,parseStatus:r.parseStatus,actualDate:!!r.performedAt,rawData:r.source === "TECHNOVECTOR" || r.source === "LAUNCH" ? r.rawData : undefined,adjustmentConfirmed:!!(r.rawData && typeof r.rawData === "object" && !Array.isArray(r.rawData) && r.rawData.adjustmentConfirmed === true),canConfirm:!s.cloudReadOnly && can(s.perms,"orders","EDIT") && r.parseStatus === "PARTIAL" && !!r.performedAt && r.performedAt <= new Date(now)})).sort((a,b)=>b.date.localeCompare(a.date))} hasVehicle={!!o.vehicleId} orderId={id} />}
       {tab === "recommendations" && (o.vehicle ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
