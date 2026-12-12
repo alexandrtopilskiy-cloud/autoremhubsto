@@ -283,11 +283,18 @@ export async function addAlignmentReminderWork(orderId:string,_:FormState,fd:For
   const {isLocalRuntime}=await import("@/lib/local-runtime");
   const {isAlignmentOverdue}=await import("@/lib/services/alignment-reminder");
   if(isLocalRuntime())throw new UserError("Недоступно в автономном режиме");
-  const refId=String(fd.get("refId")??"");
+  const requestedId = String(fd.get("refId") ?? "");
   await prisma.$transaction(async tx=>{
    await lockEditableOrder(tx,companyId,orderId);
    const order=await tx.workOrder.findFirst({where:{id:orderId,companyId},select:{vehicleId:true}});
    if(!order?.vehicleId)throw new UserError("Автомобиль не выбран");
+   const settings = await tx.company.findUnique({
+     where: { id: companyId }, select: { alignmentReminderWorkId: true },
+   });
+   const refId = settings?.alignmentReminderWorkId;
+   if (!refId || refId !== requestedId) throw new UserError("Настройка услуги изменилась. Обновите страницу.");
+   const work = await tx.work.findFirst({ where: { id: refId, companyId }, select: { id: true } });
+   if (!work) throw new UserError("Настроенная работа удалена из справочника");
    const last=await tx.vehicleDocument.findFirst({where:{companyId,vehicleId:order.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date()},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}});
    if(!last?.performedAt||!isAlignmentOverdue(last.performedAt,new Date()))throw new UserError("Напоминание больше не актуально");
    const existing=await tx.workOrderWork.findFirst({where:{orderId,workId:refId},select:{id:true}});
