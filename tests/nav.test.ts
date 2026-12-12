@@ -28,7 +28,11 @@ describe("главное меню", () => {
     const menu = allowedMenu(perms(["stock", "reports"]));
     expect(menu.find((item) => item.key === "stock")?.children?.map(({ label }) => label)).toEqual(["Приход товара"]);
     expect(menu.find((item) => item.key === "catalog")?.children?.map(({ label }) => label)).toEqual(["Поставщики"]);
-    expect(menu.find((item) => item.key === "reports")?.children?.map(({ label }) => label)).toEqual(["Отчёты", "Склад"]);
+    expect(menu.find((item) => item.key === "reports")?.children?.map(({ label }) => label)).toEqual([
+      "Монитор", "Склад", "Заказ-наряды", "Работы", "Механики", "Менеджеры", "Долги", "Реклама",
+    ]);
+    const visibleWithCosts = allowedMenu({ ...perms(["reports", "stock"]), flags: { ...perms([]).flags, costs: true } });
+    expect(menuLinks(visibleWithCosts).find(({ href }) => href === "/app/reports/stock-at")?.label).toBe("Склад на дату");
     expect(menuLinks(allowedMenu(perms(["stock"]))).some(({ href }) => href === "/app/reports/stock")).toBe(true);
     expect(menuLinks(allowedMenu(perms(["reports"]))).some(({ href }) => href === "/app/reports/stock")).toBe(false);
   });

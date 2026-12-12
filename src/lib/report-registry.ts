@@ -1,4 +1,5 @@
 // Перечень табличных отчётов: страница /app/reports/[kind] и выгрузка в Excel строятся из одного описания.
+import { TABLE_REPORT_MENU, type ReportKind } from "./report-menu";
 import { formatDate, formatQty } from "./format";
 import { formatRub } from "./money";
 import {
@@ -16,8 +17,6 @@ import {
   type ReportTable,
 } from "./services/reports";
 
-export type ReportKind = "orders" | "works" | "executors" | "managers" | "debts" | "stock" | "ads";
-
 /** range — период «с … по», date — на дату, none — на сейчас; costs — отчёт показывает закупочные цены. */
 type Def = {
   label: string;
@@ -27,16 +26,16 @@ type Def = {
 };
 
 export const REPORTS: Record<ReportKind, Def> = {
-  orders: { label: "Заказ-наряды", period: "range", build: async (c, p) => [await orderRegistry(c, p)] },
-  works: { label: "Работы", period: "range", build: async (c, p) => [await worksReport(c, p)] },
-  executors: { label: "Механики", period: "range", build: async (c, p) => [await executorsReport(c, p)] },
-  managers: { label: "Менеджеры", period: "range", build: async (c, p) => [await managersReport(c, p)] },
-  debts: { label: "Долги", period: "none", build: async (c) => Promise.all([clientDebts(c), supplierDebts(c)]) },
-  stock: { label: "Склад на дату", period: "date", costs: true, build: async (c, p) => [await stockAt(c, p.to)] },
-  ads: { label: "Реклама", period: "range", build: async (c, p) => [await adsReport(c, p)] },
+  orders: { ...TABLE_REPORT_MENU.orders, period: "range", build: async (c, p) => [await orderRegistry(c, p)] },
+  works: { ...TABLE_REPORT_MENU.works, period: "range", build: async (c, p) => [await worksReport(c, p)] },
+  executors: { ...TABLE_REPORT_MENU.executors, period: "range", build: async (c, p) => [await executorsReport(c, p)] },
+  managers: { ...TABLE_REPORT_MENU.managers, period: "range", build: async (c, p) => [await managersReport(c, p)] },
+  debts: { ...TABLE_REPORT_MENU.debts, period: "none", build: async (c) => Promise.all([clientDebts(c), supplierDebts(c)]) },
+  "stock-at": { ...TABLE_REPORT_MENU["stock-at"], period: "date", build: async (c, p) => [await stockAt(c, p.to)] },
+  ads: { ...TABLE_REPORT_MENU.ads, period: "range", build: async (c, p) => [await adsReport(c, p)] },
 };
 
-export const isReportKind = (v: string): v is ReportKind => v in REPORTS;
+export const isReportKind = (v: string): v is ReportKind => Object.hasOwn(REPORTS, v);
 
 export function formatCell(v: Cell | undefined, kind: Col["kind"]): string {
   if (v === null || v === undefined || v === "") return "";

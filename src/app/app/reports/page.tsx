@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { can } from "@/lib/permissions";
 import Link from "next/link";
-import { Card, td, th } from "@/components/ui";
+import { Card, PageTitle, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { formatRub } from "@/lib/money";
 import { monitor, type DayFigures } from "@/lib/services/reports";
@@ -38,6 +38,7 @@ export default async function MonitorPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <PageTitle tab="Монитор">Монитор</PageTitle>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {m.cashboxes.map((b) => (
           <Card key={b.id}>
