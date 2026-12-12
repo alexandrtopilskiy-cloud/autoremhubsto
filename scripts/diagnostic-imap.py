@@ -4,6 +4,8 @@ import email.utils
 import imaplib
 import json
 import ssl
+import socket
+import ipaddress
 import sys
 import re
 import html
@@ -13,6 +15,23 @@ from email import policy
 
 MAX_MESSAGE = 36 * 1024 * 1024
 MAX_PDF = 24 * 1024 * 1024
+
+class PublicIMAP(imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout):
+        if self.port != 993 or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", self.host) or "." not in self.host:
+            raise ValueError("INVALID_HOST")
+        addresses = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global or ipaddress.ip_address(a[4][0]).is_multicast for a in addresses):
+            raise ValueError("NON_PUBLIC_HOST")
+        family, kind, proto, _, address = addresses[0]
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -41,7 +60,7 @@ def launch_pdf(msg):
 
 def main():
     cfg = json.load(sys.stdin)
-    with imaplib.IMAP4_SSL(cfg["host"], int(cfg.get("port", 993)), ssl_context=ssl.create_default_context(), timeout=20) as client:
+    with PublicIMAP(cfg["host"], int(cfg.get("port", 993)), ssl_context=ssl.create_default_context(), timeout=20) as client:
         client.login(cfg["login"], cfg["password"])
         status, _ = client.select("INBOX", readonly=True)
         if status != "OK":
