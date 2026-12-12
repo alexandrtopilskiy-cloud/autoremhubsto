@@ -260,3 +260,20 @@ export async function updateDamageAction(orderId: string, index: number, input: 
 export async function removeDamageAction(orderId: string, index: number) {
   return onOrder(orderId, (c) => removeDamage(c, orderId, index));
 }
+
+export async function diagnosticCloseWarning(id:string):Promise<string|null>{
+ const {requireSession}=await import("@/lib/auth");
+ const {can}=await import("@/lib/permissions");
+ const {isLocalRuntime}=await import("@/lib/local-runtime");
+ const {prisma}=await import("@/lib/db");
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"orders","FULL"))return null;
+ try{
+  const mailbox=await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId,enabled:true,sources:{some:{enabled:true}}},select:{id:true}});
+  if(!mailbox)return null;
+  const order=await prisma.workOrder.findFirst({where:{id,companyId:s.companyId},select:{vehicleId:true,acceptedAt:true,status:true}});
+  if(!order||order.status==="POSTED")return null;
+  const report=order.vehicleId?await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:order.vehicleId,source:{not:"TECHNOVECTOR"},performedAt:{gte:order.acceptedAt,lte:new Date()},OR:[{workOrderId:id},{workOrderId:null}]},select:{id:true}}):null;
+  return report?null:"Для текущего заказ-наряда нет подтверждённого нового отчёта диагностики. Продолжить проведение без отчёта?";
+ }catch{return "Не удалось проверить наличие нового отчёта диагностики. Продолжить проведение?";}
+}
