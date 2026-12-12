@@ -193,3 +193,30 @@ it("adds only the configured overdue alignment work at its current catalog price
     await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
   }
 });
+
+it("preserves cloud PDF history when applying offline vehicle edits", async () => {
+  const { applyReplica } = await import("@/lib/services/desktop-merge");
+  const { replicaDigest } = await import("@/lib/services/offline-replica");
+  const { a, vehicleId } = await fixture();
+  const before = await prisma.$transaction(tx => readReplica(tx, a));
+  const document = await prisma.vehicleDocument.create({
+    data: {
+      companyId: a, vehicleId, source: "TECHNOVECTOR",
+      pdf: Buffer.from("%PDF-synthetic"), sha256: "f".repeat(64),
+      rawData: { adjustmentConfirmed: true },
+    },
+  });
+  try {
+    const target = structuredClone(before);
+    const vehicles = target.tables.find(table => table.table === "Vehicle")!;
+    vehicles.rows = vehicles.rows.map(row => row.replace('"model": "Car"', '"model": "Updated car"'));
+    expect(vehicles.rows.some(row => JSON.parse(row).model === "Updated car")).toBe(true);
+    target.digest = replicaDigest(a, target.tables);
+    const result = await prisma.$transaction(tx => applyReplica(tx, before, target, false));
+    expect(result.digest).toBe(target.digest);
+    expect(await prisma.vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).toMatchObject({ model: "Updated car" });
+    expect(await prisma.vehicleDocument.findUniqueOrThrow({ where: { id: document.id } })).toEqual(document);
+  } finally {
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
+});
