@@ -37,6 +37,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Test diagnostic IMAP processor
+        run: python3 -m unittest discover -s scripts -p test_diagnostic_imap.py
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
