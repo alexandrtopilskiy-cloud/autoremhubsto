@@ -117,3 +117,40 @@ it("backfills historical equipment reports without duplicating or removing origi
     await prisma.equipmentDevice.delete({ where: { id: device.id } });
   }
 });
+
+it("includes only explicitly confirmed alignment reports and excludes revoked reports", async () => {
+  const { setAlignmentConfirmation } = await import("@/lib/services/alignment-confirmation");
+  const { a, b, vehicleId, clientId } = await fixture();
+  const order = await createOrder(a, { clientId, vehicleId });
+  const document = await prisma.vehicleDocument.create({
+    data: {
+      companyId: a, vehicleId, source: "TECHNOVECTOR",
+      pdf: Buffer.from("%PDF-synthetic"), sha256: "d".repeat(64),
+      performedAt: new Date("2025-04-15T14:01:00Z"), parseStatus: "PARTIAL",
+      rawData: { measurements: [{ initial: -62, final: -61 }], adjustmentConfirmed: false },
+    },
+  });
+  const confirmedCount = () => prisma.vehicleDocument.count({
+    where: { companyId: a, vehicleId, source: "TECHNOVECTOR",
+      rawData: { path: ["adjustmentConfirmed"], equals: true } },
+  });
+  try {
+    expect(await confirmedCount()).toBe(0);
+    await expect(setAlignmentConfirmation(b, order.id, document.id, "test-user", false)).rejects.toThrow();
+    expect(await confirmedCount()).toBe(0);
+    await setAlignmentConfirmation(a, order.id, document.id, "test-user", false);
+    expect(await confirmedCount()).toBe(1);
+    expect(await prisma.vehicleDocument.findUnique({ where: { id: document.id } })).toMatchObject({
+      rawData: { adjustmentConfirmed: true, adjustmentConfirmedBy: "test-user",
+        measurements: [{ initial: -62, final: -61 }] },
+    });
+    await setAlignmentConfirmation(a, order.id, document.id, "test-user", true);
+    expect(await confirmedCount()).toBe(0);
+    expect(await prisma.vehicleDocument.findUnique({ where: { id: document.id } })).toMatchObject({
+      rawData: { adjustmentConfirmed: false, adjustmentRevokedBy: "test-user",
+        measurements: [{ initial: -62, final: -61 }] },
+    });
+  } finally {
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
+});
