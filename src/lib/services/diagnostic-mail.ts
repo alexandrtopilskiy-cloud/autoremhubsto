@@ -54,3 +54,42 @@ export async function checkDiagnosticMailbox(companyId:string){
  try{return (await readMail({host:mailbox.host,port:mailbox.port,login:mailbox.login,password:decrypt(mailbox.encryptedPassword),checkOnly:true})).trim()==="OK";}
  catch{return false;}
 }
+
+export async function retryDiagnosticMailIssue(companyId: string, issueId: string): Promise<boolean> {
+  const issue = await prisma.diagnosticMailIssue.findFirst({
+    where: { id: issueId, mailbox: { companyId, enabled: true } },
+    include: { mailbox: { include: { sources: { where: { enabled: true } } } } },
+  });
+  if (!issue) return false;
+
+  const mailbox = issue.mailbox;
+  const allowed = (process.env.STO_DIAGNOSTIC_IMAP_HOSTS ?? "")
+    .split(",").map(host => host.trim().toLowerCase()).filter(Boolean);
+  if (mailbox.port !== 993 || (allowed.length && !allowed.includes(mailbox.host))) return false;
+  if (mailbox.uidValidity !== issue.uidValidity) return false;
+
+  try {
+    const output = await readMail({
+      host: mailbox.host,
+      port: mailbox.port,
+      login: mailbox.login,
+      password: decrypt(mailbox.encryptedPassword),
+      uidValidity: issue.uidValidity,
+      retryUid: issue.uid.toString(),
+      sources: mailbox.sources.map(({ parser, subjects, senders }) => ({ parser, subjects, senders })),
+    });
+    const message = messageSchema.parse(JSON.parse(output.trim()));
+    if (message.uidValidity !== issue.uidValidity || BigInt(message.uid) !== issue.uid ||
+        message.error || !message.source || !message.pdfs?.length) return false;
+
+    for (const encoded of message.pdfs) {
+      await enqueueDiagnosticPdf(companyId, message.source, Buffer.from(encoded, "base64"));
+    }
+    await prisma.diagnosticMailIssue.deleteMany({
+      where: { id: issue.id, mailbox: { companyId, uidValidity: issue.uidValidity } },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
