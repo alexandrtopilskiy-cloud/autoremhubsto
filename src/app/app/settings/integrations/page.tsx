@@ -10,7 +10,7 @@ import { saveRosskoSettingsAction, saveEuroavtoSettingsAction, saveAutoeuroSetti
 import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
-import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports, retryDiagnosticReport, reparseDiagnosticReport } from "./diagnostic-actions";
+import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports, retryDiagnosticReport, reparseDiagnosticReport, retryDiagnosticMailAction } from "./diagnostic-actions";
 import { DiagnosticAttach } from "./diagnostic-attach";
 import { EquipmentCard } from "./equipment-card";
 import { isLocalRuntime } from "@/lib/local-runtime";
@@ -144,8 +144,17 @@ export default async function IntegrationsPage() {
           {!local && can(s.perms,"settings","FULL") && <div className="md:col-span-2"><Card title="Журнал ошибок получения почты">
             <p className="mb-2 text-sm text-slate-500">Последние 50 зарегистрированных ошибок отдельных писем. Получение последующих писем продолжается.</p>
             {!mailIssues.length ? <p className="text-sm">Ошибок отдельных писем не зарегистрировано.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
-              <thead><tr><th>Дата (UTC)</th><th>Номер письма IMAP</th><th>Причина</th></tr></thead>
-              <tbody>{mailIssues.map(issue=><tr key={issue.id} className="border-b"><td className="py-2">{issue.createdAt.toISOString()}</td><td>{issue.uid.toString()}</td><td>{issue.errorCode==="IMAP_ATTACHMENT_MISSING"?"PDF не получен: проверьте вложение или ссылку":issue.errorCode==="IMAP_MESSAGE_REVIEW"?"Письмо требует проверки (например, превышен размер)":issue.errorCode}</td></tr>)}</tbody>
+              <thead><tr><th>Дата (UTC)</th><th>Номер письма IMAP</th><th>Причина</th><th>Действия</th></tr></thead>
+              <tbody>{mailIssues.map(issue=><tr key={issue.id} className="border-b"><td className="py-2">{issue.createdAt.toISOString()}</td><td>{issue.uid.toString()}</td><td>{issue.errorCode==="IMAP_ATTACHMENT_MISSING"?"PDF не получен: проверьте вложение или ссылку":issue.errorCode==="IMAP_MESSAGE_REVIEW"?"Письмо требует проверки (например, превышен размер)":issue.errorCode}</td>
+                <td>
+                  {!s.cloudReadOnly && mailbox?.enabled && (
+                    <ActionForm action={retryDiagnosticMailAction} successMessage="PDF получен и поставлен в очередь обработки">
+                      <input type="hidden" name="issueId" value={issue.id} />
+                      <Submit>Повторить</Submit>
+                    </ActionForm>
+                  )}
+                </td>
+              </tr>)}</tbody>
             </table></div>}
           </Card></div>}
           {!local && can(s.perms,"settings","FULL") && <div className="md:col-span-2"><Card title="Журнал входящих диагностических отчётов">
