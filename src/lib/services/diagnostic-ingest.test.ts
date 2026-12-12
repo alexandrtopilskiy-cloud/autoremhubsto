@@ -11,9 +11,20 @@ const { tx, extract } = vi.hoisted(() => ({
   extract: vi.fn(),
 }));
 
-vi.mock("@/lib/db", () => ({
-  prisma: { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) },
-}));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/db")>();
+  return {
+    ...actual,
+    prisma: {
+      company: actual.prisma.company,
+      user: actual.prisma.user,
+      $transaction: (operation: unknown) => {
+        if (typeof operation === "function") return operation(tx);
+        return actual.prisma.$transaction(operation as Parameters<typeof actual.prisma.$transaction>[0] & []);
+      },
+    },
+  };
+});
 vi.mock("./pdf-text", () => ({ extractPdfText: extract }));
 
 const pdf = Buffer.from("%PDF-synthetic");
