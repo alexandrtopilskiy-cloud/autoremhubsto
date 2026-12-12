@@ -194,6 +194,7 @@ model Company {
   vehicleDocuments VehicleDocument[]
   diagnosticInbox DiagnosticInbox[]
   diagnosticMailboxes DiagnosticMailbox[]
+  alignmentReminderWorkId String?
 
   @@unique([holdingId, branchPrefix])
 }
