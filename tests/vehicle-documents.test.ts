@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
+import { readFileSync } from "node:fs";
+import { createOrder } from "@/lib/services/orders";
 import { addVehicle, createClient } from "@/lib/services/clients";
 import { enqueueDiagnosticPdf } from "@/lib/services/diagnostic-inbox";
 import { readReplica } from "@/lib/services/offline-replica";
@@ -14,7 +16,7 @@ async function fixture() {
   });
   const client = await createClient(a.company.id, { name: "Test client" });
   const vehicle = await addVehicle(a.company.id, client.id, { make: "Test", model: "Car" });
-  return { a: a.company.id, b: b.company.id, vehicleId: vehicle.id };
+  return { a: a.company.id, b: b.company.id, vehicleId: vehicle.id, clientId: client.id };
 }
 
 describe("vehicle document database constraints", () => {
@@ -77,5 +79,41 @@ it("keeps cloud diagnostic documents outside the existing offline replica contra
   } finally {
     await prisma.diagnosticInbox.deleteMany({ where: { companyId: a } });
     await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
+});
+
+it("backfills historical equipment reports without duplicating or removing originals", async () => {
+  const { a, vehicleId, clientId } = await fixture();
+  const order = await createOrder(a, { clientId, vehicleId });
+  const device = await prisma.equipmentDevice.create({ data: { companyId: a, name: "Test stand" } });
+  const equipmentOrder = await prisma.equipmentOrder.create({
+    data: { companyId: a, workOrderId: order.id, deviceId: device.id, payload: {} },
+  });
+  const pdf = Buffer.from("%PDF-historical");
+  const result = await prisma.equipmentResult.create({
+    data: { equipmentOrderId: equipmentOrder.id, pdf, sha256: "c".repeat(64) },
+  });
+  try {
+    const migration = readFileSync(
+      "prisma/migrations/20261211160000_vehicle_documents/migration.sql", "utf8",
+    );
+    const backfill = migration.slice(migration.indexOf('INSERT INTO "VehicleDocument"'));
+    expect(backfill).toContain("ON CONFLICT DO NOTHING");
+    await prisma.$executeRawUnsafe(backfill);
+    await prisma.$executeRawUnsafe(backfill);
+    const documents = await prisma.vehicleDocument.findMany({ where: { companyId: a } });
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toMatchObject({
+      companyId: a, vehicleId, workOrderId: order.id, equipmentResultId: result.id,
+      source: "TECHNOVECTOR", receivedAt: result.createdAt, performedAt: null,
+      sha256: result.sha256, parseStatus: "PENDING",
+    });
+    expect(Buffer.from(documents[0].pdf)).toEqual(pdf);
+    expect(await prisma.equipmentResult.findUnique({ where: { id: result.id } })).not.toBeNull();
+  } finally {
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+    await prisma.equipmentResult.delete({ where: { id: result.id } });
+    await prisma.equipmentOrder.delete({ where: { id: equipmentOrder.id } });
+    await prisma.equipmentDevice.delete({ where: { id: device.id } });
   }
 });
