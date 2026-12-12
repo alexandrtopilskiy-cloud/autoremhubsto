@@ -5,7 +5,7 @@ import {prisma} from "@/lib/db";
 import {encrypt} from "@/lib/crypto";
 import {isLocalRuntime} from "@/lib/local-runtime";
 import {revalidatePath} from "next/cache";
-import {checkDiagnosticMailbox} from "@/lib/services/diagnostic-mail";
+import { checkDiagnosticMailbox, retryDiagnosticMailIssue } from "@/lib/services/diagnostic-mail";
 import {runDiagnosticCycle} from "@/lib/services/diagnostic-cycle";
 import {extractPdfText} from "@/lib/services/pdf-text";
 import {parseLaunchText} from "@/lib/services/diagnostic-text";
@@ -117,4 +117,28 @@ export async function reparseDiagnosticReport(_:FormState,form:FormData):Promise
   revalidatePath("/app/settings/integrations");
   return {ok:1};
  }catch{return {error:"Не удалось повторно разобрать PDF. Исходный документ сохранён."};}
+}
+
+export async function retryDiagnosticMailAction(_: FormState, form: FormData): Promise<FormState> {
+  const session = await requireSession();
+  if (isLocalRuntime() || session.cloudReadOnly || !can(session.perms, "settings", "FULL")) {
+    return { error: "Недостаточно прав" };
+  }
+
+  const issueId = String(form.get("issueId") ?? "").trim();
+  if (!issueId || issueId.length > 128) {
+    return { error: "Некорректный идентификатор письма" };
+  }
+
+  try {
+    const received = await retryDiagnosticMailIssue(session.companyId, issueId);
+    if (!received) {
+      return { error: "Не удалось получить PDF повторно. Проверьте исходное письмо и настройки почты." };
+    }
+
+    revalidatePath("/app/settings/integrations");
+    return { ok: 1 };
+  } catch {
+    return { error: "Не удалось повторно обработать письмо" };
+  }
 }
