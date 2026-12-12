@@ -260,3 +260,39 @@ export async function updateDamageAction(orderId: string, index: number, input: 
 export async function removeDamageAction(orderId: string, index: number) {
   return onOrder(orderId, (c) => removeDamage(c, orderId, index));
 }
+
+export async function diagnosticCloseWarning(id:string):Promise<string|null>{
+ const {requireSession}=await import("@/lib/auth");
+ const {can}=await import("@/lib/permissions");
+ const {isLocalRuntime}=await import("@/lib/local-runtime");
+ const {prisma}=await import("@/lib/db");
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"orders","FULL"))return null;
+ try{
+  const mailbox=await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId,enabled:true,sources:{some:{enabled:true}}},select:{id:true}});
+  if(!mailbox)return null;
+  const order=await prisma.workOrder.findFirst({where:{id,companyId:s.companyId},select:{vehicleId:true,acceptedAt:true,status:true}});
+  if(!order||order.status==="POSTED")return null;
+  const report=order.vehicleId?await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:order.vehicleId,source:{not:"TECHNOVECTOR"},performedAt:{gte:order.acceptedAt,lte:new Date()},OR:[{workOrderId:id},{workOrderId:null}]},select:{id:true}}):null;
+  return report?null:"Для текущего заказ-наряда нет подтверждённого нового отчёта диагностики. Продолжить проведение без отчёта?";
+ }catch{return "Не удалось проверить наличие нового отчёта диагностики. Продолжить проведение?";}
+}
+
+export async function addAlignmentReminderWork(orderId:string,_:FormState,fd:FormData){
+ return onOrder(orderId,async(companyId,s)=>{
+  const {isLocalRuntime}=await import("@/lib/local-runtime");
+  const {isAlignmentOverdue}=await import("@/lib/services/alignment-reminder");
+  if(isLocalRuntime())throw new UserError("Недоступно в автономном режиме");
+  const refId=String(fd.get("refId")??"");
+  await prisma.$transaction(async tx=>{
+   await lockEditableOrder(tx,companyId,orderId);
+   const order=await tx.workOrder.findFirst({where:{id:orderId,companyId},select:{vehicleId:true}});
+   if(!order?.vehicleId)throw new UserError("Автомобиль не выбран");
+   const last=await tx.vehicleDocument.findFirst({where:{companyId,vehicleId:order.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date()},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}});
+   if(!last?.performedAt||!isAlignmentOverdue(last.performedAt,new Date()))throw new UserError("Напоминание больше не актуально");
+   const existing=await tx.workOrderWork.findFirst({where:{orderId,workId:refId},select:{id:true}});
+   if(existing)throw new UserError("Эта работа уже добавлена");
+   await addWorkFromCatalog(companyId,orderId,{refId,discount:s.perms.flags.discounts?undefined:0},tx);
+  });
+ });
+}

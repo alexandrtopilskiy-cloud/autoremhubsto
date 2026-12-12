@@ -191,6 +191,9 @@ model Company {
   customDicts      DictKind[]        @default([]) // справочники, которые СТО уже меняла; остальные — стандартные
   integrations     Integration[]
   equipmentDevices EquipmentDevice[]
+  vehicleDocuments VehicleDocument[]
+  diagnosticInbox DiagnosticInbox[]
+  diagnosticMailboxes DiagnosticMailbox[]
 
   @@unique([holdingId, branchPrefix])
 }
@@ -420,6 +423,8 @@ model Vehicle {
   estimates       Estimate[]
   recommendations Recommendation[]
   recommendationDocument RecommendationDocument?
+  documents VehicleDocument[]
+  @@unique([companyId, id])
 
   @@index([companyId, plate])
   @@index([companyId, vin])
@@ -1373,4 +1378,83 @@ model EquipmentCommand {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([equipmentOrderId, status, createdAt])
+}
+
+model VehicleDocument {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  vehicleId String
+  vehicle Vehicle @relation(fields: [companyId, vehicleId], references: [companyId, id], onDelete: Restrict)
+  workOrderId String?
+  source String
+  equipmentResultId String? @unique
+  performedAt DateTime?
+  receivedAt DateTime @default(now())
+  pdf Bytes
+  sha256 String
+  rawText String?
+  rawData Json?
+  parseStatus String @default("PENDING")
+  parserVersion String?
+  @@unique([companyId, vehicleId, sha256])
+  @@index([companyId, vehicleId, performedAt])
+}
+
+model DiagnosticInbox {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  source String
+  sha256 String
+  pdf Bytes
+  receivedAt DateTime @default(now())
+  status String @default("PENDING")
+  documentId String?
+  errorCode String?
+  @@unique([companyId, sha256])
+  @@index([companyId, status, receivedAt])
+}
+
+model DiagnosticMailbox {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  host String
+  port Int @default(993)
+  login String
+  encryptedPassword String
+  enabled Boolean @default(false)
+  intervalSeconds Int @default(60)
+  uidValidity String?
+  afterUid BigInt @default(0)
+  lastCheckedAt DateTime?
+  lastError String?
+  sources DiagnosticMailSource[]
+  issues DiagnosticMailIssue[]
+  @@unique([host, port, login])
+  @@index([companyId])
+}
+
+model DiagnosticMailSource {
+  id String @id @default(cuid())
+  mailboxId String
+  mailbox DiagnosticMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  name String
+  parser String
+  subjects String[]
+  senders String[]
+  enabled Boolean @default(true)
+  @@index([mailboxId])
+}
+
+model DiagnosticMailIssue {
+  id String @id @default(cuid())
+  mailboxId String
+  mailbox DiagnosticMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  uidValidity String
+  uid BigInt
+  errorCode String
+  createdAt DateTime @default(now())
+  @@unique([mailboxId, uidValidity, uid])
 }
