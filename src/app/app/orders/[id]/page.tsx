@@ -43,6 +43,7 @@ import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
 import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
 import { VehicleDocuments } from "./vehicle-documents";
+import { isAlignmentOverdue } from "@/lib/services/alignment-reminder";
 import { EquipmentPanel } from "./equipment-panel";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -119,6 +120,8 @@ export default async function OrderPage({
   const equipment = isLocalRuntime() || !can(s.perms,"orders") ? null : await prisma.equipmentOrder.findFirst({where:{companyId:s.companyId,workOrderId:id},select:{status:true,device:{select:{enabled:true,agentLastSeenAt:true}},result:{select:{id:true}},commands:{orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{kind:true,status:true,errorCode:true}}}});
   const vehicleReports = tab === "documents" && !isLocalRuntime() && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findMany({where:{companyId:s.companyId,vehicleId:o.vehicleId},select:{id:true,performedAt:true,receivedAt:true,source:true,parseStatus:true},orderBy:{receivedAt:"desc"}}) : [];
   const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
+  const lastAlignment = !isLocalRuntime() && !posted && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:o.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date(now)},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}}):null;
+  const alignmentOverdue = lastAlignment?.performedAt && isAlignmentOverdue(lastAlignment.performedAt,new Date(now));
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
@@ -136,6 +139,9 @@ export default async function OrderPage({
       </PageTitle>
 
 
+      {alignmentOverdue && lastAlignment?.performedAt && <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <strong>Рекомендуется проверка развала-схождения.</strong> Последняя подтверждённая регулировка: {formatDate(lastAlignment.performedAt)}. Прошло более шести месяцев. <Link className="underline" href={`/app/orders/${id}?tab=documents`}>История отчётов</Link>
+      </div>}
       <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
