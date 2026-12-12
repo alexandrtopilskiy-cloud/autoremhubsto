@@ -26,6 +26,7 @@ import { OrderLineTables } from "./order-line-tables";
 import {
   addPaymentAction,
   diagnosticCloseWarning,
+  addAlignmentReminderWork,
   saveInspectionAction,
   postAction,
   unpostAction,
@@ -122,6 +123,7 @@ export default async function OrderPage({
   const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
   const lastAlignment = !isLocalRuntime() && !posted && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:o.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date(now)},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}}):null;
   const alignmentOverdue = lastAlignment?.performedAt && isAlignmentOverdue(lastAlignment.performedAt,new Date(now));
+  const alignmentWorks=alignmentOverdue && linesEditable ? await prisma.work.findMany({where:{companyId:s.companyId,OR:[{name:{contains:"развал",mode:"insensitive"}},{name:{contains:"схожд",mode:"insensitive"}},{name:{contains:"углов установки",mode:"insensitive"}}]},select:{id:true,name:true},orderBy:{name:"asc"},take:50}):[];
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
@@ -141,6 +143,7 @@ export default async function OrderPage({
 
       {alignmentOverdue && lastAlignment?.performedAt && <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
         <strong>Рекомендуется проверка развала-схождения.</strong> Последняя подтверждённая регулировка: {formatDate(lastAlignment.performedAt)}. Прошло более шести месяцев. <Link className="underline" href={`/app/orders/${id}?tab=documents`}>История отчётов</Link>
+        {linesEditable && (alignmentWorks.length ? <ActionForm action={addAlignmentReminderWork.bind(null,id)} className="mt-2 flex flex-wrap items-center gap-2"><select name="refId" required defaultValue="" className="rounded border p-2"><option value="">Выберите работу из каталога</option>{alignmentWorks.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select><Submit>Добавить работу</Submit></ActionForm> : <p className="mt-2">Подходящая работа не найдена. Выберите её на вкладке работ.</p>)}
       </div>}
       <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
