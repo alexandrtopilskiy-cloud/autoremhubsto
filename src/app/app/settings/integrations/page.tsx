@@ -40,6 +40,7 @@ export default async function IntegrationsPage() {
   const local = isLocalRuntime();
   const equipment = local ? null : await prisma.equipmentDevice.findFirst({ where: { companyId: s.companyId, kind: "TECHNOVECTOR" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true, agentLastSeenAt: true, agentTokenHash: true, standCheckedAt: true, standHealth: true } });
   const mailbox = local ? null : await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId},orderBy:{id:"asc"},select:{host:true,login:true,enabled:true,intervalSeconds:true,lastCheckedAt:true,lastError:true,sources:{where:{parser:"LAUNCH"},select:{subjects:true,senders:true},take:1}}});
+  const mailIssues = local || !can(s.perms,"settings","FULL") ? [] : await prisma.diagnosticMailIssue.findMany({where:{mailbox:{companyId:s.companyId}},orderBy:{createdAt:"desc"},take:50,select:{id:true,uid:true,createdAt:true,errorCode:true}});
   const diagnosticInbox = local || !can(s.perms,"settings","FULL") ? [] : await prisma.diagnosticInbox.findMany({where:{companyId:s.companyId},orderBy:{receivedAt:"desc"},take:50,select:{id:true,source:true,receivedAt:true,status:true,errorCode:true,documentId:true}});
   return (
     <div className="flex flex-col gap-4">
@@ -140,6 +141,13 @@ export default async function IntegrationsPage() {
               {mailbox?.enabled && !s.cloudReadOnly && can(s.perms,"settings","FULL") && <ActionForm action={receiveDiagnosticReports} successMessage="Проверка почты завершена"><Submit>Получить отчёты сейчас</Submit></ActionForm>}
             </>}
           </Card>
+          {!local && can(s.perms,"settings","FULL") && <div className="md:col-span-2"><Card title="Журнал ошибок получения почты">
+            <p className="mb-2 text-sm text-slate-500">Последние 50 зарегистрированных ошибок отдельных писем. Получение последующих писем продолжается.</p>
+            {!mailIssues.length ? <p className="text-sm">Ошибок отдельных писем не зарегистрировано.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+              <thead><tr><th>Дата (UTC)</th><th>Номер письма IMAP</th><th>Причина</th></tr></thead>
+              <tbody>{mailIssues.map(issue=><tr key={issue.id} className="border-b"><td className="py-2">{issue.createdAt.toISOString()}</td><td>{issue.uid.toString()}</td><td>{issue.errorCode==="IMAP_ATTACHMENT_MISSING"?"PDF не получен: проверьте вложение или ссылку":issue.errorCode==="IMAP_MESSAGE_REVIEW"?"Письмо требует проверки (например, превышен размер)":issue.errorCode}</td></tr>)}</tbody>
+            </table></div>}
+          </Card></div>}
           {!local && can(s.perms,"settings","FULL") && <div className="md:col-span-2"><Card title="Журнал входящих диагностических отчётов">
             <p className="mb-3 text-sm text-slate-600">Последние 50 полученных PDF. Документы с ошибками сохраняются для дальнейшей обработки.</p>
             {!diagnosticInbox.length ? <p className="text-sm">Отчёты ещё не поступали.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
