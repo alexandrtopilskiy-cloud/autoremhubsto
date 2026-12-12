@@ -119,7 +119,7 @@ export default async function OrderPage({
   const t = o.totals;
   const counts = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const equipment = isLocalRuntime() || !can(s.perms,"orders") ? null : await prisma.equipmentOrder.findFirst({where:{companyId:s.companyId,workOrderId:id},select:{status:true,device:{select:{enabled:true,agentLastSeenAt:true}},result:{select:{id:true}},commands:{orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{kind:true,status:true,errorCode:true}}}});
-  const vehicleReports = tab === "documents" && !isLocalRuntime() && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findMany({where:{companyId:s.companyId,vehicleId:o.vehicleId},select:{id:true,performedAt:true,receivedAt:true,source:true,parseStatus:true},orderBy:{receivedAt:"desc"}}) : [];
+  const vehicleReports = tab === "documents" && !isLocalRuntime() && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findMany({where:{companyId:s.companyId,vehicleId:o.vehicleId},select:{id:true,performedAt:true,receivedAt:true,source:true,parseStatus:true,rawData:true},orderBy:{receivedAt:"desc"}}) : [];
   const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
   const lastAlignment = !isLocalRuntime() && !posted && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:o.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date(now)},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}}):null;
   const alignmentOverdue = lastAlignment?.performedAt && isAlignmentOverdue(lastAlignment.performedAt,new Date(now));
@@ -353,7 +353,7 @@ export default async function OrderPage({
         </>
       )}
 
-      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:(r.performedAt??r.receivedAt).toISOString(),source:r.source,parseStatus:r.parseStatus,actualDate:!!r.performedAt})).sort((a,b)=>b.date.localeCompare(a.date))} hasVehicle={!!o.vehicleId} />}
+      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:(r.performedAt??r.receivedAt).toISOString(),source:r.source,parseStatus:r.parseStatus,actualDate:!!r.performedAt,adjustmentConfirmed:!!(r.rawData && typeof r.rawData === "object" && !Array.isArray(r.rawData) && r.rawData.adjustmentConfirmed === true),canConfirm:!s.cloudReadOnly && can(s.perms,"orders","EDIT") && r.parseStatus === "PARTIAL" && !!r.performedAt && r.performedAt <= new Date(now)})).sort((a,b)=>b.date.localeCompare(a.date))} hasVehicle={!!o.vehicleId} orderId={id} />}
       {tab === "recommendations" && (o.vehicle ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
