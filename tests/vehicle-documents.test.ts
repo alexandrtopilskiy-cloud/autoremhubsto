@@ -59,7 +59,9 @@ describe("vehicle document database constraints", () => {
 
 it("keeps cloud diagnostic documents outside the existing offline replica contract", async () => {
   const { a, vehicleId } = await fixture();
+  const work = await prisma.work.create({ data: { companyId: a, name: "Replica test service" } });
   const before = await prisma.$transaction((tx) => readReplica(tx, a));
+  expect(JSON.parse(before.tables.find(({ table }) => table === "Company")!.rows[0])).not.toHaveProperty("alignmentReminderWorkId");
   try {
     await prisma.vehicleDocument.create({
       data: {
@@ -68,6 +70,7 @@ it("keeps cloud diagnostic documents outside the existing offline replica contra
       },
     });
     await enqueueDiagnosticPdf(a, "LAUNCH", Buffer.from("%PDF-synthetic"));
+    await prisma.company.update({ where: { id: a }, data: { alignmentReminderWorkId: work.id } });
     const after = await prisma.$transaction((tx) => readReplica(tx, a));
     expect(after).toEqual(before);
     expect(after.format).toBe(1);
