@@ -333,8 +333,7 @@ function LineTable({ kind, lines, options, equipment }: { kind: LineKind; lines:
   }
 
   return (
-    <Card title={copy.title}>
-      {equipment && <div className="mb-3 flex justify-end"><div className="w-full lg:w-auto lg:max-w-xl">{equipment}</div></div>}
+    <Card title={copy.title} actions={equipment && <div className="min-w-0">{equipment}</div>}>
       {editable && <div role="group" aria-label={`Действия со строками · ${copy.title}`} className="mb-3 flex flex-wrap items-center gap-2">
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("REMOVE")}>Удалить</button>
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("COPY")}>Создать копию</button>

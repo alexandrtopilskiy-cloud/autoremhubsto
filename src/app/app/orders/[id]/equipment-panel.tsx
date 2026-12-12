@@ -34,15 +34,15 @@ export function EquipmentPanel({id,status,command,editable,enabled,hasReport,las
   setError("");setRequested(kind);setDeadline(Date.now()+45000);
   start(async()=>{try{const r=await queueAlignment(id,kind);if(r.error){setError(r.error);setRequested(null);}router.refresh();}catch{setError("Не удалось отправить запрос. Проверьте связь.");setRequested(null);}});
  }
- const style="rounded border px-3 py-2 text-sm disabled:opacity-50";
+ const style="rounded border px-2.5 py-1.5 text-sm disabled:opacity-50";
  const cancelUnsent=status==="PENDING"&&command?.kind==="ADD"&&command.status==="PENDING";
  const reportPending=command?.kind==="REPORT"&&active;
  const message=hasReport?"Отчёт получен":review?"Требуется проверка результата операции":status==="WITHDRAWN"?"Заявка отозвана":status==="SENT"?"Заявка на стенде — ожидается отчёт":status==="PENDING"?"Заявка ожидает отправки":"Заявка не создана";
- return <section className="rounded border p-3 space-y-2">
+ return <section className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm">
   {notice&&<div role="status" className="fixed bottom-5 right-5 z-50 max-w-sm rounded-lg border border-green-200 bg-white p-4 text-green-800 shadow-lg">{notice}<button className="ml-3" aria-label="Закрыть уведомление" onClick={()=>setNotice("")}>×</button></div>}
-  <h3 className="font-medium">Сход-развал · ТехноВектор</h3>
+  <h3 className="font-medium whitespace-nowrap">Сход-развал · ТехноВектор</h3>
   <p className={hasReport?"font-medium text-green-700":"font-medium"}>{message}</p>
-  {status==="SENT"&&!hasReport&&<p className="text-sm">Мастер выбирает заявку на стенде, выполняет регулировку и нажимает «Завершить работу с клиентом». Отчёт загрузится автоматически.</p>}
+  {status==="SENT"&&!hasReport&&<p className="basis-full text-right text-xs text-slate-600">Мастер выбирает заявку на стенде, выполняет регулировку и нажимает «Завершить работу с клиентом». Отчёт загрузится автоматически.</p>}
   {!enabled&&<p>Оборудование отключено.</p>}
   {enabled&&status&&!hasReport&&offline&&<p className="text-amber-700">Нет свежих данных от агента. Ожидающие команды будут обработаны после восстановления связи.</p>}
   {(pending||active||waiting)&&!hasReport&&<p role="status" className="flex items-center gap-2 text-sm"><span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent"/>{progress[active?command!.kind:requested??""]??"Ожидаем ответ"}… {active&&command?.status==="PENDING"?"В очереди.":"Ожидаем подтверждение."}</p>}
@@ -50,8 +50,8 @@ export function EquipmentPanel({id,status,command,editable,enabled,hasReport,las
   {command?.status==="FAILED"&&command.errorCode==="REPORT_NOT_READY"&&!hasReport&&<p role="status">Отчёт пока не сформирован. Проверка продолжится автоматически.</p>}
   {command?.status==="FAILED"&&!["REPORT_NOT_READY","CANCELLED"].includes(command.errorCode??"")&&<p role="alert" className="text-red-600">Операция не выполнена. Проверьте подключение оборудования.</p>}
   {command?.status==="SUCCEEDED"&&command.kind==="UPDATE"&&<p role="status">Изменения переданы на стенд.</p>}
-  {hasReport&&<div className="space-y-2"><p>Документ сохранён в заказ-наряде.</p><div className="flex flex-wrap gap-2"><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">Просмотреть / распечатать</a><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}?download=1`}>Скачать PDF</a></div></div>}
-  <div className="flex flex-wrap gap-2">
+  {hasReport&&<div className="flex flex-wrap gap-2"><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">Просмотреть / распечатать</a><a className={style} href={`/api/equipment/report/${encodeURIComponent(id)}?download=1`}>Скачать PDF</a></div>}
+  <div className="flex flex-wrap gap-2 empty:hidden">
    {editable&&enabled&&(!status||["PENDING","WITHDRAWN"].includes(status))&&<button className={style} disabled={busy} onClick={()=>act("ADD")}>Отправить на стенд</button>}
    {editable&&cancelUnsent&&<button className={style} disabled={pending} onClick={()=>act("REMOVE")}>Отменить отправку</button>}
    {editable&&enabled&&status==="SENT"&&!hasReport&&<>
