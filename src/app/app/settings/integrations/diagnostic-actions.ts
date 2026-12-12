@@ -168,5 +168,5 @@ export async function saveAlignmentReminderWork(_: FormState, form: FormData): P
   }
   revalidatePath("/app/settings/integrations");
   revalidatePath("/app/orders/[id]", "page");
-  return { ok: true };
+  return { ok: Date.now() };
 }
