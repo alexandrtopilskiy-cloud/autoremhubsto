@@ -154,3 +154,39 @@ it("includes only explicitly confirmed alignment reports and excludes revoked re
     await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
   }
 });
+
+it("adds only the configured overdue alignment work at its current catalog price", async () => {
+  const { addConfiguredAlignmentWork } = await import("@/lib/services/alignment-reminder-work");
+  const { a, b, vehicleId, clientId } = await fixture();
+  const order = await createOrder(a, { clientId, vehicleId });
+  const work = await prisma.work.create({ data: { companyId: a, name: "Test service", price: 250000 } });
+  const foreign = await prisma.work.create({ data: { companyId: b, name: "Foreign service", price: 100 } });
+  const document = await prisma.vehicleDocument.create({
+    data: {
+      companyId: a, vehicleId, source: "TECHNOVECTOR", pdf: Buffer.from("%PDF-synthetic"),
+      sha256: "e".repeat(64), performedAt: new Date("2025-04-15T14:01:00Z"),
+      parseStatus: "PARTIAL", rawData: { adjustmentConfirmed: true },
+    },
+  });
+  const now = new Date("2025-10-16T14:01:00Z");
+  const add = (id: string, date = now) => addConfiguredAlignmentWork(a, order.id, id, false, date);
+  try {
+    await expect(add(work.id)).rejects.toThrow();
+    await prisma.company.update({ where: { id: a }, data: { alignmentReminderWorkId: foreign.id } });
+    await expect(add(foreign.id)).rejects.toThrow();
+    await prisma.company.update({ where: { id: a }, data: { alignmentReminderWorkId: work.id } });
+    await expect(add(foreign.id)).rejects.toThrow();
+    await expect(add(work.id, new Date("2025-10-15T14:01:00Z"))).rejects.toThrow();
+    await prisma.vehicleDocument.update({ where: { id: document.id }, data: { rawData: { adjustmentConfirmed: false } } });
+    await expect(add(work.id)).rejects.toThrow();
+    await prisma.vehicleDocument.update({ where: { id: document.id }, data: { rawData: { adjustmentConfirmed: true } } });
+    await prisma.work.update({ where: { id: work.id }, data: { price: 280000 } });
+    await add(work.id);
+    await expect(add(work.id)).rejects.toThrow();
+    const lines = await prisma.workOrderWork.findMany({ where: { orderId: order.id } });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ workId: work.id, name: "Test service", price: 280000, discount: 0 });
+  } finally {
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
+});
