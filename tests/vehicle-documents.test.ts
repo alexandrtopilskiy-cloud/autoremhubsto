@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
 import { addVehicle, createClient } from "@/lib/services/clients";
 import { enqueueDiagnosticPdf } from "@/lib/services/diagnostic-inbox";
+import { readReplica } from "@/lib/services/offline-replica";
 
 async function fixture() {
   const a = await registerCompany({
@@ -52,4 +53,29 @@ describe("vehicle document database constraints", () => {
       await prisma.diagnosticInbox.deleteMany({ where: { companyId: { in: [a, b] } } });
     }
   });
+});
+
+it("keeps cloud diagnostic documents outside the existing offline replica contract", async () => {
+  const { a, vehicleId } = await fixture();
+  const before = await prisma.$transaction((tx) => readReplica(tx, a));
+  try {
+    await prisma.vehicleDocument.create({
+      data: {
+        companyId: a, vehicleId, source: "LAUNCH",
+        pdf: Buffer.from("%PDF-synthetic"), sha256: "b".repeat(64),
+      },
+    });
+    await enqueueDiagnosticPdf(a, "LAUNCH", Buffer.from("%PDF-synthetic"));
+    const after = await prisma.$transaction((tx) => readReplica(tx, a));
+    expect(after).toEqual(before);
+    expect(after.format).toBe(1);
+    expect(after.tables.map(({ table }) => table)).not.toContain("VehicleDocument");
+    expect(after.tables.map(({ table }) => table)).not.toContain("DiagnosticInbox");
+    expect(after.tables.map(({ table }) => table)).not.toContain("DiagnosticMailbox");
+    expect(after.tables.map(({ table }) => table)).not.toContain("DiagnosticMailSource");
+    expect(after.tables.map(({ table }) => table)).not.toContain("DiagnosticMailIssue");
+  } finally {
+    await prisma.diagnosticInbox.deleteMany({ where: { companyId: a } });
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
 });
