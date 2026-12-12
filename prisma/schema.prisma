@@ -1431,6 +1431,7 @@ model DiagnosticMailbox {
   lastCheckedAt DateTime?
   lastError String?
   sources DiagnosticMailSource[]
+  issues DiagnosticMailIssue[]
   @@unique([host, port, login])
   @@index([companyId])
 }
@@ -1445,4 +1446,15 @@ model DiagnosticMailSource {
   senders String[]
   enabled Boolean @default(true)
   @@index([mailboxId])
+}
+
+model DiagnosticMailIssue {
+  id String @id @default(cuid())
+  mailboxId String
+  mailbox DiagnosticMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  uidValidity String
+  uid BigInt
+  errorCode String
+  createdAt DateTime @default(now())
+  @@unique([mailboxId, uidValidity, uid])
 }
