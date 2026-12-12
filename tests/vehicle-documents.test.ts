@@ -220,3 +220,28 @@ it("preserves cloud PDF history when applying offline vehicle edits", async () =
     await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
   }
 });
+
+it("rejects offline deletion of a vehicle with cloud reports without losing data", async () => {
+  const { applyReplica } = await import("@/lib/services/desktop-merge");
+  const { replicaDigest } = await import("@/lib/services/offline-replica");
+  const { a, vehicleId } = await fixture();
+  const before = await prisma.$transaction(tx => readReplica(tx, a));
+  const document = await prisma.vehicleDocument.create({
+    data: {
+      companyId: a, vehicleId, source: "TECHNOVECTOR",
+      pdf: Buffer.from("%PDF-synthetic"), sha256: "1".repeat(64),
+    },
+  });
+  try {
+    const target = structuredClone(before);
+    const vehicles = target.tables.find(table => table.table === "Vehicle")!;
+    vehicles.rows = vehicles.rows.filter(row => JSON.parse(row).id !== vehicleId);
+    target.digest = replicaDigest(a, target.tables);
+    await expect(prisma.$transaction(tx => applyReplica(tx, before, target, false)))
+      .rejects.toThrow("Нельзя удалить автомобиль с диагностическими отчётами");
+    expect(await prisma.$transaction(tx => readReplica(tx, a))).toEqual(before);
+    expect(await prisma.vehicleDocument.findUniqueOrThrow({ where: { id: document.id } })).toEqual(document);
+  } finally {
+    await prisma.vehicleDocument.deleteMany({ where: { companyId: a } });
+  }
+});
