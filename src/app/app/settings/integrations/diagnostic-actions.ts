@@ -22,7 +22,7 @@ export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<F
  const senders=String(form.get("senders")??"").split("\n").map(x=>x.trim().toLowerCase()).filter(Boolean);
  const intervalSeconds=Number(form.get("interval")??60);
  const allowedHosts=(process.env.STO_DIAGNOSTIC_IMAP_HOSTS??"").split(",").map(x=>x.trim().toLowerCase());
- if(!allowedHosts.includes(host)||!host)return {error:"IMAP-сервер не разрешён администратором"};
+ if(!/^[a-z0-9.-]{1,253}$/.test(host)||!host.includes(".")||(allowedHosts.some(Boolean)&&!allowedHosts.includes(host)))return {error:"Укажите допустимое имя IMAP-сервера"};
  if(!login||login.length>254||password.length>1024||!subjects.length||!senders.length||subjects.length>20||senders.length>20||!Number.isInteger(intervalSeconds)||intervalSeconds<60||intervalSeconds>3600)return {error:"Проверьте настройки"};
  try{
   await prisma.$transaction(async tx=>{
