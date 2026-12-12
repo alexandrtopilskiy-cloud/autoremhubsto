@@ -2,7 +2,7 @@ import {prisma} from "@/lib/db";
 import {pollDiagnosticMailbox} from "./diagnostic-mail";
 import {processDiagnosticInbox} from "./diagnostic-inbox";
 
-import {extractAlignmentDocument} from "./alignment-document";
+import {alignmentPendingFilter, extractAlignmentDocument} from "./alignment-document";
 
 let running=false;
 export async function runDiagnosticCycle(companyId?:string){
@@ -21,7 +21,7 @@ export async function runDiagnosticCycle(companyId?:string){
    try{await processDiagnosticInbox(entry.companyId,entry.id);}
    catch{console.error("DIAGNOSTIC_INBOX_CYCLE_FAILED");}
   }
-  const alignment=await prisma.vehicleDocument.findMany({where:{source:"TECHNOVECTOR",parseStatus:"PENDING",...(companyId?{companyId}:{})},orderBy:{receivedAt:"asc"},take:10,select:{id:true,companyId:true}});
+  const alignment=await prisma.vehicleDocument.findMany({where:{source:"TECHNOVECTOR",...alignmentPendingFilter,...(companyId?{companyId}:{})},orderBy:{receivedAt:"asc"},take:10,select:{id:true,companyId:true}});
   for(const doc of alignment){
    try{await extractAlignmentDocument(doc.companyId,doc.id);}
    catch{console.error("ALIGNMENT_DOCUMENT_CYCLE_FAILED");}
