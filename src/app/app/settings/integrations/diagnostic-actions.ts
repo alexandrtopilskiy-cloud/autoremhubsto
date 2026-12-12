@@ -83,3 +83,15 @@ export async function searchDiagnosticVehicles(query:string){
  if(q.length<2)return [];
  return prisma.vehicle.findMany({where:{companyId:s.companyId,OR:[{vin:{contains:q,mode:"insensitive"}},{plate:{contains:q,mode:"insensitive"}},{make:{contains:q,mode:"insensitive"}},{model:{contains:q,mode:"insensitive"}}]},select:{id:true,vin:true,plate:true,make:true,model:true},orderBy:{id:"asc"},take:30});
 }
+
+export async function retryDiagnosticReport(_:FormState,form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL")||!can(s.perms,"orders","EDIT"))return {error:"Недостаточно прав"};
+ const id=String(form.get("inboxId")??"");
+ try{
+  const updated=await prisma.diagnosticInbox.updateMany({where:{id,companyId:s.companyId,status:{in:["FAILED","NEEDS_REVIEW"]}},data:{status:"PENDING",errorCode:null}});
+  if(updated.count!==1)return {error:"Отчёт уже обработан или недоступен"};
+  revalidatePath("/app/settings/integrations");
+  return {ok:1};
+ }catch{return {error:"Не удалось поставить отчёт в очередь"};}
+}
