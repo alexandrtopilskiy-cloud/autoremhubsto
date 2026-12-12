@@ -302,7 +302,8 @@ export async function confirmAlignmentAdjustment(orderId: string, _: FormState, 
     const { isLocalRuntime } = await import("@/lib/local-runtime");
     if (isLocalRuntime() || session.cloudReadOnly) throw new UserError("Недоступно в автономном режиме");
     const id = String(fd.get("documentId") ?? "");
-    if (fd.get("confirmed") !== "on") throw new UserError("Подтвердите выполнение регулировки");
+    const revoke = fd.get("operation") === "revoke";
+    if (fd.get("confirmed") !== "on") throw new UserError(revoke ? "Подтвердите отмену" : "Подтвердите выполнение регулировки");
     await prisma.$transaction(async (tx) => {
       const order = await tx.workOrder.findFirst({
         where: { id: orderId, companyId }, select: { vehicleId: true },
@@ -322,7 +323,9 @@ export async function confirmAlignmentAdjustment(orderId: string, _: FormState, 
       }
       await tx.vehicleDocument.updateMany({
         where: { id, companyId, vehicleId: order.vehicleId, parseStatus: "PARTIAL" },
-        data: { rawData: { ...data, adjustmentConfirmed: true, adjustmentConfirmedAt: new Date().toISOString(), adjustmentConfirmedBy: session.userId } },
+        data: { rawData: revoke
+          ? { ...data, adjustmentConfirmed: false, adjustmentRevokedAt: new Date().toISOString(), adjustmentRevokedBy: session.userId }
+          : { ...data, adjustmentConfirmed: true, adjustmentConfirmedAt: new Date().toISOString(), adjustmentConfirmedBy: session.userId } },
       });
     }, { isolationLevel: "Serializable" });
   });
