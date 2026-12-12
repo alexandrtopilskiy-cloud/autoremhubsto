@@ -91,6 +91,8 @@ export async function POST(request: Request) {
           update: { pdf: new Uint8Array(pdf), sha256 },
         });
         const order = await tx.equipmentOrder.findUniqueOrThrow({where:{id:command.equipmentOrderId},select:{workOrderId:true,workOrder:{select:{vehicleId:true}}}});
+        // Preserve earlier PDFs when the stand regenerates a report.
+        await tx.vehicleDocument.updateMany({where:{companyId:agent.companyId,equipmentResultId:saved.id,sha256:{not:sha256}},data:{equipmentResultId:null}});
         if(order.workOrder.vehicleId) await tx.vehicleDocument.upsert({where:{companyId_vehicleId_sha256:{companyId:agent.companyId,vehicleId:order.workOrder.vehicleId,sha256}},create:{companyId:agent.companyId,vehicleId:order.workOrder.vehicleId,workOrderId:order.workOrderId,source:"TECHNOVECTOR",equipmentResultId:saved.id,pdf:new Uint8Array(pdf),sha256},update:{}});
       }
       const next = command.kind === "REPORT" ? "COMPLETED" : command.kind === "REMOVE" ? "WITHDRAWN" :
