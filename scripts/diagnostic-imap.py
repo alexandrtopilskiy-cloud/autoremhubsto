@@ -11,18 +11,28 @@ import re
 import html
 import urllib.parse
 import urllib.request
+import http.client
 from email import policy
 
 MAX_MESSAGE = 36 * 1024 * 1024
 MAX_PDF = 24 * 1024 * 1024
 
+def public_addresses(host, port):
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not addresses or any(
+        not ipaddress.ip_address(a[4][0]).is_global
+        or ipaddress.ip_address(a[4][0]).is_multicast
+        or ipaddress.ip_address(a[4][0]).is_reserved
+        for a in addresses
+    ):
+        raise ValueError("NON_PUBLIC_HOST")
+    return addresses
+
 class PublicIMAP(imaplib.IMAP4_SSL):
     def _create_socket(self, timeout):
         if self.port != 993 or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", self.host) or "." not in self.host:
             raise ValueError("INVALID_HOST")
-        addresses = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
-        if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global or ipaddress.ip_address(a[4][0]).is_multicast for a in addresses):
-            raise ValueError("NON_PUBLIC_HOST")
+        addresses = public_addresses(self.host, self.port)
         family, kind, proto, _, address = addresses[0]
         sock = socket.socket(family, kind, proto)
         try:
@@ -32,6 +42,22 @@ class PublicIMAP(imaplib.IMAP4_SSL):
         except BaseException:
             sock.close()
             raise
+
+class PublicHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        family, kind, proto, _, address = public_addresses(self.host, self.port)[0]
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(address)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+class PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(PublicHTTPSConnection, req, context=self._context)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -49,7 +75,7 @@ def launch_pdf(msg):
                 urls.add(url)
     if len(urls) != 1:
         return None
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), PublicHTTPSHandler(context=ssl.create_default_context()))
     with opener.open(urllib.request.Request(next(iter(urls)), headers={"Accept": "application/pdf"}), timeout=20) as response:
         if response.status != 200:
             return None
