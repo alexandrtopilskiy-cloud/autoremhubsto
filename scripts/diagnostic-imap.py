@@ -75,11 +75,17 @@ def main():
         if cfg.get("uidValidity") and cfg["uidValidity"] != validity:
             raise RuntimeError("UIDVALIDITY_CHANGED")
         cursor = int(cfg.get("afterUid", 0))
-        for uid in [u for u in data[0].split() if int(u) > cursor][:1]:
+        retry_uid = cfg.get("retryUid")
+        if retry_uid is not None:
+            if not cfg.get("uidValidity") or int(retry_uid) <= 0:
+                raise ValueError("INVALID_RETRY_UID")
+            selected = [u for u in data[0].split() if int(u) == int(retry_uid)]
+        else:
+            selected = [u for u in data[0].split() if int(u) > cursor][:1]
+        for uid in selected:
             status, meta = client.uid("fetch", uid, "(RFC822.SIZE)")
             if status != "OK":
                 raise RuntimeError("FETCH_FAILED")
-            import re
             size = re.search(rb"RFC822.SIZE (\d+)", b" ".join(x for x in meta if isinstance(x, bytes)))
             if not size or int(size.group(1)) > MAX_MESSAGE:
                 print(json.dumps({"uid": int(uid), "uidValidity": validity, "error": "MESSAGE_SIZE_LIMIT"}), flush=True)
@@ -101,7 +107,10 @@ def main():
                     if payload and payload.startswith(b"%PDF-") and len(payload) <= MAX_PDF:
                         attachments.append(base64.b64encode(payload).decode("ascii"))
                 if not attachments and matches[0]["parser"] == "LAUNCH" and sender == "diagnostic_report@verify.cnlaunch.com":
-                    pdf = launch_pdf(msg)
+                    try:
+                        pdf = launch_pdf(msg)
+                    except (OSError, ValueError):
+                        pdf = None
                     if pdf:
                         attachments.append(pdf)
             print(json.dumps({"uid": int(uid), "uidValidity": validity, "subject": subject, "sender": sender, "source": matches[0]["parser"] if len(matches) == 1 else None, "pdfs": attachments}), flush=True)
