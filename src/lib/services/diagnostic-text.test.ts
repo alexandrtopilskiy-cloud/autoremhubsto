@@ -4,7 +4,7 @@ describe("LAUNCH text",()=>{
  it("preserves leading zeroes and repeated codes without inventing column values",()=>{
  const result=parseLaunchText("VIN:TEST1234567890123\nВремя испытания:2025-04-15 06:22:01AM\nПробег:123456 km\n01331 Нет сигнала\n01331 Нет связи\nP1882 Ошибка");
  expect(result.vin).toBe("TEST1234567890123");
- expect(result.localDateTime).toBe("2026-12-11T06:22:01");
+ expect(result.localDateTime).toBe("2025-04-15T06:22:01");
  expect(result.rows.map(r=>r.code)).toEqual(["01331","01331","P1882"]);
  });
  it("does not invent missing dates or VIN",()=>{expect(parseLaunchText("VIN:unknown").vin).toBeNull();expect(parseLaunchText("").localDateTime).toBeNull();});
