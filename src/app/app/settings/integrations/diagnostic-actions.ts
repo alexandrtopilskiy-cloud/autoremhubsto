@@ -142,3 +142,31 @@ export async function retryDiagnosticMailAction(_: FormState, form: FormData): P
     return { error: "Не удалось повторно обработать письмо" };
   }
 }
+
+export async function saveAlignmentReminderWork(_: FormState, form: FormData): Promise<FormState> {
+  const session = await requireSession();
+  if (isLocalRuntime() || session.cloudReadOnly || !can(session.perms, "settings", "FULL")) {
+    return { error: "Недостаточно прав" };
+  }
+  const workId = String(form.get("workId") ?? "").trim();
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (workId) {
+        const work = await tx.work.findFirst({
+          where: { id: workId, companyId: session.companyId },
+          select: { id: true },
+        });
+        if (!work) throw new Error("WORK_NOT_FOUND");
+      }
+      await tx.company.update({
+        where: { id: session.companyId },
+        data: { alignmentReminderWorkId: workId || null },
+      });
+    }, { isolationLevel: "Serializable" });
+  } catch {
+    return { error: "Не удалось сохранить работу. Проверьте справочник и повторите попытку." };
+  }
+  revalidatePath("/app/settings/integrations");
+  revalidatePath("/app/orders/[id]", "page");
+  return { ok: true };
+}
