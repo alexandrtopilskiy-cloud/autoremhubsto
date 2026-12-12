@@ -75,3 +75,11 @@ export async function attachDiagnosticReport(_:FormState,form:FormData):Promise<
   return {ok:1};
  }catch{return {error:"Не удалось привязать отчёт. Обновите журнал и повторите попытку."};}
 }
+
+export async function searchDiagnosticVehicles(query:string){
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL")||!can(s.perms,"orders","EDIT"))return [];
+ const q=query.trim().slice(0,100);
+ if(q.length<2)return [];
+ return prisma.vehicle.findMany({where:{companyId:s.companyId,OR:[{vin:{contains:q,mode:"insensitive"}},{plate:{contains:q,mode:"insensitive"}},{make:{contains:q,mode:"insensitive"}},{model:{contains:q,mode:"insensitive"}}]},select:{id:true,vin:true,plate:true,make:true,model:true},orderBy:{id:"asc"},take:30});
+}
