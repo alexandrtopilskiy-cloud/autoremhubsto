@@ -261,7 +261,7 @@ function LineForm({ line, options, pending, error, submit, run }: {
   );
 }
 
-function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[]; options: Options }) {
+function LineTable({ kind, lines, options, equipment }: { kind: LineKind; lines: OrderLine[]; options: Options; equipment?: ReactNode }) {
   const { orderId, editable, canCreate } = options;
   const [blanks, setBlanks] = useState<number[]>([]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -334,6 +334,7 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
 
   return (
     <Card title={copy.title}>
+      {equipment && <div className="mb-3 flex justify-end"><div className="w-full lg:w-auto lg:max-w-xl">{equipment}</div></div>}
       {editable && <div role="group" aria-label={`Действия со строками · ${copy.title}`} className="mb-3 flex flex-wrap items-center gap-2">
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("REMOVE")}>Удалить</button>
         <button type="button" className={secondary} disabled={selectionDisabled} onClick={() => changeSelected("COPY")}>Создать копию</button>
@@ -446,9 +447,9 @@ function LineTable({ kind, lines, options }: { kind: LineKind; lines: OrderLine[
   );
 }
 
-export function OrderLineTables({ works, items, ...options }: Options & { works: WorkLine[]; items: ItemLine[] }) {
+export function OrderLineTables({ works, items, equipment, ...options }: Options & { works: WorkLine[]; items: ItemLine[]; equipment?: ReactNode }) {
   return <>
-    <LineTable kind="WORK" lines={works} options={options} />
+    <LineTable kind="WORK" lines={works} options={options} equipment={equipment} />
     <LineTable kind="ITEM" lines={items} options={options} />
   </>;
 }

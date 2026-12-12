@@ -36,6 +36,7 @@ export function DocToolbar({
   create = false,
   post,
   postAndClose = false,
+  beforePost,
   postLabel = "Провести",
   unpost,
   children,
@@ -49,6 +50,7 @@ export function DocToolbar({
   create?: boolean;
   postAndClose?: boolean;
   post?: () => Promise<FormState>;
+  beforePost?: () => Promise<string | null>;
   postLabel?: string;
   unpost?: () => Promise<FormState>;
   /** свои действия документа (словами) */
@@ -126,6 +128,10 @@ export function DocToolbar({
 
   const conduct = (close: boolean) => start(async () => {
     if (!post || !(await save())) return;
+    if (beforePost) {
+      const warning = await beforePost();
+      if (warning && !window.confirm(warning)) return;
+    }
     const res = await post();
     if (res?.error) setError(res.error);
     else if (close) leave();

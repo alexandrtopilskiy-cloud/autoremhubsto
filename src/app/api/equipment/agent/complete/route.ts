@@ -85,11 +85,37 @@ export async function POST(request: Request) {
     if (status === "SUCCEEDED") {
       if (pdf) {
         const sha256 = createHash("sha256").update(pdf).digest("hex");
-        await tx.equipmentResult.upsert({
+        const saved = await tx.equipmentResult.upsert({
           where: { equipmentOrderId: command.equipmentOrderId },
           create: { equipmentOrderId: command.equipmentOrderId, pdf: new Uint8Array(pdf), sha256 },
           update: { pdf: new Uint8Array(pdf), sha256 },
         });
+        const order = await tx.equipmentOrder.findUniqueOrThrow({where:{id:command.equipmentOrderId},select:{workOrderId:true,workOrder:{select:{vehicleId:true}}}});
+        // Preserve earlier PDFs when the stand regenerates a report.
+        await tx.vehicleDocument.updateMany({
+          where: { companyId: agent.companyId, equipmentResultId: saved.id, sha256: { not: sha256 } },
+          data: { equipmentResultId: null },
+        });
+        if (order.workOrder.vehicleId) {
+          const identity = { companyId: agent.companyId, vehicleId: order.workOrder.vehicleId, sha256 };
+          const document = await tx.vehicleDocument.upsert({
+            where: { companyId_vehicleId_sha256: identity },
+            create: {
+              ...identity, workOrderId: order.workOrderId, source: "TECHNOVECTOR",
+              equipmentResultId: saved.id, pdf: new Uint8Array(pdf),
+            },
+            update: {},
+          });
+          // A previously archived version may become current again. Do not
+          // steal a document linked to another result or change its history.
+          if (document.source === "TECHNOVECTOR" && document.workOrderId === order.workOrderId &&
+              document.equipmentResultId === null) {
+            await tx.vehicleDocument.updateMany({
+              where: { id: document.id, companyId: agent.companyId, equipmentResultId: null },
+              data: { equipmentResultId: saved.id },
+            });
+          }
+        }
       }
       const next = command.kind === "REPORT" ? "COMPLETED" : command.kind === "REMOVE" ? "WITHDRAWN" :
         command.kind === "ADD" || command.kind === "UPDATE" ? "SENT" : null;

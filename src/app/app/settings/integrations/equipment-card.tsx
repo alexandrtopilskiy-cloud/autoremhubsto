@@ -42,6 +42,18 @@ export function EquipmentCard({ device, editable }: { device: Device | null; edi
   const style = "rounded border px-3 py-2 text-sm disabled:opacity-50";
   return <div className="flex flex-col gap-3">
     <p className="text-sm text-slate-600">Отдельная служба Windows подключает стенд к кабинету. IP и токен стенда задаются на локальном ПК.</p>
+    <section aria-label="Технические требования к оборудованию" className="rounded border border-blue-200 bg-blue-50 p-4 text-sm text-slate-800 space-y-2">
+      <h4 className="font-semibold">Технические требования к оборудованию</h4>
+      <p>Поддерживаемые стенды:</p>
+      <ul className="list-disc pl-5">
+        <li>ТехноВектор 6</li>
+        <li>ТехноВектор 7 (кроме серии Optima)</li>
+        <li>ТехноВектор 7 Truck</li>
+      </ul>
+      <p><strong>Дата приобретения:</strong> после ноября 2021 г.</p>
+      <p><strong>Версия ПО стенда:</strong> 1.11.23.1 и выше.</p>
+      <p>Перед настройкой подключения убедитесь, что оборудование соответствует указанным требованиям.</p>
+    </section>
     {editable && <div className="rounded border p-4 space-y-3">
       <h4 className="font-medium">Подключение оборудования</h4>
       <p className="text-sm">Установите службу один раз на любом компьютере Windows в сети со стендом.</p>

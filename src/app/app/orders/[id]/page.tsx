@@ -25,6 +25,8 @@ import { InspectionEditor } from "./inspection-editor";
 import { OrderLineTables } from "./order-line-tables";
 import {
   addPaymentAction,
+  diagnosticCloseWarning,
+  addAlignmentReminderWork,
   saveInspectionAction,
   postAction,
   unpostAction,
@@ -41,6 +43,8 @@ import { OrderBookingRows } from "../order-booking-rows";
 import { CloseCreatedOrderTab } from "../new/close-created-order-tab";
 import { OrderCustomerVehicle, OrderReasonFields, OrderTabs, orderTab } from "../order-form-fields";
 import { OrderProgressBadge } from "../order-progress-badge";
+import { VehicleDocuments } from "./vehicle-documents";
+import { isAlignmentOverdue } from "@/lib/services/alignment-reminder";
 import { EquipmentPanel } from "./equipment-panel";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -115,7 +119,17 @@ export default async function OrderPage({
   const t = o.totals;
   const counts = { inspection: inspection.damages.length, lines: o.works.length + o.items.length, recommendations: recommendations?.lines.length };
   const equipment = isLocalRuntime() || !can(s.perms,"orders") ? null : await prisma.equipmentOrder.findFirst({where:{companyId:s.companyId,workOrderId:id},select:{status:true,device:{select:{enabled:true,agentLastSeenAt:true}},result:{select:{id:true}},commands:{orderBy:[{createdAt:"desc"},{id:"desc"}],take:1,select:{kind:true,status:true,errorCode:true}}}});
+  const vehicleReports = tab === "documents" && !isLocalRuntime() && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findMany({where:{companyId:s.companyId,vehicleId:o.vehicleId},select:{id:true,performedAt:true,receivedAt:true,source:true,parseStatus:true,rawData:true},orderBy:{receivedAt:"desc"}}) : [];
   const equipmentEnabled = equipment ? equipment.device.enabled : !isLocalRuntime() && can(s.perms,"orders") && Boolean(await prisma.equipmentDevice.findFirst({where:{companyId:s.companyId,kind:"TECHNOVECTOR",enabled:true},select:{id:true}}));
+  const lastAlignment = !isLocalRuntime() && !posted && o.vehicleId && can(s.perms,"orders","VIEW") ? await prisma.vehicleDocument.findFirst({where:{companyId:s.companyId,vehicleId:o.vehicleId,source:"TECHNOVECTOR",performedAt:{lte:new Date(now)},rawData:{path:["adjustmentConfirmed"],equals:true}},orderBy:{performedAt:"desc"},select:{performedAt:true}}):null;
+  const alignmentOverdue = lastAlignment?.performedAt && isAlignmentOverdue(lastAlignment.performedAt,new Date(now));
+  const alignmentSettings = alignmentOverdue && linesEditable ? await prisma.company.findUnique({
+    where: { id: s.companyId }, select: { alignmentReminderWorkId: true },
+  }) : null;
+  const alignmentWork = alignmentSettings?.alignmentReminderWorkId ? await prisma.work.findFirst({
+    where: { companyId: s.companyId, id: alignmentSettings.alignmentReminderWorkId },
+    select: { id: true, name: true },
+  }) : null;
   const lastVisit = stats.orders.find((x) => x.id !== o.id && x.vehicleId === o.vehicleId && x.acceptedAt <= o.acceptedAt);
 
   return (
@@ -124,6 +138,7 @@ export default async function OrderPage({
       <PageTitle notice={<DocumentNotice />} tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
         actions={
           <DocToolbar exitHref="/app/orders" editable={linesEditable} post={canPost ? postAction.bind(null, o.id) : undefined}
+            beforePost={canPost && !posted && !isLocalRuntime() ? diagnosticCloseWarning.bind(null,o.id) : undefined}
             postAndClose unpost={canPost && posted ? unpostAction.bind(null, o.id) : undefined} />
         }
       >
@@ -131,7 +146,11 @@ export default async function OrderPage({
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
-      {tab === "info" && (equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} lastSeen={equipment?.device.agentLastSeenAt?.toISOString() ?? null} />}
+
+      {alignmentOverdue && lastAlignment?.performedAt && <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <strong>Рекомендуется проверка развала-схождения.</strong> Последняя подтверждённая регулировка: {formatDate(lastAlignment.performedAt)}. Прошло более шести месяцев. <Link className="underline" href={`/app/orders/${id}?tab=documents`}>История отчётов</Link>
+        {linesEditable && (alignmentWork ? <ActionForm action={addAlignmentReminderWork.bind(null,id)} className="mt-2 flex flex-wrap items-center gap-2"><input type="hidden" name="refId" value={alignmentWork.id}/><span>{alignmentWork.name}</span><Submit>Добавить работу</Submit></ActionForm> : <p className="mt-2">Работа не настроена или удалена. Выберите услугу в настройках интеграций.</p>)}
+      </div>}
       <OrderTabs orderId={o.id} tab={tab} counts={counts} hasDebt={t.due > 0} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-dashed border-slate-200 pb-3 text-sm text-slate-500">
@@ -299,7 +318,7 @@ export default async function OrderPage({
               <Link href={`/app/orders/${o.id}?tab=recommendations`} className="font-medium underline">Открыть рекомендации</Link>
             </div>
           )}
-          <OrderLineTables key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
+          <OrderLineTables equipment={(equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} lastSeen={equipment?.device.agentLastSeenAt?.toISOString() ?? null} />} key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
             canPrice={s.perms.flags.prices} canDiscount={s.perms.flags.discounts}
             executors={executors.map(({ id, name }) => ({ id, name }))} managers={managers.map(({ id, name }) => ({ id, name }))} workGroups={workGroups.map(({ id, name }) => ({ id, name }))}
             productGroups={productGroups.map(({ id, name }) => ({ id, name }))}
@@ -340,6 +359,7 @@ export default async function OrderPage({
         </>
       )}
 
+      {tab === "documents" && <VehicleDocuments reports={vehicleReports.map(r=>({id:r.id,date:(r.performedAt??r.receivedAt).toISOString(),source:r.source,parseStatus:r.parseStatus,actualDate:!!r.performedAt,rawData:r.source === "TECHNOVECTOR" || r.source === "LAUNCH" ? r.rawData : undefined,adjustmentConfirmed:!!(r.rawData && typeof r.rawData === "object" && !Array.isArray(r.rawData) && r.rawData.adjustmentConfirmed === true),canConfirm:!s.cloudReadOnly && can(s.perms,"orders","EDIT") && r.parseStatus === "PARTIAL" && !!r.performedAt && r.performedAt <= new Date(now)})).sort((a,b)=>b.date.localeCompare(a.date))} hasVehicle={!!o.vehicleId} orderId={id} />}
       {tab === "recommendations" && (o.vehicle ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
