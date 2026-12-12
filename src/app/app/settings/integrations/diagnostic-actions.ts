@@ -55,3 +55,23 @@ export async function receiveDiagnosticReports(_:FormState,_form:FormData):Promi
   return result&&!result.lastError?{ok:1}:{error:"Не удалось получить почту. Проверьте настройки."};
  }catch{return {error:"Ошибка обработки почты"};}
 }
+
+export async function attachDiagnosticReport(_:FormState,form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL")||!can(s.perms,"orders","EDIT"))return {error:"Недостаточно прав"};
+ const id=String(form.get("inboxId")??"");
+ const vehicleId=String(form.get("vehicleId")??"");
+ if(!id||!vehicleId||form.get("confirm")!=="on")return {error:"Выберите автомобиль и подтвердите привязку"};
+ try{
+  await prisma.$transaction(async tx=>{
+   const entry=await tx.diagnosticInbox.findFirst({where:{id,companyId:s.companyId,status:{in:["NEEDS_REVIEW","FAILED"]}}});
+   const vehicle=await tx.vehicle.findFirst({where:{id:vehicleId,companyId:s.companyId},select:{id:true}});
+   if(!entry||!vehicle)throw new Error("NOT_FOUND");
+   const document=await tx.vehicleDocument.upsert({where:{companyId_vehicleId_sha256:{companyId:s.companyId,vehicleId,sha256:entry.sha256}},create:{companyId:s.companyId,vehicleId,source:entry.source,pdf:entry.pdf,sha256:entry.sha256,receivedAt:entry.receivedAt,parseStatus:"PENDING"},update:{},select:{id:true}});
+   const updated=await tx.diagnosticInbox.updateMany({where:{id,companyId:s.companyId,status:{in:["NEEDS_REVIEW","FAILED"]}},data:{status:"STORED",documentId:document.id,errorCode:null}});
+   if(updated.count!==1)throw new Error("CONFLICT");
+  },{isolationLevel:"Serializable"});
+  revalidatePath("/app/settings/integrations");
+  return {ok:1};
+ }catch{return {error:"Не удалось привязать отчёт. Обновите журнал и повторите попытку."};}
+}
