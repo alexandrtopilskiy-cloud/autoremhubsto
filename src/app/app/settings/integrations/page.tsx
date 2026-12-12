@@ -11,6 +11,7 @@ import { CheckConnectionButton } from "./check-button";
 import { CheckEuroavtoButton } from "./check-euroavto-button";
 import { CheckAutoeuroButton } from "./check-autoeuro-button";
 import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports } from "./diagnostic-actions";
+import { DiagnosticAttach } from "./diagnostic-attach";
 import { EquipmentCard } from "./equipment-card";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -148,7 +149,7 @@ export default async function IntegrationsPage() {
                 <td className="p-2">{entry.source}</td>
                 <td className="p-2">{entry.status==="STORED"?"Сохранён":entry.status==="PENDING"?"Ожидает обработки":entry.status==="NEEDS_REVIEW"?"Требует проверки":entry.status==="FAILED"?"Ошибка обработки":"Неизвестный статус"}</td>
                 <td className="p-2">{entry.errorCode==="UNMATCHED_VIN"?"Автомобиль не определён":entry.errorCode==="UNSUPPORTED_SOURCE"?"Источник не поддерживается":entry.errorCode==="PROCESSING_FAILED"?"Не удалось обработать PDF":entry.errorCode?"Требуется проверка":"—"}</td>
-                <td className="p-2"><a className="text-blue-600 underline" href={`/api/diagnostic-inbox/${entry.id}`} target="_blank" rel="noreferrer">Исходный PDF</a> <a className="text-blue-600 underline" href={`/api/diagnostic-inbox/${entry.id}?download=1`}>Скачать</a> {entry.documentId && can(s.perms,"orders","VIEW") ? <a className="text-blue-600 underline" href={`/api/vehicle-documents/${entry.documentId}`} target="_blank" rel="noreferrer">Открыть PDF</a> : "—"}</td>
+                <td className="p-2"><a className="text-blue-600 underline" href={`/api/diagnostic-inbox/${entry.id}`} target="_blank" rel="noreferrer">Исходный PDF</a> <a className="text-blue-600 underline" href={`/api/diagnostic-inbox/${entry.id}?download=1`}>Скачать</a> {entry.documentId && can(s.perms,"orders","VIEW") ? <a className="text-blue-600 underline" href={`/api/vehicle-documents/${entry.documentId}`} target="_blank" rel="noreferrer">Открыть PDF</a> : "—"}{!s.cloudReadOnly && can(s.perms,"orders","EDIT") && ["NEEDS_REVIEW","FAILED"].includes(entry.status) && <DiagnosticAttach id={entry.id}/>}</td>
               </tr>)}</tbody>
             </table></div>}
           </Card></div>}
