@@ -121,6 +121,16 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
     const desired = after.get(table)!;
     const removed = [...before.get(table)!.entries()].filter(([key]) => !desired.has(key)).map(([, row]) => row.raw);
     if (!removed.length) continue;
+    if (!local && table === "Vehicle") {
+      const vehicleIds = removed.map(raw => String((JSON.parse(raw) as Row).id));
+      const document = await tx.vehicleDocument.findFirst({
+        where: { companyId: source.companyId, vehicleId: { in: vehicleIds } },
+        select: { id: true },
+      });
+      if (document) {
+        throw new UserError("Нельзя удалить автомобиль с диагностическими отчётами. Локальные изменения сохранены.");
+      }
+    }
     const id = Prisma.raw('"' + table + '"');
     const match = Prisma.join(primary(table).map(key => Prisma.raw(`t."${key}" = r."${key}"`)), " AND ");
     await tx.$executeRaw`DELETE FROM ${id} t USING
