@@ -7,6 +7,9 @@ import {isLocalRuntime} from "@/lib/local-runtime";
 import {revalidatePath} from "next/cache";
 import {checkDiagnosticMailbox} from "@/lib/services/diagnostic-mail";
 import {runDiagnosticCycle} from "@/lib/services/diagnostic-cycle";
+import {extractPdfText} from "@/lib/services/pdf-text";
+import {parseLaunchText} from "@/lib/services/diagnostic-text";
+import {createHash} from "node:crypto";
 import type {FormState} from "@/lib/actions";
 
 export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<FormState>{
@@ -94,4 +97,24 @@ export async function retryDiagnosticReport(_:FormState,form:FormData):Promise<F
   revalidatePath("/app/settings/integrations");
   return {ok:1};
  }catch{return {error:"Не удалось поставить отчёт в очередь"};}
+}
+
+export async function reparseDiagnosticReport(_:FormState,form:FormData):Promise<FormState>{
+ const s=await requireSession();
+ if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL")||!can(s.perms,"orders","EDIT"))return {error:"Недостаточно прав"};
+ const id=String(form.get("inboxId")??"");
+ try{
+  const entry=await prisma.diagnosticInbox.findFirst({where:{id,companyId:s.companyId,status:"STORED",source:"LAUNCH"},select:{documentId:true}});
+  if(!entry?.documentId)return {error:"Документ недоступен"};
+  const document=await prisma.vehicleDocument.findFirst({where:{id:entry.documentId,companyId:s.companyId,source:"LAUNCH"},select:{id:true,pdf:true,sha256:true}});
+  if(!document||createHash("sha256").update(document.pdf).digest("hex")!==document.sha256)return {error:"Не удалось проверить целостность PDF"};
+  const rawText=await extractPdfText(document.pdf);
+  const rawData=parseLaunchText(rawText);
+  const company=await prisma.company.findUniqueOrThrow({where:{id:s.companyId},select:{utcOffset:true}});
+  const performedAt=rawData.localDateTime?new Date(Date.parse(rawData.localDateTime+"Z")-company.utcOffset*60000):null;
+  const updated=await prisma.vehicleDocument.updateMany({where:{id:document.id,companyId:s.companyId,sha256:document.sha256},data:{rawText,rawData,performedAt,parseStatus:"PARTIAL",parserVersion:"launch-text-1"}});
+  if(updated.count!==1)return {error:"Документ изменился. Повторите попытку"};
+  revalidatePath("/app/settings/integrations");
+  return {ok:1};
+ }catch{return {error:"Не удалось повторно разобрать PDF. Исходный документ сохранён."};}
 }
