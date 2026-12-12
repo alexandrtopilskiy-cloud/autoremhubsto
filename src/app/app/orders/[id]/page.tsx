@@ -25,6 +25,7 @@ import { InspectionEditor } from "./inspection-editor";
 import { OrderLineTables } from "./order-line-tables";
 import {
   addPaymentAction,
+  diagnosticCloseWarning,
   saveInspectionAction,
   postAction,
   unpostAction,
@@ -126,6 +127,7 @@ export default async function OrderPage({
       <PageTitle notice={<DocumentNotice />} tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
         actions={
           <DocToolbar exitHref="/app/orders" editable={linesEditable} post={canPost ? postAction.bind(null, o.id) : undefined}
+            beforePost={canPost && !posted && !isLocalRuntime() ? diagnosticCloseWarning.bind(null,o.id) : undefined}
             postAndClose unpost={canPost && posted ? unpostAction.bind(null, o.id) : undefined} />
         }
       >
