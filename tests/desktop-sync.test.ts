@@ -64,7 +64,9 @@ async function activate(f: Awaited<ReturnType<typeof fixture>>) {
 it("закрывает запись по СТО, применяет данные и открывает доступ только после подтверждения второй базы", async () => {
   const a = await fixture("alpha"), b = await fixture("beta");
   const removed = await createOrder(a.company.id, { clientId: a.client.id });
+  const alignmentWork = await prisma.work.create({ data: { companyId: a.company.id, name: "Alignment test" } });
   const sync = await activate(a);
+  await prisma.company.update({ where: { id: a.company.id }, data: { alignmentReminderWorkId: alignmentWork.id } });
   const wire = await sync.transport({ kind: "probe" });
   expect(wire.status).toBe(200);
   expect(await wire.json()).toEqual({ mode: "online" });
@@ -80,6 +82,10 @@ it("закрывает запись по СТО, применяет данные
   expect(await sync.call({ kind: "probe" }, randomUUID())).toEqual({ status: 403 });
   expect(await sync.call({ kind: "pulse", digest: sync.baseline.digest, initialized: true })).toEqual({ status: 200, body: { mode: "blocked" } });
   const local = structuredClone(sync.baseline);
+  const companyTable = local.tables.find(table => table.table === "Company")!;
+  expect(JSON.parse(companyTable.rows[0])).not.toHaveProperty("alignmentReminderWorkId");
+  companyTable.rows[0] = companyTable.rows[0].replace('"name": "alpha"', '"name": "alpha local"');
+  expect(JSON.parse(companyTable.rows[0]).name).toBe("alpha local");
   // Preserve the exact PostgreSQL JSON text for all fields other than the one edited.
   const workOrders = local.tables.find(table => table.table === "WorkOrder")!;
   const original = workOrders.rows.find(row => row.includes(a.order.id))!;
@@ -97,6 +103,9 @@ it("закрывает запись по СТО, применяет данные
   if (reply.status !== 200 || !("snapshot" in reply.body) || !reply.body.snapshot) throw new Error("Upload missing");
   const saved = await prisma.workOrder.findUniqueOrThrow({ where: { id: a.order.id } });
   expect(saved.reason).toBe("Локальная причина");
+  expect(await prisma.company.findUniqueOrThrow({ where: { id: a.company.id } })).toMatchObject({
+    name: "alpha local", alignmentReminderWorkId: alignmentWork.id,
+  });
   expect(await prisma.workOrder.findUnique({ where: { id: removed.id } })).toBeNull();
   expect(await prisma.workOrder.findUnique({ where: { id: createdId } }))
     .toMatchObject({ companyId: a.company.id, reason: "Новый офлайн-наряд", number: 3 });
