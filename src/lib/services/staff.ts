@@ -68,7 +68,8 @@ export async function createEmployee(companyId: string, input: unknown) {
 
 export async function updateEmployee(companyId: string, id: string, input: unknown) {
   await ownEmployee(prisma, companyId, id);
-  const { kind: _kind, ...data } = withActive(employeeSchema.parse(input));
+  const data: Omit<ReturnType<typeof withActive>, "kind"> & { kind?: EmployeeKind } = withActive(employeeSchema.parse(input));
+  delete data.kind;
   return prisma.employee.update({ where: { id }, data });
 }
 
