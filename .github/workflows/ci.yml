@@ -42,9 +42,20 @@ jobs:
       - name: Install PDF extraction dependency
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
-      - name: Preview compatible dependency updates
-        run: npm audit fix --dry-run --ignore-scripts --json
-        continue-on-error: true
+      - name: Generate compatible dependency lockfile candidate
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts || true
+          git diff --exit-code -- package.json
+          npm ci
+          mkdir -p /tmp/dependency-candidate
+          cp package-lock.json /tmp/dependency-candidate/
+      - name: Upload candidate lockfile
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-lockfile-candidate
+          path: /tmp/dependency-candidate/package-lock.json
       - name: Dependency security audit
         run: npm audit --audit-level=critical
         continue-on-error: true
