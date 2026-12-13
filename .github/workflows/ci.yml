@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     permissions:
-      contents: read
+      contents: write
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -25,6 +25,8 @@ jobs:
       TEST_DATABASE_URL: postgresql://sto:sto@localhost:5432/sto_test
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
@@ -56,6 +58,16 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Persist validated Unzipper override
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add package.json package-lock.json
+            git commit -m 'Persist validated Unzipper override'
+            git push origin HEAD:refs/heads/refactor/code-quality
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: AutoRemHub-PC-windows-x64
