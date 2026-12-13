@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -25,8 +25,6 @@ jobs:
       TEST_DATABASE_URL: postgresql://sto:sto@localhost:5432/sto_test
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
@@ -49,27 +47,12 @@ jobs:
       - name: Verify XLSX roundtrip
         run: |
           node -e 'const ExcelJS = require("exceljs"); (async () => { const w = new ExcelJS.Workbook(); w.addWorksheet("Test").getCell("A1").value = "test"; const b = await w.xlsx.writeBuffer(); const r = new ExcelJS.Workbook(); await r.xlsx.load(b); if (r.getWorksheet("Test").getCell("A1").value !== "test") throw Error("Excel roundtrip failed"); })().catch(e => { console.error(e); process.exitCode = 1; });'
-      - name: Validate Zod 4 migration
-        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
-        run: |
-          npm install --save-exact zod@4.6.7
-          npm ci
       - name: Dependency security audit
         run: npm audit --audit-level=critical
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - name: Persist validated Zod migration
-        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          if ! git diff --quiet -- package.json package-lock.json; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add package.json package-lock.json
-            git commit -m 'Persist validated Zod migration'
-            git push origin HEAD:refs/heads/refactor/code-quality
-          fi
       - uses: actions/upload-artifact@v6
         with:
           name: AutoRemHub-PC-windows-x64
