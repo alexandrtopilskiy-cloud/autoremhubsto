@@ -17,13 +17,13 @@ jobs:
           POSTGRES_DB: sto_test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U sto" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U sto -d sto_test" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://sto:sto@localhost:5432/sto_test
       TEST_DATABASE_URL: postgresql://sto:sto@localhost:5432/sto_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: false
@@ -33,7 +33,7 @@ jobs:
           go test ./...
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false \
             -ldflags="-s -w -H=windowsgui" -o ../public/downloads/AutoRemHub-PC.exe .
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -46,7 +46,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: AutoRemHub-PC-windows-x64
           path: public/downloads/AutoRemHub-PC.exe
@@ -57,15 +57,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: false
       - name: Test local snapshot with Windows DPAPI
         working-directory: workstation
         run: go test ./...
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: AutoRemHub-PC-windows-x64
       - name: Open pairing dialog and check input
