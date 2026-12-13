@@ -42,6 +42,9 @@ jobs:
       - name: Install PDF extraction dependency
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
+      - name: Dependency security audit
+        run: npm audit --audit-level=critical
+        continue-on-error: true
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
