@@ -46,7 +46,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: AutoRemHub-PC-windows-x64
           path: public/downloads/AutoRemHub-PC.exe
