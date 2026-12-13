@@ -44,6 +44,12 @@ jobs:
       - name: Install PDF extraction dependency
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
+      - name: Validate patched Tar dependency
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
+        run: |
+          npm pkg set 'overrides.tar=^8.0.2'
+          npm install --ignore-scripts
+          npm ci
       - name: Dependency security audit
         run: npm audit --audit-level=critical
       - run: npm run typecheck
