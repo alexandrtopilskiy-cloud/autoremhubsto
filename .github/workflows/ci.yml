@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -25,8 +25,6 @@ jobs:
       TEST_DATABASE_URL: postgresql://sto:sto@localhost:5432/sto_test
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
@@ -46,20 +44,6 @@ jobs:
       - name: Install PDF extraction dependency
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
-      - name: Generate compatible dependency lockfile candidate
-        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
-        run: |
-          npm audit fix --package-lock-only --ignore-scripts || true
-          git diff --exit-code -- package.json
-          npm ci
-          mkdir -p /tmp/dependency-candidate
-          cp package-lock.json /tmp/dependency-candidate/
-      - name: Upload candidate lockfile
-        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
-        uses: actions/upload-artifact@v6
-        with:
-          name: dependency-lockfile-candidate
-          path: /tmp/dependency-candidate/package-lock.json
       - name: Dependency security audit
         run: npm audit --audit-level=critical
         continue-on-error: true
@@ -67,16 +51,6 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - name: Persist validated dependency lockfile
-        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          if ! git diff --quiet -- package-lock.json; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add package-lock.json
-            git commit -m 'Persist validated compatible dependency updates'
-            git push origin HEAD:refs/heads/refactor/code-quality
-          fi
       - uses: actions/upload-artifact@v6
         with:
           name: AutoRemHub-PC-windows-x64
