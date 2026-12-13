@@ -56,7 +56,7 @@ jobs:
               if (Test-Path $file) { Get-Content $file -Tail 60 }
             }
           }
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: AutoRemHub-Setup-x64
           path: dist/AutoRemHub-Setup-x64.exe
