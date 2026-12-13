@@ -44,6 +44,9 @@ jobs:
       - name: Install PDF extraction dependency
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
+      - name: Test Vitest 5 migration
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
+        run: npm install --save-dev --save-exact vitest@5.1.2
       - name: Dependency security audit
         run: npm audit --audit-level=critical
         continue-on-error: true
