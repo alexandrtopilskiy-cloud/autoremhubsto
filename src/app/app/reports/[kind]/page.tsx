@@ -1,7 +1,7 @@
 import { can } from "@/lib/permissions";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Card, Field, Input, td, th } from "@/components/ui";
+import { Card, Field, Input, PageTitle, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { formatCell, isReportKind, REPORTS } from "@/lib/report-registry";
 import { reportPeriod } from "@/lib/report-period";
@@ -31,6 +31,7 @@ export default async function ReportPage({
 
   return (
     <div className="flex flex-col gap-4">
+      <PageTitle tab={def.label}>{def.label}</PageTitle>
       <LiveForm className="flex flex-wrap items-end gap-2 print:hidden">
         {def.period === "range" && (
           <Field label="С">

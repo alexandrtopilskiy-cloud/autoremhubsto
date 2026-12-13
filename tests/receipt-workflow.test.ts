@@ -51,3 +51,29 @@ it("проводит приход поставщика в склад, показ
   await expect(updateReceipt(companyId, rossko.id, { supplierId: euroavto.supplierId })).rejects.toThrow("Поставщика нельзя изменить");
   expect(await getReceipt(companyId, rossko.id)).toMatchObject({ paid: 6000 });
 });
+
+it("отбирает ненулевые остатки по артикулу и производителю, включая отрицательные остатки", async () => {
+  const { company: { id: companyId } } = await registerCompany({
+    name: "Владелец", companyName: "Склад", email: "report-stock@example.test", password: "password123",
+  });
+  const fixtures = [
+    { name: "Остаток", article: "ABC-1", brand: "Bosch", quantities: [3] },
+    { name: "Ноль", article: "ABC-2", brand: "Bosch", quantities: [2, -2] },
+    { name: "Минус", article: "ABC-3", brand: "Bosch", quantities: [1, -3] },
+    { name: "Другой бренд", article: "ABC-4", brand: "Valeo", quantities: [2] },
+    { name: "Без движений", article: "ABC-5", brand: "Bosch", quantities: [] },
+  ];
+  for (const { quantities, ...data } of fixtures) {
+    const product = await createProduct(companyId, data);
+    await prisma.stockMove.createMany({
+      data: quantities.map((qty, index) => ({
+        companyId, productId: product.id, qty, cost: 8000, kind: qty > 0 ? "RECEIPT" : "ORDER", docId: `${product.id}-${index}`,
+      })),
+    });
+  }
+  const rows = await stockBalances(companyId, undefined, { article: "abc-", brand: "bosch", nonzero: true, all: true });
+  expect(rows.map(({ article, qty, value }) => ({ article, qty, value })).sort((a, b) => a.article!.localeCompare(b.article!))).toEqual([
+    { article: "ABC-1", qty: 3, value: 24000 },
+    { article: "ABC-3", qty: -2, value: -16000 },
+  ]);
+});
