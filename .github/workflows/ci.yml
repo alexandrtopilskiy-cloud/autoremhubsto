@@ -47,6 +47,11 @@ jobs:
       - name: Verify XLSX roundtrip
         run: |
           node -e 'const ExcelJS = require("exceljs"); (async () => { const w = new ExcelJS.Workbook(); w.addWorksheet("Test").getCell("A1").value = "test"; const b = await w.xlsx.writeBuffer(); const r = new ExcelJS.Workbook(); await r.xlsx.load(b); if (r.getWorksheet("Test").getCell("A1").value !== "test") throw Error("Excel roundtrip failed"); })().catch(e => { console.error(e); process.exitCode = 1; });'
+      - name: Validate Zod 4 migration
+        if: github.event_name == 'pull_request' && github.head_ref == 'refactor/code-quality'
+        run: |
+          npm install --save-exact zod@4.6.7
+          npm ci
       - name: Dependency security audit
         run: npm audit --audit-level=critical
       - run: npm run typecheck
