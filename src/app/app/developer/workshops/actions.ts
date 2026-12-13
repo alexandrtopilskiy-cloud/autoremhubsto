@@ -10,7 +10,7 @@ import {
   resetWorkshopMemberPassword, WORKSHOPS_PATH,
 } from "@/lib/services/platform-admin";
 
-export async function setWorkshopBlockedAction(companyId: string, blocked: boolean, _: FormState, _fd: FormData) {
+export async function setWorkshopBlockedAction(companyId: string, blocked: boolean) {
   const actor = await requirePlatformAdmin();
   const result = await run(async () => {
     if (companyId === actor.companyId) throw new UserError("Нельзя заблокировать СТО, в которой открыт ваш кабинет");
@@ -23,7 +23,7 @@ export async function setWorkshopBlockedAction(companyId: string, blocked: boole
   return result;
 }
 
-export async function setWorkshopMemberBlockedAction(companyId: string, memberId: string, blocked: boolean, _: FormState, _fd: FormData) {
+export async function setWorkshopMemberBlockedAction(companyId: string, memberId: string, blocked: boolean) {
   const actor = await requirePlatformAdmin();
   const result = await run(() => changeWorkshopMemberBlock(companyId, memberId, actor.userId, blocked));
   if (result?.ok) revalidatePath(`${WORKSHOPS_PATH}/${companyId}`);

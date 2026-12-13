@@ -782,7 +782,8 @@ async function applyOrders(tx: Tx, companyId: string, docs: OrderDoc[], out: AdD
     await tx.payment.deleteMany({ where: { orderId: { in: old } } });
     await tx.stockMove.deleteMany({ where: { companyId, kind: "ORDER", docId: { in: old } } });
     for (const h of headers.filter((x) => old.includes(x.id!))) {
-      const { id, companyId: _c, ...data } = h;
+      const { id, companyId, ...data } = h;
+      if (companyId !== h.companyId) throw new Error("Invalid company");
       await tx.workOrder.update({ where: { id }, data });
     }
   }
@@ -834,7 +835,7 @@ async function applyInvoices(tx: Tx, companyId: string, kind: "receipts" | "sale
   );
 
   // поставщик — по ИНН, затем по наименованию; покупатель — как клиент заказ-наряда
-  let supplier = (_: Party): string | null => null;
+  let supplier: (party: Party) => string | null = () => null;
   const made: NewClients = { clients: [], contacts: [], vehicles: [] };
   let ix: ClientIndex | null = null;
   if (receipts) {
@@ -935,7 +936,8 @@ async function applyInvoices(tx: Tx, companyId: string, kind: "receipts" | "sale
     createdAt: h.d.opened,
   });
   for (const h of heads.filter((x) => old.includes(x.id))) {
-    const { companyId: _c, ...data } = base(h);
+    const data: Omit<ReturnType<typeof base>, "companyId"> & { companyId?: string } = base(h);
+    delete data.companyId;
     if (receipts) await tx.receipt.update({ where: { id: h.id }, data: { ...data, supplierId: h.partyId } });
     else await tx.sale.update({ where: { id: h.id }, data: { ...data, clientId: h.partyId } });
   }

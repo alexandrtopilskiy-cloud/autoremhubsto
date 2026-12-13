@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint src prisma tests --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "prisma migrate dev",
@@ -26,7 +26,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "soap": "^1.14.1",
-    "zod": "^3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
@@ -41,6 +41,22 @@
     "tailwindcss": "^4.1.14",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.23"
+    },
+    "tar": "^8.0.2",
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1",
+      "archiver": "^7.0.1"
+    },
+    "glob": "^14.0.6",
+    "@prisma/config": {
+      "deepmerge-ts": "^8.0.0",
+      "effect": ">3.22.0 <4"
+    }
   }
 }

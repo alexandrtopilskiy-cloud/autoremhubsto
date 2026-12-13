@@ -40,13 +40,13 @@ export async function saveDiagnosticMailbox(_:FormState,form:FormData):Promise<F
  return {ok:1};
 }
 
-export async function checkDiagnosticConnection(_:FormState,_form:FormData):Promise<FormState>{
+export async function checkDiagnosticConnection():Promise<FormState>{
  const s=await requireSession();
  if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
  return await checkDiagnosticMailbox(s.companyId)?{ok:1}:{error:"Не удалось подключиться к IMAP. Проверьте сервер, логин и пароль приложения."};
 }
 
-export async function receiveDiagnosticReports(_:FormState,_form:FormData):Promise<FormState>{
+export async function receiveDiagnosticReports():Promise<FormState>{
  const s=await requireSession();
  if(isLocalRuntime()||s.cloudReadOnly||!can(s.perms,"settings","FULL"))return {error:"Недостаточно прав"};
  const mailbox=await prisma.diagnosticMailbox.findFirst({where:{companyId:s.companyId,enabled:true},select:{id:true}});

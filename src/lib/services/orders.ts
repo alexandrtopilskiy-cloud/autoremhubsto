@@ -32,7 +32,8 @@ const optText = z
   .optional()
   .transform((v) => (v ? v : null));
 const kop = z.coerce.number().int("Сумма в копейках");
-const percent = z.coerce.number().int().min(0).max(100).default(0);
+const percentValue = z.coerce.number().int().min(0).max(100);
+const percent = percentValue.default(0);
 const decimal = z.coerce.number().positive("Должно быть больше нуля");
 
 export const orderHeaderSchema = z.object({
@@ -363,7 +364,7 @@ export async function lockEditableOrder(tx: Tx, companyId: string, orderId: stri
 
 /** A fixed-price catalog entry is billed as one unit per repetition. */
 export async function addWorkFromCatalog(companyId: string, orderId: string, input: unknown, transaction?: Tx) {
-  const data = fromCatalogSchema.extend({ discount: percent.optional() }).parse(input);
+  const data = fromCatalogSchema.extend({ discount: percentValue.optional() }).parse(input);
   const save = async (tx: Tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
     const w = await tx.work.findFirst({ where: { id: data.refId, companyId } });
@@ -393,7 +394,7 @@ export async function addWorkFromCatalog(companyId: string, orderId: string, inp
 }
 
 export async function addItemFromCatalog(companyId: string, orderId: string, input: unknown, transaction?: Tx) {
-  const data = fromCatalogSchema.extend({ discount: percent.optional() }).parse(input);
+  const data = fromCatalogSchema.extend({ discount: percentValue.optional() }).parse(input);
   const save = async (tx: Tx) => {
     const order = await lockEditableOrder(tx, companyId, orderId);
     await checkLineEmployee(tx, companyId, data.managerId, "MANAGER");
@@ -415,7 +416,7 @@ export async function addItemFromCatalog(companyId: string, orderId: string, inp
   return transaction ? save(transaction) : prisma.$transaction(save);
 }
 
-const pricedLineChanges = z.object({ price: kop.min(0).max(2147483647).optional(), discount: percent.optional(), managerId: optId.optional() });
+const pricedLineChanges = z.object({ price: kop.min(0).max(2147483647).optional(), discount: percentValue.optional(), managerId: optId.optional() });
 const workLineChanges = pricedLineChanges.extend({
   unitNormHours: decimal.min(0.01).max(999999.99).multipleOf(0.01),
   multiplicity: decimal.min(0.01).max(999999.99).multipleOf(0.01),

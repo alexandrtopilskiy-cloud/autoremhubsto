@@ -24,7 +24,7 @@ export const workSchema = z.object({
 
 /** Работа из формы: группа обязательна. */
 export const workFormSchema = workSchema.extend({
-  groupId: z.string({ required_error: "Выберите группу" }).trim().min(1, "Выберите группу"),
+  groupId: z.preprocess((value) => value === undefined ? "" : value, z.string().trim().min(1, "Выберите группу")),
 });
 
 export const productSchema = z.object({
