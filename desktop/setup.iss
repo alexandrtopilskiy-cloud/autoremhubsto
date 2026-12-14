@@ -2,7 +2,9 @@
 [Setup]
 AppId=AutoRemHub-STO-Offline-Cabinet
 AppName={#ProductName}
-AppVersion=1.0.0
+AppVersion={#WebVersion}
+VersionInfoVersion={#WebVersion}.0
+VersionInfoProductTextVersion={#WebVersion}
 AppPublisher=AutoRemHub
 DefaultDirName={localappdata}\Programs\AutoRemHub STO
 DefaultGroupName={#ProductName}

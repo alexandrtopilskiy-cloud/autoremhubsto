@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { isLocalRuntime } from "../local-runtime";
 import { UserError } from "../errors";
+import { desktopFormat, replicaFormat } from "./offline-replica";
 import { restoreReplica } from "./offline-replica-restore";
 
 const origin = "https://sto.autoremhub.ru";
@@ -17,7 +18,7 @@ export const localSetupSchema = z.object({
 });
 
 export const snapshotResponse = z.object({
-  format: z.number().int(),
+  format: z.literal([replicaFormat, desktopFormat]),
   companyId: z.string().min(1),
   masterUserId: z.string().min(1),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -111,8 +112,8 @@ export async function restoreLocalCabinet(
 
   const ask = (digest?: string) => {
     const at = Date.now();
-    const message = JSON.stringify(["autoremhubsto/desktop-replica/v1", digest ? "confirm" : "snapshot", code, at, digest ?? null]);
-    return request("/api/offline/workstation/desktop-replica", { code, at, ...(digest ? { digest } : {}), ...deviceProof(key, message) });
+    const message = JSON.stringify([`autoremhubsto/desktop-replica/v${desktopFormat}`, digest ? "confirm" : "snapshot", code, at, digest ?? null]);
+    return request("/api/offline/workstation/desktop-replica", { code, at, format: desktopFormat, ...(digest ? { digest } : {}), ...deviceProof(key, message) });
   };
   const snapshot = snapshotResponse.safeParse(await ask());
   if (!snapshot.success) throw new UserError("Снимок СТО несовместим с версией Windows-приложения.");

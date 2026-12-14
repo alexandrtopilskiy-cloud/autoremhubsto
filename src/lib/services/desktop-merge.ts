@@ -1,15 +1,15 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { UserError } from "../errors";
-import { replicaDigest, replicaFormat, replicaTables, readReplica, replicaServerOnlyColumns } from "./offline-replica";
+import { replicaDigest, replicaFormat, desktopFormat, tablesFor, type ReplicaFormat, readReplica, replicaServerOnlyColumns } from "./offline-replica";
 import { cacheFields, restoreOrder, type ReplicaSnapshot } from "./offline-replica-restore";
 
 export const syncSnapshotSchema = z.object({
-  format: z.literal(replicaFormat),
+  format: z.literal([replicaFormat, desktopFormat]),
   companyId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
-  tables: z.array(z.object({ table: z.string(), rows: z.array(z.string()) })).length(replicaTables.length),
-});
+  tables: z.array(z.object({ table: z.string(), rows: z.array(z.string()) })),
+}).refine(value => value.tables.length === tablesFor(value.format).length);
 
 type Row = Record<string, unknown>;
 type Indexed = Map<string, Map<string, { row: Row; raw: string }>>;
@@ -22,9 +22,10 @@ const primary = (table: string) => {
 const identity = (row: Row, fields: readonly string[]) => JSON.stringify(fields.map((field) => row[field]));
 
 function index(snapshot: ReplicaSnapshot): Indexed {
+  const replicaTables = tablesFor(snapshot.format);
   if (snapshot.tables.some((x, i) => x.table !== replicaTables[i]) ||
       snapshot.tables.length !== replicaTables.length ||
-      replicaDigest(snapshot.companyId, snapshot.tables) !== snapshot.digest) {
+      replicaDigest(snapshot.companyId, snapshot.tables, snapshot.format) !== snapshot.digest) {
     throw new UserError("Контрольная сумма базы не совпадает.");
   }
   return new Map(snapshot.tables.map(({ table, rows }) => {
@@ -43,7 +44,7 @@ function index(snapshot: ReplicaSnapshot): Indexed {
   }));
 }
 
-function validateScope(rows: Indexed, companyId: string) {
+function validateScope(rows: Indexed, companyId: string, format: ReplicaFormat) {
   const company = rows.get("Company")!;
   if (company.size !== 1 || !company.has(JSON.stringify([companyId]))) {
     throw new UserError("Сверка ограничена одной СТО.");
@@ -51,7 +52,7 @@ function validateScope(rows: Indexed, companyId: string) {
   const indexes = new Map<string, Set<string>>();
   for (const [table, entries] of rows) {
     const refs = models.get(table)!.fields.filter(f => f.relationFromFields?.length);
-    const omitted = replicaServerOnlyColumns(table);
+    const omitted = replicaServerOnlyColumns(table, format);
     for (const { row } of entries.values()) {
       if (Object.hasOwn(row, "companyId") && row.companyId !== companyId) throw new UserError("Обнаружены данные другой СТО.");
       for (const ref of refs) {
@@ -74,8 +75,9 @@ function validateScope(rows: Indexed, companyId: string) {
 
 export function reconcileReplica(base: ReplicaSnapshot, local: ReplicaSnapshot, cloud: ReplicaSnapshot): ReplicaSnapshot {
   if (base.companyId !== local.companyId || local.companyId !== cloud.companyId) throw new UserError("Снимки разных СТО.");
+  if (base.format !== local.format || local.format !== cloud.format) throw new UserError("Разные версии снимков.");
   const a = index(base), l = index(local), c = index(cloud);
-  const tables = replicaTables.map(table => {
+  const tables = tablesFor(cloud.format).map(table => {
     const common = a.get(table)!, ours = l.get(table)!, theirs = c.get(table)!;
     const merged = new Map(theirs);
     for (const key of new Set([...common.keys(), ...ours.keys()])) {
@@ -104,16 +106,17 @@ export function reconcileReplica(base: ReplicaSnapshot, local: ReplicaSnapshot, 
       }).map(({raw}) => raw),
     };
   });
-  return { format: replicaFormat, companyId: cloud.companyId, digest: replicaDigest(cloud.companyId, tables), tables };
+  return { format: cloud.format, companyId: cloud.companyId, digest: replicaDigest(cloud.companyId, tables, cloud.format), tables };
 }
 
 export async function applyReplica(tx: Prisma.TransactionClient, source: ReplicaSnapshot, target: ReplicaSnapshot, local: boolean) {
   if (source.companyId !== target.companyId) throw new UserError("Снимки разных СТО.");
+  if (source.format !== target.format) throw new UserError("Разные версии снимков.");
   if (source.digest === target.digest) return source;
   const before = index(source), after = index(target);
-  validateScope(after, source.companyId);
+  validateScope(after, source.companyId, source.format);
   await tx.$queryRaw`SELECT set_config('sto.sync_company', ${source.companyId}, true)`;
-  const order = restoreOrder();
+  const order = restoreOrder(source.format);
   // Delete dependents before their parent. Updates that would violate any constraint
   // roll back the whole batch, including the server's write lock.
   for (const table of [...order].reverse()) {
@@ -147,23 +150,23 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
     const fields = models.get(table)!.fields.filter(f => f.kind !== "object");
     const defaults: Record<string, unknown> = Object.fromEntries(fields.filter(f => Object.hasOwn(cacheFields, f.name)).map(f => [f.name, cacheFields[f.name]]));
     if (table === "User") Object.assign(defaults, { passwordHash: "!", platformAdmin: false });
-    const updates = fields.filter(f => !keys.includes(f.name) && !["passwordHash", "platformAdmin"].includes(f.name) && !replicaServerOnlyColumns(table).includes(f.name))
+    const updates = fields.filter(f => !keys.includes(f.name) && !["passwordHash", "platformAdmin"].includes(f.name) && !replicaServerOnlyColumns(table, source.format).includes(f.name))
       .map(f => Prisma.raw(`"${f.name}" = EXCLUDED."${f.name}"`));
     // Legacy clients can rename a customer without sending structured names.
-    if (table === "Client") {
+    if (source.format === replicaFormat && table === "Client") {
       for (const column of replicaServerOnlyColumns(table)) {
         const field = Prisma.raw(`"${column}"`);
         updates.push(Prisma.sql`${field} = CASE WHEN ${id}."name" = EXCLUDED."name" AND ${id}."kind" = EXCLUDED."kind" THEN ${id}.${field} END`);
       }
     }
     // The installed client can edit effective hours and product links without knowing the new fields.
-    if (table === "WorkOrderWork") {
+    if (source.format === replicaFormat && table === "WorkOrderWork") {
       for (const column of replicaServerOnlyColumns(table)) {
         const field = Prisma.raw(`"${column}"`);
         updates.push(Prisma.sql`${field} = CASE WHEN ${id}."normHours" = EXCLUDED."normHours" THEN ${id}.${field} END`);
       }
     }
-    if (table === "WorkOrderItem") {
+    if (source.format === replicaFormat && table === "WorkOrderItem") {
       updates.push(Prisma.sql`"unit" = CASE WHEN ${id}."productId" IS NOT DISTINCT FROM EXCLUDED."productId" THEN ${id}."unit" END`);
     }
     // Never let an upsert target a row outside the scoped current snapshot.
@@ -176,7 +179,7 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
         SELECT 1 FROM jsonb_populate_recordset(NULL::${id}, ${"[" + authorized.join(",") + "]"}::jsonb) old WHERE ${match}
       )`;
   }
-  const result = await readReplica(tx, source.companyId);
+  const result = await readReplica(tx, source.companyId, source.format);
   if (result.digest !== target.digest) throw new UserError("Итоговая сверка базы не прошла. Исходные данные сохранены.");
   return result;
 }

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
+import { isLocalRuntime, localCheckpoint } from "../local-runtime";
 import { ownOrganization } from "../tenant";
 
 const opt = z
@@ -48,6 +49,7 @@ export async function updateOrganization(companyId: string, id: string, input: u
 }
 
 
-export async function branchPrefixOf(companyId: string, db: Pick<Prisma.TransactionClient, "company"> = prisma) {
+export async function branchPrefixOf(companyId: string, db: Pick<Prisma.TransactionClient, "company" | "$queryRaw"> = prisma) {
+  if (isLocalRuntime()) return (await localCheckpoint(db, companyId))?.prefix ?? null;
   return (await db.company.findUniqueOrThrow({ where: { id: companyId }, select: { branchPrefix: true } })).branchPrefix;
 }

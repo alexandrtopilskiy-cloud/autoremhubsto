@@ -3,17 +3,18 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { UserError } from "../errors";
 import { applyReplica, reconcileReplica, syncSnapshotSchema } from "./desktop-merge";
-import { readReplica, replicaRequestSchema } from "./offline-replica";
+import { readReplica, replicaRequestSchema, desktopFormat, replicaFormat } from "./offline-replica";
 import { lockReserve } from "./offline-reserve";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const proofSchema = digest;
 const uuid = z.string().uuid();
 export const leaseDuration = 45_000;
+const format = z.literal([replicaFormat, desktopFormat]).default(replicaFormat);
 const operations = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("pulse"), digest, initialized: z.boolean() }),
+  z.object({ kind: z.literal("pulse"), format, digest, initialized: z.boolean() }),
   z.object({ kind: z.literal("probe") }),
-  z.object({ kind: z.literal("finish"), id: uuid, digest }),
+  z.object({ kind: z.literal("finish"), format, id: uuid, digest }),
   z.object({ kind: z.literal("sync"), id: uuid, proof: proofSchema.optional(), baseline: syncSnapshotSchema, local: syncSnapshotSchema }),
 ]);
 export const desktopSyncRequest = replicaRequestSchema.omit({ digest: true }).extend({
@@ -94,7 +95,13 @@ export async function requestDesktopSync(request: Request) {
     if (input.kind === "pulse" && (expired || workstation.reserve.phase !== "ONLINE")) {
       return { status: 200, body: { mode: "blocked" } } as const;
     }
-    const cloud = await readReplica(tx, companyId);
+    const requestedFormat = input.kind === "sync" ? input.local.format : input.format;
+    if (input.kind === "sync" && input.baseline.format !== requestedFormat) return { status: 400 } as const;
+    const cloud = await readReplica(tx, companyId, requestedFormat);
+    // Only the server supplies the display prefix. No other branch or holding data is copied.
+    const metadata = requestedFormat === desktopFormat
+      ? await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { branchPrefix: true } })
+      : {};
     if (input.kind === "pulse" && !state && !input.initialized && input.digest !== cloud.digest) {
       return { status: 409, body: { error: "В прежней локальной базе есть расхождения. Она сохранена. Согласуйте данные перед включением синхронизации." } } as const;
     }
@@ -142,7 +149,7 @@ export async function requestDesktopSync(request: Request) {
           },
         });
       }
-      return { status: 200, body: { mode: "online", digest: snapshot.digest, proof: proof(snapshot.digest), snapshot } } as const;
+      return { status: 200, body: { mode: "online", ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest), snapshot } } as const;
     }
 
     // The request timestamp caps the deadline even if a snapshot takes time to build.
@@ -152,7 +159,7 @@ export async function requestDesktopSync(request: Request) {
       where: { companyId }, create: { companyId, deviceId, ...data }, update: data,
     });
     return { status: 200, body: {
-      mode: "online", digest: snapshot.digest, proof: proof(snapshot.digest),
+      mode: "online", ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest),
       ...(input.digest === snapshot.digest ? {} : { snapshot }),
     } } as const;
   }, { timeout: 180_000, maxWait: 15_000 });

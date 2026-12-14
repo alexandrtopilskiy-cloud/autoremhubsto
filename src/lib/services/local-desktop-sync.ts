@@ -8,7 +8,7 @@ import { UserError } from "../errors";
 import { deviceProof, workstationKey } from "./local-cabinet";
 import { applyReplica, syncSnapshotSchema } from "./desktop-merge";
 import { hashSyncPayload, syncMessage } from "./desktop-sync";
-import { readReplica } from "./offline-replica";
+import { readReplica, desktopFormat, replicaFormat } from "./offline-replica";
 import { lockReserve } from "./offline-reserve";
 
 const gzip = promisify(compress);
@@ -17,6 +17,7 @@ const deadline = 75_000;
 const options = { maxWait: 15_000, timeout: 180_000 };
 const checkpointSchema = z.object({ snapshot: syncSnapshotSchema, proof: z.string().optional() });
 const onlineReply = z.object({
+  branchPrefix: z.string().regex(/^[A-Z0-9]{2,8}$/).nullable().optional(),
   mode: z.literal("online"), digest: z.string(), proof: z.string(), snapshot: syncSnapshotSchema.optional(),
 });
 
@@ -71,14 +72,18 @@ async function tick() {
   });
   const saved = checkpointSchema.safeParse(state.checkpoint);
   const known = saved.success ? saved.data : undefined;
-  const read = () => prisma.$transaction(tx => readReplica(tx, companyId), {
+  if (state.checkpoint && !known) return { mode: "error", error: "Не удалось прочитать контрольную копию. Данные сохранены." };
+  // Always finish an interrupted upload in its original format. A clean READY
+  // checkpoint can advance to the new format on the next authenticated pulse.
+  const format = known?.snapshot.format ?? replicaFormat;
+  const read = () => prisma.$transaction(tx => readReplica(tx, companyId, format), {
     ...options, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
   });
 
   if (state.localMode === "READY" && firstFailure !== undefined) {
     if (performance.now() - Math.max(firstFailure, lastAnswered) < deadline) return { mode: "waiting" };
     firstFailure = undefined;
-    if (known?.proof) {
+    if (known?.proof && format === desktopFormat) {
       await prisma.$transaction(async tx => {
         await lockReserve(tx, companyId);
         await tx.offlineDesktopSync.updateMany({ where: { companyId, localMode: "READY" }, data: { localMode: "EDIT" } });
@@ -88,7 +93,7 @@ async function tick() {
   }
 
   const finish = async (id: string, digest: string) => {
-    await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest });
+    await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format });
     await prisma.offlineDesktopSync.update({
       where: { companyId }, data: { localMode: "READY", lastSyncId: null, lastSyncDigest: null },
     });
@@ -99,7 +104,7 @@ async function tick() {
       await finish(state.lastSyncId, state.lastSyncDigest);
       lastAnswered = performance.now();
       firstFailure = undefined;
-      return { mode: "online" };
+      return { mode: format === desktopFormat ? "online" : "waiting" };
     }
     let reply: unknown;
     let sentId: string | undefined;
@@ -109,11 +114,11 @@ async function tick() {
         throw new UserError("Обнаружены локальные правки до включения резерва. Исходные данные сохранены.");
       }
       reply = await cloudRequest(companyId, state.deviceId, {
-        kind: "pulse", digest: snapshot.digest, initialized: !!known,
+        kind: "pulse", format: known ? desktopFormat : format, digest: snapshot.digest, initialized: !!known,
       });
       if (z.object({ mode: z.literal("blocked") }).safeParse(reply).success) {
         // The cloud explicitly confirmed that its write lease has expired.
-        if (known?.proof) {
+        if (known?.proof && format === desktopFormat) {
           await prisma.offlineDesktopSync.update({ where: { companyId }, data: { localMode: "EDIT" } });
           return { mode: "offline" };
         }
@@ -139,7 +144,7 @@ async function tick() {
         if (savedState.localMode !== "SENDING" || !savedState.lastSyncId) {
           await tx.offlineDesktopSync.update({ where: { companyId }, data: { localMode: "SENDING", lastSyncId: id } });
         }
-        return { id, local: await readReplica(tx, companyId) };
+        return { id, local: await readReplica(tx, companyId, format) };
       }, options);
       sentId = batch.id;
       reply = await cloudRequest(companyId, state.deviceId, {
@@ -152,7 +157,10 @@ async function tick() {
     const result = onlineReply.parse(reply);
     await prisma.$transaction(async tx => {
       await lockReserve(tx, companyId);
-      const current = await readReplica(tx, companyId);
+      const incoming = result.snapshot?.format ?? format;
+      if (incoming !== format && (sentId || incoming !== desktopFormat)) throw new UserError("Несовместимый формат снимка.");
+      const current = await readReplica(tx, companyId, incoming);
+      if (incoming !== format && result.snapshot) checkUpgrade(current, result.snapshot);
       const snapshot = result.snapshot ? await applyReplica(tx, current, result.snapshot, true) : current;
       if (snapshot.digest !== result.digest) throw new UserError("Сверка локальной базы не прошла.");
       await tx.offlineDesktopSync.update({
@@ -161,11 +169,12 @@ async function tick() {
           localMode: sentId ? "SENDING" : "READY",
           lastSyncId: sentId ?? null,
           lastSyncDigest: sentId ? result.digest : null,
-          checkpoint: { snapshot, proof: result.proof },
+          checkpoint: { snapshot, proof: result.proof, branchPrefix: result.branchPrefix ?? null },
         },
       });
     }, options);
     if (sentId) await finish(sentId, result.digest);
+    if ((result.snapshot?.format ?? format) !== desktopFormat) return { mode: "waiting" };
     lastAnswered = performance.now();
     firstFailure = undefined;
     return { mode: "online" };
@@ -176,6 +185,33 @@ async function tick() {
     }
     const now = performance.now();
     firstFailure ??= now;
+    if (format !== desktopFormat) return { mode: "error", error: "После обновления подключите ПК к интернету для сверки локальной базы." };
     return { mode: state.localMode === "EDIT" ? "offline" : "waiting" };
+  }
+}
+
+// Older bundles could store new UI fields locally without including them in v1.
+// Never overwrite a non-empty local value which has no common signed baseline.
+export function checkUpgrade(local: z.infer<typeof syncSnapshotSchema>, remote: z.infer<typeof syncSnapshotSchema>) {
+  const columns: Record<string, string[]> = {
+    Client: ["personLastName", "personFirstName", "personMiddleName", "legalForm", "registeredName"],
+    WorkOrderWork: ["unitNormHours", "multiplicity"],
+    WorkOrderItem: ["unit", "note"],
+    RecommendationDocument: [],
+    RecommendationLine: [],
+  };
+  for (const { table, rows } of local.tables) {
+    const fields = columns[table];
+    if (!fields) continue;
+    const cloud = new Map(remote.tables.find(t => t.table === table)?.rows.map(raw => [JSON.parse(raw).id, raw]));
+    for (const raw of rows) {
+      const row = JSON.parse(raw);
+      const other = cloud.get(row.id);
+      if (raw === other) continue;
+      const saved = other ? JSON.parse(other) : {};
+      if (!fields.length || fields.some(key => row[key] != null && row[key] !== saved[key])) {
+        throw new UserError("В старой копии есть несверенные данные (" + table + "). Обновление снимка приостановлено, данные сохранены.");
+      }
+    }
   }
 }
