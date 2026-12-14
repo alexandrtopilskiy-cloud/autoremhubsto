@@ -145,6 +145,7 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
     const origin = `http://${host}`;
     Object.assign(nodeOptions.env, {
       DATABASE_URL: `postgresql://sto:${local.password}@${loopback}:${dbPort}/postgres?schema=public`,
+      APP_VERSION: require("./package.json").displayVersion,
       STO_LOCAL_RUNTIME: "1",
       STO_LOCAL_HOST: host,
       STO_LOCAL_ACCESS: accessKey,

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { publishedInstallerVersion } from "@/lib/windows-installer";
 import { PairForm } from "./pair-form";
 
 export default async function OfflineDevicePage() {
@@ -17,13 +18,16 @@ export default async function OfflineDevicePage() {
   });
   if (!reserve) notFound();
 
+  const version = await publishedInstallerVersion();
   const { workstation } = reserve;
   const pendingCode = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Резервный ПК</PageTitle>
       <Card title="Программа для Windows">
-        <a href="/downloads/windows-cabinet" className="text-sm text-blue-600 underline">Скачать установщик AutoRemHub СТО для Windows x64</a>
+        <a href="/downloads/windows-cabinet" className="text-sm text-blue-600 underline">
+          Скачать установщик AutoRemHub СТО для Windows x64{version && ` v.${version}`}
+        </a>
       </Card>
       <Card title={workstation?.pairedAt ? "ПК привязан" : "Привязка рабочего компьютера"}>
         {workstation?.pairedAt ? (
@@ -31,7 +35,7 @@ export default async function OfflineDevicePage() {
             <p className="text-sm">К этой СТО привязан ПК «{workstation.name}». Отвязать его может владелец в настройках компании.</p>
             {s.role === "OWNER" && !s.cloudReadOnly && (
               <div className="mt-4 space-y-2 text-sm">
-                <p>На привязанном ПК откройте установленную Программу и выберите настройку офлайн-кабинета.</p>
+                <p>На привязанном ПК откройте установленную Программу и нажмите Ctrl+Shift+L для настройки офлайн-кабинета.</p>
                 <p>Получите код загрузки, вставьте его в программу и нажмите «Загрузить снимок».</p>
                 <PairForm replica />
               </div>
@@ -42,7 +46,7 @@ export default async function OfflineDevicePage() {
         ) : (
           <>
             <ol className="mb-4 list-decimal space-y-2 pl-5 text-sm">
-              <li>Установите Программу по ссылке выше и откройте настройку офлайн-кабинета.</li>
+              <li>Установите Программу по ссылке выше и нажмите Ctrl+Shift+L для настройки офлайн-кабинета.</li>
               <li>Получите код ниже. Вставьте его в окно программы и нажмите «Привязать ПК».</li>
               <li>После подтверждения нажмите «Проверить статус» в кабинете.</li>
             </ol>

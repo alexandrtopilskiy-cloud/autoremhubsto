@@ -5,10 +5,12 @@ import { POST } from "@/app/api/offline/workstation/sync/route";
 import { createSession, resolveSession } from "@/lib/auth-core";
 import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
-import { createClient } from "@/lib/services/clients";
+import { addVehicle, createClient } from "@/lib/services/clients";
 import { syncSnapshotSchema } from "@/lib/services/desktop-merge";
 import { hashSyncPayload, requestDesktopSync, syncMessage } from "@/lib/services/desktop-sync";
-import { readReplica, replicaDigest } from "@/lib/services/offline-replica";
+import { createHolding } from "@/lib/services/holding";
+import { checkUpgrade } from "@/lib/services/local-desktop-sync";
+import { desktopFormat, readReplica, replicaDigest } from "@/lib/services/offline-replica";
 import { issueWorkstationCode, pairWorkstation, setOfflineMaster } from "@/lib/services/offline-reserve";
 import { createOrder } from "@/lib/services/orders";
 
@@ -135,4 +137,54 @@ it("сохраняет обе базы при конфликте одной ст
   await expect(prisma.workOrder.delete({ where: { id: f.order.id } })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
   // The test suite removes its companies between runs, independently of production guards.
   await prisma.offlineDesktopSync.delete({ where: { companyId: f.company.id } });
+});
+
+it("обновляет контрольную копию v1 и синхронизирует поля веб-кабинета и рекомендации v2", async () => {
+  const a = await fixture("upgraded");
+  const b = await fixture("unrelated");
+  const companyId = a.company.id;
+  await createHolding(companyId, a.user.id, { name: "Сеть", prefix: "AX" });
+  await prisma.client.update({ where: { id: a.client.id }, data: { personFirstName: "Андрей" } });
+  await prisma.workOrderItem.create({ data: {
+    orderId: a.order.id, name: "Масло", price: 12345, qty: 2, note: "Клиент", unit: "л",
+  } });
+  await prisma.workOrderWork.create({ data: {
+    orderId: a.order.id, name: "Монтаж", price: 5000, normHours: 1.5, multiplicity: 3, unitNormHours: 0.5,
+  } });
+  for (const f of [a, b]) {
+    const vehicle = await addVehicle(f.company.id, f.client.id, { make: "Kia", model: "Rio" });
+    await prisma.recommendationDocument.create({ data: {
+      companyId: f.company.id, vehicleId: vehicle.id,
+      lines: { create: { name: f.company.name, kind: "WORK", qty: 1, position: 0 } },
+    } });
+  }
+  const sync = await activate(a);
+  expect(sync.baseline.tables.some(t => t.table === "RecommendationLine")).toBe(false);
+  const pulse = await sync.call({ kind: "pulse", digest: sync.baseline.digest, initialized: true, format: desktopFormat });
+  if (pulse.status !== 200 || !("proof" in pulse.body) || !("snapshot" in pulse.body) || !pulse.body.snapshot) throw new Error("Missing upgrade");
+  expect(pulse.body).toMatchObject({ branchPrefix: "AX" });
+  const baseline = syncSnapshotSchema.parse(pulse.body.snapshot);
+  const local = structuredClone(baseline);
+  const rows = (name: string) => local.tables.find(t => t.table === name)!.rows;
+  expect(rows("RecommendationLine")).toHaveLength(1);
+  expect(JSON.parse(rows("RecommendationLine")[0]).name).toBe("upgraded");
+  expect(JSON.parse(rows("Client")[0]).personFirstName).toBe("Андрей");
+  expect(JSON.parse(rows("WorkOrderWork")[0])).toMatchObject({ multiplicity: 3, unitNormHours: 0.5 });
+  expect(JSON.parse(rows("WorkOrderItem")[0])).toMatchObject({ note: "Клиент", unit: "л" });
+  expect(JSON.parse(rows("Company")[0])).not.toHaveProperty("holdingId");
+  expect(JSON.parse(rows("User")[0])).not.toHaveProperty("passwordHash");
+  checkUpgrade(local, baseline);
+  rows("WorkOrderItem")[0] = rows("WorkOrderItem")[0].replace("Клиент", "Со склада");
+  expect(() => checkUpgrade(local, baseline)).toThrow("несверенные данные");
+  rows("RecommendationLine")[0] = rows("RecommendationLine")[0].replace("upgraded", "Фильтр");
+  local.digest = replicaDigest(companyId, local.tables, desktopFormat);
+  await sync.expire();
+  const id = randomUUID();
+  const send = { kind: "sync", id, local, proof: pulse.body.proof, baseline };
+  expect((await sync.call({ ...send, baseline: sync.baseline })).status).toBe(400);
+  const reply = await sync.call(send);
+  expect(reply).toMatchObject({ status: 200, body: { digest: local.digest, branchPrefix: "AX" } });
+  expect((await sync.call({ kind: "finish", id, digest: local.digest, format: desktopFormat })).status).toBe(200);
+  expect(await prisma.workOrderItem.findFirst({ where: { orderId: a.order.id } })).toMatchObject({ note: "Со склада" });
+  expect(await prisma.recommendationLine.findFirst({ where: { document: { companyId } } })).toMatchObject({ name: "Фильтр" });
 });

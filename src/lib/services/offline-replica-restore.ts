@@ -1,10 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { hashPassword } from "../auth-core";
 import { UserError } from "../errors";
-import { readReplica, replicaDigest, replicaFormat, replicaTables, type ReplicaTable } from "./offline-replica";
+import { readReplica, replicaDigest, desktopFormat, replicaFormat, tablesFor, type ReplicaFormat, type ReplicaTable } from "./offline-replica";
 
 export type ReplicaSnapshot = {
-  format: number;
+  format: ReplicaFormat;
   companyId: string;
   digest: string;
   tables: ReplicaTable[];
@@ -15,8 +15,8 @@ export const cacheFields: Record<string, number | boolean> = {
   worksTotal: 0, itemsTotal: 0, total: 0, paid: 0, due: 0, totalsDirty: true,
 };
 
-export function restoreOrder() {
-  const pending = new Set<string>(replicaTables);
+export function restoreOrder(format: ReplicaFormat = replicaFormat) {
+  const pending = new Set<string>(tablesFor(format));
   const order: string[] = [];
   while (pending.size) {
     const next = [...pending].find((table) => models.get(table)?.fields.every(
@@ -36,11 +36,12 @@ export async function restoreReplica(
   account: { userId: string; password: string },
 ) {
   const { format, companyId, digest, tables } = snapshot;
+  const replicaTables = tablesFor(format);
   if (
-    format !== replicaFormat ||
+    (format !== replicaFormat && format !== desktopFormat) ||
     tables.length !== replicaTables.length ||
     tables.some(({ table }, i) => table !== replicaTables[i]) ||
-    replicaDigest(companyId, tables) !== digest
+    replicaDigest(companyId, tables, format) !== digest
   ) throw new UserError("Снимок СТО повреждён или несовместим");
 
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(61123, 1)`;
@@ -60,7 +61,7 @@ export async function restoreReplica(
   if (!hasOwner || account.password.length < 8) throw new UserError("Требуется владелец СТО и локальный пароль от восьми символов");
   const localHash = await hashPassword(account.password);
 
-  for (const table of restoreOrder()) {
+  for (const table of restoreOrder(format)) {
     const rows = tableData.get(table) ?? [];
     if (rows.length === 0) continue;
     const identifier = Prisma.raw('"' + table + '"');
@@ -81,7 +82,7 @@ export async function restoreReplica(
     }
   }
 
-  const local = await readReplica(tx, companyId);
+  const local = await readReplica(tx, companyId, format);
   if (local.digest !== digest) throw new UserError("Сверка локальной базы после загрузки не прошла");
   return local.digest;
 }

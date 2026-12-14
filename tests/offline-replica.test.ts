@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { authenticate, registerCompany } from "@/lib/services/accounts";
 import { createClient } from "@/lib/services/clients";
-import { issueReplicaCode, readReplica, requestDesktopReplica, requestReplica } from "@/lib/services/offline-replica";
+import { desktopFormat, issueReplicaCode, readReplica, requestDesktopReplica, requestReplica } from "@/lib/services/offline-replica";
 import { restoreLocalCabinet } from "@/lib/services/local-cabinet";
 import { restoreReplica } from "@/lib/services/offline-replica-restore";
 import { verifyPassword } from "@/lib/auth-core";
@@ -129,6 +129,7 @@ it("выдаёт снимок Windows только по коду владель�
 
   expect(await requestDesktopReplica(request(undefined, otherKeys))).toEqual({ status: 403 });
   expect(await requestDesktopReplica(request(undefined, keys, pairCode))).toEqual({ status: 403 });
+  expect(await requestDesktopReplica({ ...request(), format: desktopFormat })).toEqual({ status: 401 });
   const snapshot = await requestDesktopReplica(request());
   if (snapshot.status !== 200 || !("tables" in snapshot.body)) throw new Error("Snapshot missing");
   expect(snapshot.body.companyId).toBe(a.company.id);
@@ -137,9 +138,9 @@ it("выдаёт снимок Windows только по коду владель�
   expect(await requestDesktopReplica(request())).toEqual({ status: 403 });
 });
 
-it("входит с локальным паролем, редактирует и создаёт заказ-наряды после загрузки снимка", async () => {
+it.each([1, 2] as const)("входит с локальным паролем, редактирует и создаёт заказ-наряды после загрузки снимка v%i", async (format) => {
   const sample = await fixture("local-cabinet");
-  const snapshot = await prisma.$transaction((tx) => readReplica(tx, sample.company.id));
+  const snapshot = await prisma.$transaction((tx) => readReplica(tx, sample.company.id, format));
   await prisma.$transaction(async (tx) => {
     await tx.company.delete({ where: { id: sample.company.id } });
     await tx.user.delete({ where: { id: sample.user.id } });

@@ -10,6 +10,8 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 35
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -19,8 +21,13 @@ jobs:
           node-version: 22
           cache: npm
       - name: Build Windows installer
+        id: build
         shell: pwsh
-        run: ./desktop/package-windows.ps1
+        run: |
+          ./desktop/package-windows.ps1
+          $version = (Get-Content -Raw desktop-stage/desktop/package.json | ConvertFrom-Json).displayVersion
+          if ($version -notmatch '^\d+\.\d{2,}\.\d{3,}$') { throw "Invalid installer version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Install and reopen detached local runtime
         timeout-minutes: 12
         shell: pwsh
@@ -79,10 +86,16 @@ jobs:
       - name: Publish installer
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.installer.outputs.version }}
         run: |
+          label="AutoRemHub СТО для Windows x64 v.${VERSION:?}"
+          asset="dist/AutoRemHub-Setup-x64.exe#$label"
           if gh release view windows-cabinet --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload windows-cabinet dist/AutoRemHub-Setup-x64.exe --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload windows-cabinet "$asset" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create windows-cabinet dist/AutoRemHub-Setup-x64.exe --repo "$GITHUB_REPOSITORY" \
+            gh release create windows-cabinet "$asset" --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "AutoRemHub СТО для Windows x64" --notes "Установщик офлайн-кабинета." --latest=false
           fi
+          published=$(gh release view windows-cabinet --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.name == "AutoRemHub-Setup-x64.exe") | .label')
+          echo "Published: $published"
+          test "$published" = "$label"

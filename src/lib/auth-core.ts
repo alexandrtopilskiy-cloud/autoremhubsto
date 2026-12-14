@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import type { Role } from "@prisma/client";
 import { prisma } from "./db";
 import { parsePermissions, PRESETS, viewOnlyPermissions, type Permissions } from "./permissions";
-import { isLocalRuntime } from "./local-runtime";
+import { isLocalRuntime, localCheckpoint } from "./local-runtime";
 import { roleLabel } from "./roles";
 import { UserError } from "./errors";
 
@@ -82,7 +82,8 @@ export async function resolveSession(token: string | undefined): Promise<Session
   const phase = m.company.offlineReserve?.phase;
   const sync = m.company.desktopSync;
   const local = isLocalRuntime();
-  const cloudReadOnly = local ? sync?.localMode !== "EDIT" :
+  const checkpoint = local ? await localCheckpoint(prisma, m.companyId) : undefined;
+  const cloudReadOnly = local ? sync?.localMode !== "EDIT" || checkpoint?.format !== "2" :
     (!!phase && phase !== "ONLINE") || (sync?.leaseUntil != null && sync.leaseUntil.getTime() <= Date.now());
   const basePerms = custom ? parsePermissions(custom.permissions) : PRESETS[m.role];
   const perms = local ? { ...basePerms, sections: { ...basePerms.sections, settings: "VIEW" as const } } : basePerms;
@@ -91,7 +92,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
     userName: s.user.name?.trim() || s.user.email,
     companyId: s.companyId,
     companyName: m.company.name,
-    branchPrefix: m.company.branchPrefix,
+    branchPrefix: local ? checkpoint?.prefix ?? null : m.company.branchPrefix,
     isHoldingOwner: !local && m.role === "OWNER" && m.company.holding?.ownerId === s.userId,
     role: m.role,
     roleName: custom?.name ?? roleLabel(m.role),

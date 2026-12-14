@@ -17,16 +17,19 @@ tar -xOf (Join-Path $cache $pg) package/package.json | Set-Content "$stage/postg
 
 npm ci
 npx prisma generate
+if ((git rev-parse --is-shallow-repository) -ne 'false') { throw 'Full git history required for web version' }
 npm run build
 if (Test-Path .next/cache) { Remove-Item .next/cache -Recurse -Force }
 Copy-Item .next, node_modules, prisma, public, package.json, next.config.ts "$stage/app" -Recurse
 # next.config.ts references the version helper at startup through Next's configuration loader.
 New-Item -ItemType Directory -Force "$stage/app/src/lib" | Out-Null
 Copy-Item src/lib/version.ts "$stage/app/src/lib"
-Copy-Item desktop/main.cjs, desktop/runtime.cjs, desktop/package.json "$stage/desktop"
+Copy-Item desktop/main.cjs, desktop/runtime.cjs, desktop/navigation.cjs "$stage/desktop"
 
+$version = node desktop/stage-version.cjs $stage
+Write-Host "STO.AUTOREMHUB Windows and web $version"
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) {
     choco install innosetup --yes --no-progress
 }
-& $iscc /Qp desktop/setup.iss
+& $iscc /Qp "/DWebVersion=$version" desktop/setup.iss

@@ -33,6 +33,8 @@ const childTables = [
 const derivedTables = new Set<string>(["WorkOrder", "Receipt", "Sale", "Estimate"]);
 const derivedColumns = ["worksTotal", "itemsTotal", "total", "paid", "due", "totalsDirty"];
 export const replicaFormat = 1;
+export const desktopFormat = 2;
+export type ReplicaFormat = typeof replicaFormat | typeof desktopFormat;
 
 // Keep the v1 contract and digest readable by already installed Windows programs.
 const serverOnlyColumns: Record<string, string[]> = {
@@ -44,12 +46,15 @@ const serverOnlyColumns: Record<string, string[]> = {
   WorkOrderWork: ["unitNormHours", "multiplicity"],
   WorkOrderItem: ["unit", "note"],
 };
-export const replicaServerOnlyColumns = (table: string): string[] => serverOnlyColumns[table] ?? [];
+export function replicaServerOnlyColumns(table: string, format: ReplicaFormat = replicaFormat): string[] {
+  if (format === desktopFormat && ["Client", "WorkOrderWork", "WorkOrderItem"].includes(table)) return [];
+  return serverOnlyColumns[table] ?? [];
+}
 
 export type ReplicaTable = { table: string; rows: string[] };
 
-export function replicaDigest(companyId: string, tables: readonly ReplicaTable[]) {
-  const hash = createHash("sha256").update(JSON.stringify([replicaFormat, companyId]) + "\n");
+export function replicaDigest(companyId: string, tables: readonly ReplicaTable[], format: ReplicaFormat = replicaFormat) {
+  const hash = createHash("sha256").update(JSON.stringify([format, companyId]) + "\n");
   for (const { table, rows } of tables) {
     hash.update(JSON.stringify([table, rows.length]) + "\n");
     for (const row of rows) hash.update(row + "\n");
@@ -61,13 +66,16 @@ export const replicaTables = [
   "Company", "User", ...directTables, ...childTables.map(([table]) => table),
 ] as const;
 
-export async function readReplica(tx: Prisma.TransactionClient, companyId: string) {
+const desktopTables = [...replicaTables, "RecommendationDocument", "RecommendationLine"] as const;
+export const tablesFor = (format: ReplicaFormat) => format === desktopFormat ? desktopTables : replicaTables;
+
+export async function readReplica(tx: Prisma.TransactionClient, companyId: string, format: ReplicaFormat = replicaFormat) {
   const tables: ReplicaTable[] = [];
 
   async function add(table: string, where: Prisma.Sql, by = Prisma.sql`r."id" COLLATE "C"`) {
     // Identifiers come only from the schema inventory above. Keep PostgreSQL's JSON text
     // intact so decimals, timestamps and bytea round trip without the JS JSON parser.
-    const omitted = derivedTables.has(table) ? derivedColumns : replicaServerOnlyColumns(table);
+    const omitted = derivedTables.has(table) ? derivedColumns : replicaServerOnlyColumns(table, format);
     const row = omitted.length
       ? Prisma.sql`to_jsonb(r) - ARRAY[${Prisma.join(omitted)}]::text[]`
       : table === "User"
@@ -97,7 +105,13 @@ export async function readReplica(tx: Prisma.TransactionClient, companyId: strin
       WHERE p.id = ${Prisma.raw('r."' + key + '"')} AND p."companyId" = ${companyId}
     )`, order);
   }
-  return { format: replicaFormat, companyId, digest: replicaDigest(companyId, tables), tables };
+  if (format === desktopFormat) {
+    await add("RecommendationDocument", Prisma.sql`r."companyId" = ${companyId}`);
+    await add("RecommendationLine", Prisma.sql`EXISTS (
+      SELECT 1 FROM "RecommendationDocument" d WHERE d.id = r."documentId" AND d."companyId" = ${companyId}
+    )`);
+  }
+  return { format, companyId, digest: replicaDigest(companyId, tables, format), tables };
 }
 
 export const replicaRequestSchema = z.object({
@@ -109,6 +123,7 @@ export const replicaRequestSchema = z.object({
 }).strict();
 
 export const desktopReplicaRequestSchema = replicaRequestSchema.omit({ companyId: true }).extend({
+  format: z.literal(desktopFormat).optional(),
   code: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
 });
 
@@ -155,7 +170,8 @@ async function serveReplica(
   const purpose = input.digest ? "confirm" : "snapshot";
   const desktop = "code" in access;
   const scope = desktop ? access.code : access.companyId;
-  const protocol = desktop ? "autoremhubsto/desktop-replica/v1" : "autoremhubsto/replica/v1";
+  const format = "format" in input && input.format === desktopFormat ? desktopFormat : replicaFormat;
+  const protocol = desktop ? `autoremhubsto/desktop-replica/v${format}` : "autoremhubsto/replica/v1";
   const message = Buffer.from(JSON.stringify([protocol, purpose, scope, input.at, input.digest ?? null]));
   try {
     const key = createPublicKey({ key: Buffer.from(input.publicKey, "base64url"), format: "der", type: "spki" });
@@ -190,7 +206,7 @@ async function serveReplica(
       return { status: 403 } as const;
     }
     if (workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;
-    const replica = await readReplica(tx, companyId);
+    const replica = await readReplica(tx, companyId, format);
     if (!input.digest) {
       return { status: 200, body: desktop ? { ...replica, masterUserId: workstation.reserve.master.userId } : replica } as const;
     }
