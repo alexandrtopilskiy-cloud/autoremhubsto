@@ -8,6 +8,8 @@ import { getIntegration } from "@/lib/services/integrations";
 
 vi.mock("@/lib/auth", () => ({ requireSession: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// This test checks local encryption and partial updates without contacting the supplier.
+vi.mock("@/lib/services/rossko", () => ({ checkRosskoConnection: async () => ({ success: true, message: "Тест" }) }));
 afterEach(() => vi.unstubAllEnvs());
 
 function keys(key1: string, key2: string) {
