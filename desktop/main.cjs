@@ -1,7 +1,7 @@
-const { app, BrowserWindow, dialog, Menu, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, Menu, session, webContents } = require("electron");
 const { mkdirSync } = require("node:fs");
 const path = require("node:path");
-const { nextView } = require("./navigation.cjs");
+const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
 const { startCabinet } = require("./runtime.cjs");
 
@@ -24,7 +24,7 @@ function run(dataDirectory) {
     return;
   }
 
-  let window, startup, pollTimer, stopping = false;
+  let window, startup, pollTimer, connectionTimer, stopping = false;
   app.on("second-instance", () => {
     if (!window?.isDestroyed()) {
       window?.restore();
@@ -37,6 +37,7 @@ function run(dataDirectory) {
     event.preventDefault();
     stopping = true;
     clearTimeout(pollTimer);
+    clearTimeout(connectionTimer);
     startup.then((instance) => instance.stop()).catch(() => {}).finally(() => app.quit());
   });
 
@@ -47,8 +48,30 @@ function run(dataDirectory) {
       height: 900,
       minWidth: 850,
       minHeight: 620,
-      autoHideMenuBar: true,
+      autoHideMenuBar: false,
+      webPreferences: {
+        sandbox: true, contextIsolation: true, nodeIntegration: false,
+        preload: path.join(__dirname, "status-preload.cjs"),
+      },
+    });
+    // The local header stays alive while the website loads, stalls or changes origin.
+    const host = window.webContents;
+    host.on("will-navigate", event => event.preventDefault());
+    host.setWindowOpenHandler(() => ({ action: "deny" }));
+    const view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    const cabinet = view.webContents;
+    window.contentView.addChildView(view);
+    const layout = () => {
+      const [width, height] = window.getContentSize();
+      view.setBounds({ x: 0, y: 40, width, height: Math.max(0, height - 40) });
+    };
+    layout();
+    window.on("resize", layout);
+    window.on("focus", () => { if (!cabinet.isDestroyed()) cabinet.focus(); });
+    window.on("closed", () => {
+      if (!cabinet.isDestroyed()) cabinet.close();
     });
     let instance;
     const cloud = "https://sto.autoremhub.ru";
@@ -62,42 +85,97 @@ function run(dataDirectory) {
       contents.on("will-redirect", guard);
       contents.setWindowOpenHandler(({ url }) => trusted(url) ? { action: "allow" } : { action: "deny" });
     };
-    secureNavigation(window.webContents);
+    secureNavigation(cabinet);
     app.on("web-contents-created", (_event, contents) => secureNavigation(contents));
     let mode;
     let problem;
+    let lastSync;
+    let syncing = false;
+    let disconnected = false;
+    let webAvailable = false;
+    let opening;
     let localRequested = false;
+    const closed = () => stopping || window.isDestroyed() || cabinet.isDestroyed();
     let navigation = 0;
-    const atLocal = () => instance && window.webContents.getURL().startsWith(instance.origin + "/");
+    const atLocal = () => instance && cabinet.getURL().startsWith(instance.origin + "/");
     const openLocal = async (manual) => {
-      if (stopping || window.isDestroyed() || !instance) return;
+      if (closed() || !instance) return;
+      if (manual) localRequested = true;
+      if (opening === "local" || (atLocal() && !opening)) return;
       localRequested = manual;
-      navigation++;
-      if (atLocal()) return;
+      const attempt = ++navigation;
+      opening = "local";
       try {
-        await window.loadURL(instance.loginUrl);
+        await cabinet.loadURL(instance.loginUrl);
+        if (!closed() && attempt === navigation) menu();
       } catch (error) {
-        if (!stopping && error.code !== "ERR_ABORTED") dialog.showErrorBox("Локальный кабинет", error.message);
+        if (!closed() && attempt === navigation && error.code !== "ERR_ABORTED") {
+          problem = "Не удалось открыть локальную базу. Проверьте журнал запуска.";
+          mode = "error";
+          menu();
+          dialog.showErrorBox("Локальный кабинет", problem);
+        }
+      } finally {
+        if (attempt === navigation) opening = undefined;
       }
     };
     const openCloud = async () => {
       if (stopping || window.isDestroyed()) return;
+      if (opening === "cloud") return;
       localRequested = false;
+      opening = "cloud";
       const attempt = ++navigation;
       const fallback = () => {
-        if (attempt === navigation && !stopping) void openLocal(false);
+        if (attempt !== navigation || closed()) return;
+        disconnected = true;
+        void openLocal(false);
       };
       // A stalled web navigation must never stop the write-lease heartbeat.
       const timeout = setTimeout(() => startup.then(fallback, () => {}), 12_000);
       try {
-        await window.loadURL(cloud + "/");
+        await cabinet.loadURL(cloud + "/");
+        if (!closed() && attempt === navigation) {
+          disconnected = false;
+          webAvailable = true;
+          menu();
+        }
       } catch (error) {
         if (error.code !== "ERR_ABORTED") await startup.then(fallback, () => {});
       } finally {
         clearTimeout(timeout);
+        if (attempt === navigation) opening = undefined;
       }
     };
-    const menu = () => WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)));
+    window.on("page-title-updated", event => event.preventDefault());
+    const status = () => indicator({
+      mode, local: atLocal(), disconnected, webAvailable, syncing,
+      lastSync: lastSync?.toLocaleTimeString("ru-RU"), ready: !!instance,
+    });
+    const renderStatus = () => {
+      if (!closed()) host.send("cabinet-status", status());
+    };
+    let details;
+    const menu = () => {
+      if (closed()) return;
+      details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet);
+      layout();
+      renderStatus();
+    };
+    ipcMain.on("cabinet-control", (event, command) => {
+      if (closed() || event.sender !== host || event.senderFrame !== host.mainFrame) return;
+      if (command === "details") void details?.();
+      if (command === "switch") {
+        if (atLocal()) void openCloud();
+        else if (instance) void openLocal(true);
+      }
+    });
+    host.on("did-finish-load", renderStatus);
+    await window.loadFile(path.join(__dirname, "status.html"));
+    cabinet.on("did-finish-load", () => {
+      if (closed()) return;
+      cabinet.focus();
+      renderStatus();
+    });
     // Web login and workshop selection are available even without a paired workstation.
     startup = startCabinet({ directory, dataDirectory });
     menu();
@@ -113,8 +191,30 @@ function run(dataDirectory) {
       return;
     }
     if (stopping || window.isDestroyed()) return;
+    // A snapshot exchange can take minutes. Never wait for it to leave a dead website.
+    const monitor = connectionMonitor();
+    const request = (url, options) => session.defaultSession.fetch(url, { ...options, credentials: "omit" });
+    const checkConnection = async () => {
+      if (closed()) return;
+      const ok = await reachable(cloud, request);
+      const state = monitor(ok);
+      if (closed()) return;
+      const wasAvailable = webAvailable;
+      webAvailable = ok;
+      const wasDisconnected = disconnected;
+      disconnected = !ok && (state.disconnected || wasDisconnected);
+      if (disconnected && !atLocal() && !opening) void openLocal(false);
+      if (wasDisconnected && ok && mode === "setup" && atLocal() && !localRequested) void openCloud();
+      if (wasDisconnected !== disconnected || wasAvailable !== webAvailable) menu();
+      connectionTimer = setTimeout(checkConnection, 5000);
+    };
+    void checkConnection();
     const poll = async () => {
       if (stopping || window.isDestroyed()) return;
+      const progress = setTimeout(() => {
+        syncing = true;
+        renderStatus();
+      }, 1500);
       const result = await fetch(instance.origin + "/api/local/sync", {
         method: "POST", headers: { "x-sto-desktop": instance.accessKey }, signal: AbortSignal.timeout(300_000),
       }).then(async response => {
@@ -122,17 +222,20 @@ function run(dataDirectory) {
         return response.json();
       }).catch(error => ({ mode: "error", error: error.message }));
       if (stopping || window.isDestroyed()) return;
+      clearTimeout(progress);
+      syncing = false;
       const previous = mode;
       mode = result.mode;
       problem = result.error;
-      const view = nextView({ mode, previous, local: atLocal(), manual: localRequested });
-      if (view === "local") void openLocal(false);
-      if (view === "cloud") void openCloud();
-      if (view === "refresh" && window.webContents.getURL().startsWith(instance.origin + "/app")) {
-        window.webContents.reload();
+      if (mode === "online") lastSync = new Date();
+      const view = nextView({ mode, previous, local: atLocal(), manual: localRequested, disconnected, webAvailable });
+      if (view === "local" && !opening) void openLocal(false);
+      if (view === "cloud" && !opening) void openCloud();
+      if (view === "refresh" && !opening && cabinet.getURL().startsWith(instance.origin + "/app")) {
+        cabinet.reload();
       }
       menu();
-      pollTimer = setTimeout(poll, 12_000);
+      pollTimer = setTimeout(poll, mode === "waiting" || mode === "setup" ? 5000 : 12_000);
     };
     menu();
     void poll();
@@ -142,25 +245,24 @@ function run(dataDirectory) {
   });
 }
 
-function WindowMenu(mode, problem, openCloud, openLocal) {
-  const labels = {
-    online: "Онлайн · синхронизация завершена",
-    offline: "Офлайн · запись на этом ПК",
-    setup: "Офлайн-резерв не настроен",
-    waiting: "Ожидаем восстановления связи",
-    error: "Синхронизация приостановлена",
-  };
+function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabinet) {
+  const details = () => dialog.showMessageBox({
+    title: "AutoRemHub СТО", message: status().state,
+    detail: [
+      problem,
+      mode === "setup" && "Подключитесь к интернету и выберите «Настроить офлайн-кабинет» (Ctrl+Shift+L). Коды выдаются на сайте в разделе «Резервный ПК».",
+      lastSync ? "Последняя сверка в этом сеансе: " + lastSync.toLocaleString("ru-RU") : "С момента запуска успешной сверки ещё не было.",
+      "Версия Программы " + displayVersion,
+    ].filter(Boolean).join("\n"),
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate([{
     label: "Режим работы",
     submenu: [
-      { label: labels[mode] ?? "Проверяем связь с сервером", enabled: false },
+      { label: status().state, enabled: false },
       { label: "Открыть онлайн-кабинет", accelerator: "Ctrl+Shift+O", click: openCloud },
       { label: mode === "setup" ? "Настроить офлайн-кабинет" : "Открыть локальный кабинет",
         accelerator: "Ctrl+Shift+L", enabled: !!openLocal, click: openLocal },
-      { label: "Состояние синхронизации", click: () => dialog.showMessageBox({
-        title: "AutoRemHub СТО", message: labels[mode] ?? "Проверяем связь с сервером",
-        detail: [problem, "Версия Программы " + displayVersion].filter(Boolean).join("\n"),
-      }) },
+      { label: "Состояние синхронизации", click: details },
     ],
   }, {
     label: "Правка",
@@ -172,10 +274,11 @@ function WindowMenu(mode, problem, openCloud, openLocal) {
   }, {
     label: "Вид",
     submenu: [
-      { role: "reload", label: "Обновить" },
+      { label: "Обновить", accelerator: "Ctrl+R", click: () => cabinet.reload() },
       { role: "zoomIn", label: "Увеличить" }, { role: "zoomOut", label: "Уменьшить" },
       { role: "resetZoom", label: "Исходный масштаб" },
-      { label: "Печать", accelerator: "Ctrl+P", click: () => BrowserWindow.getFocusedWindow()?.webContents.print() },
+      { label: "Печать", accelerator: "Ctrl+P", click: () => (webContents.getFocusedWebContents() ?? cabinet).print() },
     ],
   }]));
+  return details;
 }

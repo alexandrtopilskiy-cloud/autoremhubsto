@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>AutoRemHub СТО</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f9;color:#334155;font:13px "Segoe UI",sans-serif;user-select:none;overflow:hidden}
+header{height:40px;padding:0 12px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #cbd5e1}
+button{color:inherit;font:inherit;cursor:pointer;background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 8px;white-space:nowrap}
+button:hover{border-color:#94a3b8;background:#fff}
+button:focus-visible{outline:2px solid #2563eb}
+#action{font-weight:600;color:#1d4ed8;background:#fff;border-color:#cbd5e1}
+#status{margin-left:auto;display:flex;align-items:center;gap:9px;min-width:0}
+#status::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:currentColor}
+#state{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+#time{color:#475569;font-variant-numeric:tabular-nums}
+[data-tone=green]{color:#087044}[data-tone=amber]{color:#92400e}[data-tone=red]{color:#b42318}[data-tone=blue]{color:#1d4ed8}
+@media(max-width:940px){#time{display:none}}
+</style></head>
+<body><header>
+<span id="view">Запуск кабинета</span>
+<button id="action" hidden>Открыть кабинет</button>
+<button id="status" title="Состояние синхронизации"><span id="state" role="status">Проверяем связь…</span><span id="time"></span></button>
+</header></body></html>

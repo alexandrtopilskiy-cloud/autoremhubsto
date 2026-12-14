@@ -16,13 +16,17 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <>
       <Image src="/brand/workspace-logo.gif" alt="STO.AUTOREMHUB" width={1080} height={620}
         priority unoptimized className="mx-auto h-auto w-full max-w-[320px] mix-blend-multiply" />
-      <Card title="Вход">
+      <Card title={local ? "Вход в локальную базу" : "Вход"}>
+        {local && !needsSetup && <p className="mb-3 text-sm text-slate-700">
+          Введите email владельца и локальный пароль, заданный при загрузке базы. Одноразовые коды больше не нужны.
+          Для возврата в веб-кабинет нажмите Ctrl+Shift+O.
+        </p>}
         {!local && params["password-changed"] === "1" &&
           <p role="status" className="mb-3 text-sm text-green-700">Пароль изменён. Войдите с новым паролем.</p>}
         {!needsSetup && localReady && (
           <p className="mb-3 text-sm text-slate-600" role="status">
             {localReady === "1"
-              ? "Снимок подтверждён. Войдите с email владельца и локальным паролем."
+              ? "Снимок подтверждён. До отключения интернета дождитесь статуса «Онлайн · Базы синхронизированы»."
               : "Снимок загружен. Сервер не подтвердил сверку."}
           </p>
         )}

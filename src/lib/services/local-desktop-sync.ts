@@ -21,7 +21,17 @@ const onlineReply = z.object({
   mode: z.literal("online"), digest: z.string(), proof: z.string(), snapshot: syncSnapshotSchema.optional(),
 });
 
-class ConnectionUnavailable extends Error {}
+class ConnectionUnavailable extends Error {
+  constructor(operation: string, error: unknown) {
+    const cause = error instanceof Error ? error.cause : undefined;
+    const code = cause && typeof cause === "object" && "code" in cause ? String(cause.code) : "";
+    const reason = error instanceof Error && error.name === "TimeoutError" ? "тайм-аут"
+      : /^[A-Z0-9_]{2,64}$/.test(code) ? code : "обрыв связи";
+    const stage = operation === "pulse" ? "сверка" : operation === "probe" ? "проверка связи"
+      : operation === "sync" ? "передача изменений" : "подтверждение";
+    super(`Сервер синхронизации не ответил (${stage}, ${reason}).`);
+  }
+}
 
 async function cloudRequest(companyId: string, deviceId: string, operation: { kind: string; [key: string]: unknown }) {
   const key = await workstationKey(false);
@@ -31,14 +41,14 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
   if (body.length > 64 * 1024 * 1024) throw new UserError("Пакет синхронизации превышает 64 МБ. Локальные правки сохранены.");
   let response: Response;
   try {
-    response = await fetch(cloudURL, { method: "POST", redirect: "error", signal: AbortSignal.timeout(operation.kind === "sync" ? 235_000 : 60_000),
+    response = await fetch(cloudURL, { method: "POST", redirect: "error", signal: AbortSignal.timeout(operation.kind === "sync" ? 235_000 : operation.kind === "probe" ? 4_000 : 60_000),
       headers: {
         "Content-Type": "application/json", "Content-Encoding": "gzip",
         "x-sto-company": companyId, "x-sto-device": deviceId, "x-sto-at": String(unsigned.at),
         "x-sto-key": proof.publicKey, "x-sto-proof": proof.signature, "x-sto-payload-hash": hashSyncPayload(unsigned.payload),
       }, body, cache: "no-store" });
-  } catch {
-    throw new ConnectionUnavailable();
+  } catch (error) {
+    throw new ConnectionUnavailable(operation.kind, error);
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
@@ -47,8 +57,8 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
   let bodyText: string;
   try {
     bodyText = await response.text();
-  } catch {
-    throw new ConnectionUnavailable();
+  } catch (error) {
+    throw new ConnectionUnavailable(operation.kind, error);
   }
   return JSON.parse(bodyText) as unknown;
 }
@@ -56,8 +66,7 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
 let active: Promise<{ mode: string; error?: string }> | undefined;
-let lastAnswered = performance.now();
-let firstFailure: number | undefined;
+let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
   active ??= tick().finally(() => { active = undefined; });
   return active;
@@ -80,18 +89,9 @@ async function tick() {
     ...options, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
   });
 
-  if (state.localMode === "READY" && firstFailure !== undefined) {
-    if (performance.now() - Math.max(firstFailure, lastAnswered) < deadline) return { mode: "waiting" };
-    firstFailure = undefined;
-    if (known?.proof && format === desktopFormat) {
-      await prisma.$transaction(async tx => {
-        await lockReserve(tx, companyId);
-        await tx.offlineDesktopSync.updateMany({ where: { companyId, localMode: "READY" }, data: { localMode: "EDIT" } });
-      }, options);
-      return { mode: "offline" };
-    }
-  }
+  if (outage?.deviceId !== state.deviceId) outage = undefined;
 
+  let sending = state.localMode === "SENDING";
   const finish = async (id: string, digest: string) => {
     await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format });
     await prisma.offlineDesktopSync.update({
@@ -100,10 +100,29 @@ async function tick() {
   };
 
   try {
+    if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
+      const since = outage.since;
+      // A probe never extends the server lease. Retry even during the safety pause,
+      // otherwise a brief interruption forces a completely unnecessary offline cycle.
+      try {
+        await cloudRequest(companyId, state.deviceId, { kind: "probe" });
+        outage = undefined;
+      } catch (error) {
+        if (!(error instanceof ConnectionUnavailable) || performance.now() - since < deadline) throw error;
+        await prisma.$transaction(async tx => {
+          await lockReserve(tx, companyId);
+          const changed = await tx.offlineDesktopSync.updateMany({
+            where: { companyId, deviceId: state.deviceId, localMode: "READY" }, data: { localMode: "EDIT" },
+          });
+          if (!changed.count) throw new UserError("Состояние локальной базы изменилось. Повторяем проверку.");
+        }, options);
+        outage = undefined;
+        return { mode: "offline" };
+      }
+    }
     if (state.localMode === "SENDING" && state.lastSyncId && state.lastSyncDigest) {
       await finish(state.lastSyncId, state.lastSyncDigest);
-      lastAnswered = performance.now();
-      firstFailure = undefined;
+      outage = undefined;
       return { mode: format === desktopFormat ? "online" : "waiting" };
     }
     let reply: unknown;
@@ -146,6 +165,7 @@ async function tick() {
         }
         return { id, local: await readReplica(tx, companyId, format) };
       }, options);
+      sending = true;
       sentId = batch.id;
       reply = await cloudRequest(companyId, state.deviceId, {
         kind: "sync", ...batch, baseline: known?.snapshot ?? batch.local, proof: known?.proof,
@@ -174,19 +194,22 @@ async function tick() {
       });
     }, options);
     if (sentId) await finish(sentId, result.digest);
-    if ((result.snapshot?.format ?? format) !== desktopFormat) return { mode: "waiting" };
-    lastAnswered = performance.now();
-    firstFailure = undefined;
+    if ((result.snapshot?.format ?? format) !== desktopFormat) return { mode: "waiting", error: "Обновляем формат локальной копии. Оставьте интернет включённым." };
+    outage = undefined;
     return { mode: "online" };
   } catch (error) {
     if (!(error instanceof ConnectionUnavailable)) {
-      firstFailure = undefined;
+      outage = undefined;
       return { mode: "error", error: error instanceof UserError ? error.message : "Сверка не завершена. Локальные данные сохранены." };
     }
-    const now = performance.now();
-    firstFailure ??= now;
+    if (sending) return { mode: "waiting", error: error.message + " Передача не завершена. Изменения сохранены на ПК." };
+    if (state.localMode === "EDIT") return { mode: "offline", error: error.message };
     if (format !== desktopFormat) return { mode: "error", error: "После обновления подключите ПК к интернету для сверки локальной базы." };
-    return { mode: state.localMode === "EDIT" ? "offline" : "waiting" };
+    if (!known?.proof) return { mode: "waiting", error: error.message + " Первая сверка не завершена. Для активации резерва нужен интернет." };
+    const now = performance.now();
+    outage ??= { deviceId: state.deviceId, since: now };
+    const seconds = Math.max(0, Math.ceil((deadline - (now - outage.since)) / 1000));
+    return { mode: "waiting", error: error.message + ` До проверки права записи на ПК около ${seconds} с.` };
   }
 }
 
