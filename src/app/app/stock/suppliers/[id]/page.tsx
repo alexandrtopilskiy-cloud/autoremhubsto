@@ -47,7 +47,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
                 {p.receipts.map((r) => (
                   <li key={r.id} className="flex justify-between gap-2">
                     <Link href={`/app/stock/receipts/${r.id}`} className="text-blue-600 hover:underline">
-                      {receiptNo(r.number, r.numberPrefix, s.branchPrefix)} от {formatDate(r.date)}
+                      {receiptNo(r.number, r.numberPrefix, s.documentFormat)} от {formatDate(r.date)}
                     </Link>
                     <span className="tabular-nums">{formatRub(r.total)}</span>
                   </li>
@@ -60,7 +60,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
                 {p.orders.map((o) => (
                   <li key={o.id} className="flex justify-between gap-2">
                     <Link href={`/app/stock/orders/${o.id}`} className="text-blue-600 hover:underline">
-                      {docNo("ЗП", o.number, null, s.branchPrefix)} от {formatDate(o.createdAt)}
+                      {docNo("ЗП", o.number, null, s.documentFormat)} от {formatDate(o.createdAt)}
                     </Link>
                     <span className="text-slate-500">{supplierOrderStatusLabel(o.status)}</span>
                   </li>

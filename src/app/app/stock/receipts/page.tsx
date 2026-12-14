@@ -20,12 +20,12 @@ import { AutoeuroImportModal } from "./autoeuro-import-modal";
 const PATH = "/app/stock/receipts";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
-  const { branchPrefix } = await requireSession();
+  const { documentFormat } = await requireSession();
   const r = await getReceipt(companyId, id).catch(() => null);
   if (!r) return <p className="text-sm text-slate-500">Приход не найден.</p>;
   return (
     <>
-      <PreviewTitle title={`${receiptNo(r.number, r.numberPrefix, branchPrefix)} от ${formatDate(r.date)}`} href={`${PATH}/${r.id}`} />
+      <PreviewTitle title={`${receiptNo(r.number, r.numberPrefix, documentFormat)} от ${formatDate(r.date)}`} href={`${PATH}/${r.id}`} />
       <PreviewRow label="Статус">{r.status === "POSTED" ? "Проведён" : "Черновик"}</PreviewRow>
       <PreviewRow label="Поставщик">{r.supplier?.name}</PreviewRow>
       <PreviewRow label="Документ поставщика">{r.supplierDoc}</PreviewRow>
@@ -133,7 +133,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
                     {list.rows.map((r) => (
                       <ListRow key={r.id} previewHref={listHref(PATH, query, { preview: r.id })} openHref={`${PATH}/${r.id}`} selected={preview === r.id}>
                         <td className={td}>
-                          <span className="text-blue-600">{receiptNo(r.number, r.numberPrefix, s.branchPrefix)}</span>
+                          <span className="text-blue-600">{receiptNo(r.number, r.numberPrefix, s.documentFormat)}</span>
                           {r.supplierDoc && <span className="text-slate-500"> ({r.supplierDoc})</span>}
                         </td>
                         <td className={td}>{formatDate(r.date)}</td>

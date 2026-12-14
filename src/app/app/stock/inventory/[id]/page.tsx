@@ -36,7 +36,7 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
   return (
     <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock">
-        <PageTitle notice={<DocumentNotice />} tab={`${docNo("ИН", inv.number, null, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${docNo("ИН", inv.number, null, s.documentFormat)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/inventory"
@@ -48,7 +48,7 @@ export default async function InventoryPage({ params }: { params: Promise<{ id: 
             />
           }
         >
-          Инвентаризация {docNo("ИН", inv.number, null, s.branchPrefix)} от {formatDate(inv.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
+          Инвентаризация {docNo("ИН", inv.number, null, s.documentFormat)} от {formatDate(inv.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
         </PageTitle>
         <Card>
           <ActionForm doc action={updateInventoryCommentAction.bind(null, inv.id)} className="flex flex-wrap items-end gap-3">

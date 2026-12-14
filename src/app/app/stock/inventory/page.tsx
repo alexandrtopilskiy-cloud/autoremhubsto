@@ -15,13 +15,13 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/inventory";
 
 async function Preview({ companyId, id }: { companyId: string; id: string }) {
-  const { branchPrefix } = await requireSession();
+  const { documentFormat } = await requireSession();
   const inv = await getInventory(companyId, id).catch(() => null);
   if (!inv) return <p className="text-sm text-slate-500">Инвентаризация не найдена.</p>;
   const diff = inv.lines.filter((l) => l.diff !== 0);
   return (
     <>
-      <PreviewTitle title={`${docNo("ИН", inv.number, null, branchPrefix)} от ${formatDate(inv.date)}`} href={`${PATH}/${inv.id}`} />
+      <PreviewTitle title={`${docNo("ИН", inv.number, null, documentFormat)} от ${formatDate(inv.date)}`} href={`${PATH}/${inv.id}`} />
       <PreviewRow label="Статус">{docStatus(inv.status === "POSTED")}</PreviewRow>
       <PreviewRow label="Комментарий">{inv.comment}</PreviewRow>
       <PreviewRow label="Позиций">{inv.lines.length}</PreviewRow>
@@ -86,7 +86,7 @@ export default async function InventoriesPage({ searchParams }: { searchParams: 
                     <ListRow key={i.id} previewHref={previewHref(PATH, sp, i.id)} openHref={`${PATH}/${i.id}`} selected={preview === i.id}>
                       <td className={td}>
                         <span className="text-blue-600">
-                          {docNo("ИН", i.number, null, s.branchPrefix)}
+                          {docNo("ИН", i.number, null, s.documentFormat)}
                         </span>
                       </td>
                       <td className={td}>{formatDate(i.date)}</td>

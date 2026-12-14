@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
-import { deleteWorkshopDocuments, previewWorkshopDocuments } from "@/lib/services/workshop-documents";
+import { documentJournal } from "@/lib/services/documents";
+import { createOrder } from "@/lib/services/orders";
+import { createReceipt } from "@/lib/services/stock";
+import { moveToTrash, restoreFromTrash } from "@/lib/services/trash";
+import { deleteWorkshopDocuments, previewWorkshopDocuments, WORKSHOP_DOCUMENT_KINDS } from "@/lib/services/workshop-documents";
 
 const from = "2026-12-09";
 const to = from;
@@ -15,6 +19,55 @@ async function workshop(name: string) {
 }
 
 describe("удаление документов по СТО и периоду", () => {
+  it("после полной очистки начинает каждый вид с 00001 только в выбранной СТО", async () => {
+    const { id: companyId, clientId } = await workshop("Альфа");
+    const other = await workshop("Бета");
+    await createOrder(other.id, { clientId: other.clientId });
+    await createOrder(companyId, { clientId });
+    await createReceipt(companyId, {});
+    const keys = ["workOrder", "receipt", "writeoff", "inventory", "sale", "estimate", "supplierOrder", "partsRequest"];
+    await prisma.counter.createMany({ data: keys.slice(2).concat("other").map((key) => ({ companyId, key, value: 11 })) });
+    const filter = { companyId, kinds: WORKSHOP_DOCUMENT_KINDS, from: "", to: "" };
+    const plan = await previewWorkshopDocuments(filter);
+    expect(plan).toMatchObject({ total: 2, resetNumbers: true });
+    await deleteWorkshopDocuments(filter, plan.digest);
+    expect(await prisma.counter.findMany({ where: { companyId } })).toEqual([{ companyId, key: "other", value: 11 }]);
+    expect((await createOrder(companyId, { clientId })).number).toBe(1);
+    expect((await createOrder(companyId, { clientId })).number).toBe(2);
+    expect((await createReceipt(companyId, {})).number).toBe(1);
+    expect((await createOrder(other.id, { clientId: other.clientId })).number).toBe(2);
+    const period = { from: new Date(0), to: new Date(Date.now() + 60_000) };
+    const numbers = async (id: string) => (await documentJournal(id, period)).map((row) => row.number).sort();
+    expect(await numbers(companyId)).toEqual(["ЗН-00001", "ЗН-00002", "ПН-00001"]);
+    expect(await numbers(other.id)).toEqual(["ЗН-1", "ЗН-2"]);
+  });
+
+  it("не сбрасывает счётчики при частичном удалении и повторно проверяет полноту отбора", async () => {
+    const { id: companyId, clientId } = await workshop("Альфа");
+    await createOrder(companyId, { clientId });
+    const filter = { companyId, kinds: ["ORDER"], from: "", to: "" };
+    const full = await previewWorkshopDocuments(filter);
+    expect(full.resetNumbers).toBe(true);
+    await createReceipt(companyId, {});
+    await expect(deleteWorkshopDocuments(filter, full.digest)).rejects.toThrow("Список документов изменился");
+    const partial = await previewWorkshopDocuments(filter);
+    expect(partial.resetNumbers).toBe(false);
+    await deleteWorkshopDocuments(filter, partial.digest);
+    expect((await createOrder(companyId, { clientId })).number).toBe(2);
+  });
+
+  it("при восстановлении из корзины после сброса не выдаёт занятый номер повторно", async () => {
+    const { id: companyId, clientId } = await workshop("Альфа");
+    await createOrder(companyId, { clientId });
+    const second = await createOrder(companyId, { clientId });
+    const item = await moveToTrash(companyId, "ORDER", second.id);
+    const filter = { companyId, kinds: ["ORDER"], from: "", to: "" };
+    await deleteWorkshopDocuments(filter, (await previewWorkshopDocuments(filter)).digest);
+    expect((await createOrder(companyId, { clientId })).number).toBe(1);
+    await restoreFromTrash(companyId, item.id);
+    expect((await createOrder(companyId, { clientId })).number).toBe(3);
+  });
+
   it("удаляет проведённый ЗН, его строки, файлы и складское движение только у выбранной СТО", async () => {
     const target = await workshop("Альфа");
     const other = await workshop("Бета");
@@ -31,7 +84,7 @@ describe("удаление документов по СТО и периоду", 
     } });
     const filter = { companyId: target.id, kinds: ["ORDER"], from, to };
     const plan = await previewWorkshopDocuments(filter);
-    expect(plan).toMatchObject({ total: 1, blockers: [] });
+    expect(plan).toMatchObject({ total: 1, blockers: [], resetNumbers: false });
     expect(await deleteWorkshopDocuments(filter, plan.digest)).toBe(1);
     expect(await prisma.workOrder.findMany({ select: { id: true } })).toEqual(
       expect.arrayContaining([earlier, later, foreign].map(({ id }) => ({ id }))),

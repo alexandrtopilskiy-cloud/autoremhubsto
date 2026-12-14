@@ -1,4 +1,4 @@
-import { branchPrefixOf } from "./settings";
+import { documentFormatOf } from "./settings";
 // Общий журнал документов сервиса и склада за период.
 import { prisma } from "../db";
 import { docNo, orderNo, receiptNo, saleNo } from "../format";
@@ -35,7 +35,7 @@ export type DocRow = {
 };
 
 export async function documentJournal(companyId: string, p: Period, type?: DocType): Promise<DocRow[]> {
-  const branchPrefix = await branchPrefixOf(companyId);
+  const documentFormat = await documentFormatOf(companyId);
   const want = (t: DocType) => !type || type === t;
   // суммы документов хранятся в них самих (doc-totals), строки не загружаются
   await Promise.all([
@@ -78,7 +78,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: o.id,
       type: "order" as const,
       date: o.acceptedAt,
-      number: orderNo(o.number, o.numberPrefix, branchPrefix),
+      number: orderNo(o.number, o.numberPrefix, documentFormat),
       party: o.client.name,
       total: o.total,
       status: o.status === "POSTED" ? "Проведён" : stageLabel(o.stage),
@@ -89,7 +89,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: e.id,
       type: "estimate" as const,
       date: e.createdAt,
-      number: `${docNo("К", e.number, null, branchPrefix)}`,
+      number: `${docNo("К", e.number, null, documentFormat)}`,
       party: e.client.name,
       total: e.total,
       status: estimateStatusLabel(e.status),
@@ -100,7 +100,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: r.id,
       type: "receipt" as const,
       date: r.date,
-      number: `${receiptNo(r.number, r.numberPrefix, branchPrefix)}`,
+      number: `${receiptNo(r.number, r.numberPrefix, documentFormat)}`,
       party: r.supplier?.name ?? "",
       total: r.total,
       status: r.status === "POSTED" ? "Проведена" : "Черновик",
@@ -111,8 +111,8 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: r.id,
       type: "request" as const,
       date: r.createdAt,
-      number: `${docNo("ТР", r.number, null, branchPrefix)}`,
-      party: `${orderNo(r.order.number, r.order.numberPrefix, branchPrefix)}, ${r.order.client.name}`,
+      number: `${docNo("ТР", r.number, null, documentFormat)}`,
+      party: `${orderNo(r.order.number, r.order.numberPrefix, documentFormat)}, ${r.order.client.name}`,
       total: null,
       status: requestStatusLabel(r.status),
       posted: r.status === "ISSUED",
@@ -122,7 +122,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "sale" as const,
       date: x.date,
-      number: `${saleNo(x.number, x.numberPrefix, branchPrefix)}`,
+      number: `${saleNo(x.number, x.numberPrefix, documentFormat)}`,
       party: x.client?.name ?? "Розничный покупатель",
       total: x.total,
       status: posted(x.status),
@@ -133,7 +133,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "supplierOrder" as const,
       date: x.createdAt,
-      number: `${docNo("ЗП", x.number, null, branchPrefix)}`,
+      number: `${docNo("ЗП", x.number, null, documentFormat)}`,
       party: x.supplier.name,
       total: receiptTotal(x.lines),
       status: supplierOrderStatusLabel(x.status),
@@ -144,7 +144,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "writeoff" as const,
       date: x.date,
-      number: `${docNo("СП", x.number, null, branchPrefix)}`,
+      number: `${docNo("СП", x.number, null, documentFormat)}`,
       party: x.reason ?? "",
       total: null,
       status: posted(x.status),
@@ -155,7 +155,7 @@ export async function documentJournal(companyId: string, p: Period, type?: DocTy
       id: x.id,
       type: "inventory" as const,
       date: x.date,
-      number: `${docNo("ИН", x.number, null, branchPrefix)}`,
+      number: `${docNo("ИН", x.number, null, documentFormat)}`,
       party: x.comment ?? "",
       total: null,
       status: posted(x.status),

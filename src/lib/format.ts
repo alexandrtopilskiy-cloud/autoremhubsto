@@ -13,12 +13,17 @@ export function vehicleTitle(v: { make: string; model: string; year?: number | n
   return [v.make, v.model, v.year, v.plate].filter(Boolean).join(" ");
 }
 
+export type DocumentFormat = { branchPrefix: string | null; documentNumberWidth: number | null };
+
 /** Дополнительная буква различает совпадающие номера из импорта. */
-export const docNo = (kind: string, n: number, prefix?: string | null, branch?: string | null) =>
-  `${kind}-${branch ? `${branch}-` : ""}${prefix ?? ""}${branch ? String(n).padStart(4, "0") : n}`;
-export const orderNo = (n: number, prefix?: string | null, branch?: string | null) => docNo("ЗН", n, prefix, branch);
-export const receiptNo = (n: number, prefix?: string | null, branch?: string | null) => docNo("ПН", n, prefix, branch);
-export const saleNo = (n: number, prefix?: string | null, branch?: string | null) => docNo("РТ", n, prefix, branch);
+export function docNo(kind: string, n: number, prefix?: string | null, format?: DocumentFormat) {
+  const branch = format?.branchPrefix;
+  const width = format?.documentNumberWidth ?? (branch ? 4 : 0);
+  return `${kind}-${branch ? `${branch}-` : ""}${prefix ?? ""}${String(n).padStart(width, "0")}`;
+}
+export const orderNo = (n: number, prefix?: string | null, format?: DocumentFormat) => docNo("ЗН", n, prefix, format);
+export const receiptNo = (n: number, prefix?: string | null, format?: DocumentFormat) => docNo("ПН", n, prefix, format);
+export const saleNo = (n: number, prefix?: string | null, format?: DocumentFormat) => docNo("РТ", n, prefix, format);
 
 export const formatQty = (n: number) => n.toLocaleString("ru-RU", { maximumFractionDigits: 3 });
 

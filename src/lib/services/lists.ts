@@ -3,7 +3,7 @@
 import type { DocStatus, EstimateStatus, OrderStage, Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { docNumber, hasBranchDocumentNumber, localDocumentQuery, paginate, periodWhere, sortBy, type ListQuery } from "../list-query";
-import { branchPrefixOf } from "./settings";
+import { documentFormatOf } from "./settings";
 import { ESTIMATE_STATUSES } from "./estimates";
 import { syncEstimateTotals, syncOrderTotals, syncReceiptTotals, syncSaleTotals } from "./doc-totals";
 import { STAGES } from "./orders";
@@ -86,7 +86,7 @@ export type OrderQuery = ListQuery<(typeof ORDER_SORTS)[number]>;
 
 async function searchDocumentNumber(companyId: string, query: string) {
   if (!hasBranchDocumentNumber(query)) return query;
-  return localDocumentQuery(query, await branchPrefixOf(companyId));
+  return localDocumentQuery(query, (await documentFormatOf(companyId)).branchPrefix);
 }
 
 async function orderSearchTerms(companyId: string, query: string): Promise<Prisma.WorkOrderWhereInput[]> {

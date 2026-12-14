@@ -27,7 +27,7 @@ export async function getRecentReceiptsAction() {
 
   // Очищаем данные от Decimal и других несериализуемых типов
   const plainReceipts = JSON.parse(JSON.stringify(receipts.map((receipt) => ({
-    ...receipt, numberLabel: s.branchPrefix ? receiptNo(receipt.number, receipt.numberPrefix, s.branchPrefix) : `№${receipt.number}`,
+    ...receipt, numberLabel: (s.branchPrefix || s.documentFormat.documentNumberWidth) ? receiptNo(receipt.number, receipt.numberPrefix, s.documentFormat) : `№${receipt.number}`,
   }))));
 
   return { success: true, receipts: plainReceipts };

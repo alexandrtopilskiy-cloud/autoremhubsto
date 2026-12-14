@@ -1,9 +1,10 @@
+import { documentCounters } from "../counters";
 import { lockReceipt } from "./stock";
-import { branchPrefixOf } from "./settings";
+import { documentFormatOf } from "./settings";
 // 12.6 Корзина. Удалённый документ сохраняется снимком (сам документ, его строки и ссылки на него из других
 // записей) и удаляется из рабочих таблиц, поэтому списки и отчёты его не видят без доп. фильтров.
 // Восстановление создаёт записи заново с прежними id и номером.
-import { docNo, orderNo, receiptNo, saleNo } from "../format";
+import { type DocumentFormat, docNo, orderNo, receiptNo, saleNo } from "../format";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { NotFoundError, UserError } from "../errors";
@@ -28,7 +29,7 @@ type Kind = {
   model: string;
   section: Section;
   href: (id: string) => string;
-  title: (d: Row, branchPrefix: string | null) => string;
+  title: (d: Row, documentFormat: DocumentFormat) => string;
   children: Child[];
   /** Записи, которые ссылаются на документ с обнулением ссылки при удалении: при восстановлении ссылка возвращается. */
   links?: { model: string; fk: string }[];
@@ -48,7 +49,7 @@ export const TRASH_KINDS = {
     model: "workOrder",
     section: "orders",
     href: (id) => `/app/orders/${id}`,
-    title: (d, branchPrefix) => `Заказ-наряд ${orderNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
+    title: (d, documentFormat) => `Заказ-наряд ${orderNo(d.number as number, d.numberPrefix as string, documentFormat)}`,
     children: [
       { model: "workOrderWork", fk: "orderId" },
       { model: "workOrderItem", fk: "orderId" },
@@ -75,7 +76,7 @@ export const TRASH_KINDS = {
     model: "estimate",
     section: "orders",
     href: (id) => `/app/estimates/${id}`,
-    title: (d, branchPrefix) => `Калькуляция ${docNo("К", d.number as number, null, branchPrefix)}`,
+    title: (d, documentFormat) => `Калькуляция ${docNo("К", d.number as number, null, documentFormat)}`,
     children: [{ model: "estimateLine", fk: "estimateId" }],
     attachments: "ESTIMATE",
     check: async (_, d) => {
@@ -87,7 +88,7 @@ export const TRASH_KINDS = {
     model: "receipt",
     section: "stock",
     href: (id) => `/app/stock/receipts/${id}`,
-    title: (d, branchPrefix) => `Приходная накладная ${receiptNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
+    title: (d, documentFormat) => `Приходная накладная ${receiptNo(d.number as number, d.numberPrefix as string, documentFormat)}`,
     children: [{ model: "receiptLine", fk: "receiptId" }],
     attachments: "RECEIPT",
     check: async (tx, d) => {
@@ -100,7 +101,7 @@ export const TRASH_KINDS = {
     model: "sale",
     section: "stock",
     href: (id) => `/app/stock/sales/${id}`,
-    title: (d, branchPrefix) => `Продажа ${saleNo(d.number as number, d.numberPrefix as string, branchPrefix)}`,
+    title: (d, documentFormat) => `Продажа ${saleNo(d.number as number, d.numberPrefix as string, documentFormat)}`,
     children: [{ model: "saleLine", fk: "saleId" }],
     check: async (tx, d) => {
       await draft("Продажа")(tx, d);
@@ -112,7 +113,7 @@ export const TRASH_KINDS = {
     model: "writeOff",
     section: "stock",
     href: (id) => `/app/stock/writeoffs/${id}`,
-    title: (d, branchPrefix) => `Списание ${docNo("СП", d.number as number, null, branchPrefix)}`,
+    title: (d, documentFormat) => `Списание ${docNo("СП", d.number as number, null, documentFormat)}`,
     children: [{ model: "writeOffLine", fk: "writeOffId" }],
     check: draft("Списание"),
   },
@@ -121,7 +122,7 @@ export const TRASH_KINDS = {
     model: "inventory",
     section: "stock",
     href: (id) => `/app/stock/inventory/${id}`,
-    title: (d, branchPrefix) => `Инвентаризация ${docNo("ИН", d.number as number, null, branchPrefix)}`,
+    title: (d, documentFormat) => `Инвентаризация ${docNo("ИН", d.number as number, null, documentFormat)}`,
     children: [{ model: "inventoryLine", fk: "inventoryId" }],
     check: draft("Инвентаризация"),
   },
@@ -130,7 +131,7 @@ export const TRASH_KINDS = {
     model: "supplierOrder",
     section: "stock",
     href: (id) => `/app/stock/orders/${id}`,
-    title: (d, branchPrefix) => `Заказ поставщику ${docNo("ЗП", d.number as number, null, branchPrefix)}`,
+    title: (d, documentFormat) => `Заказ поставщику ${docNo("ЗП", d.number as number, null, documentFormat)}`,
     children: [{ model: "supplierOrderLine", fk: "orderId" }],
     links: [{ model: "receipt", fk: "supplierOrderId" }],
     check: async (_, d) => {
@@ -193,7 +194,7 @@ export async function moveToTrash(companyId: string, kind: string, id: string, a
         companyId,
         kind,
         docId: id,
-        title: k.title(row, await branchPrefixOf(companyId, tx)),
+        title: k.title(row, await documentFormatOf(companyId, tx)),
         data: JSON.parse(JSON.stringify(snap)) as Prisma.InputJsonValue,
         deletedById: actor?.id,
         deletedByName: actor?.name,
@@ -221,6 +222,17 @@ export async function trashKind(companyId: string, id: string) {
   return kindOf((await own(prisma, companyId, id)).kind);
 }
 
+// После полной очистки в корзине могут оставаться документы со старыми номерами.
+async function reserveRestoredNumbers(tx: Tx, companyId: string, modelName: string, rows: Row[]) {
+  if (!Object.hasOwn(documentCounters, modelName)) return;
+  const key = documentCounters[modelName as keyof typeof documentCounters];
+  const last = rows.reduce((max, row) => typeof row.number === "number" ? Math.max(max, row.number) : max, 0);
+  if (!last) return;
+  await tx.$executeRaw`INSERT INTO "Counter" ("companyId", "key", "value") VALUES (${companyId}, ${key}, ${last})
+    ON CONFLICT ("companyId", "key") DO UPDATE SET "value" = EXCLUDED."value"
+    WHERE "Counter"."value" < EXCLUDED."value"`;
+}
+
 /** Восстанавливает документ; возвращает ссылку на него. */
 export async function restoreFromTrash(companyId: string, id: string) {
   try {
@@ -229,6 +241,8 @@ export async function restoreFromTrash(companyId: string, id: string) {
       const k = kindOf(t.kind);
       const snap = t.data as unknown as Snapshot;
       if (snap.row.companyId !== companyId) throw new NotFoundError("Документ в корзине");
+      await reserveRestoredNumbers(tx, companyId, k.model, [snap.row]);
+      for (const p of snap.parts) await reserveRestoredNumbers(tx, companyId, p.model, p.rows);
       await model(tx, k.model).createMany({ data: [snap.row] });
       for (const p of snap.parts) await model(tx, p.model).createMany({ data: p.rows });
       for (const l of snap.links)

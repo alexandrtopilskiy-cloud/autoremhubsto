@@ -25,7 +25,7 @@ export default async function PrintEstimate({ params }: { params: Promise<{ id: 
       <p className="font-semibold">{org?.name ?? s.companyName}</p>
       <p className="text-slate-600">{[org?.inn && `ИНН ${org.inn}`, org?.address, org?.phone].filter(Boolean).join(", ")}</p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Предварительная калькуляция {docNo("К", e.number, null, s.branchPrefix)} от {formatDate(e.createdAt)}
+        Предварительная калькуляция {docNo("К", e.number, null, s.documentFormat)} от {formatDate(e.createdAt)}
       </h1>
       <p className="mb-1">
         <span className="text-slate-600">Клиент:</span> {e.client.name} {e.client.phone}

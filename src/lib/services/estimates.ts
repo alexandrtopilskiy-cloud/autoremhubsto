@@ -1,5 +1,5 @@
 import { docNo } from "../format";
-import { branchPrefixOf } from "./settings";
+import { documentFormatOf } from "./settings";
 import { z } from "zod";
 import type { EstimateStatus, LineKind, Prisma } from "@prisma/client";
 import { prisma } from "../db";
@@ -200,7 +200,7 @@ export async function estimateToOrder(companyId: string, id: string) {
         vehicleId: e.vehicleId,
         organizationId,
         comment: e.comment,
-        reason: `По калькуляции ${docNo("К", e.number, null, await branchPrefixOf(companyId, tx))}`,
+        reason: `По калькуляции ${docNo("К", e.number, null, await documentFormatOf(companyId, tx))}`,
         works: {
           create: works.map((l, i) => ({ workId: ref(l.workId), name: l.name, normHours: l.qty, price: l.price, discount: l.discount, position: i })),
         },

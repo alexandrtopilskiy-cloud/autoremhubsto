@@ -37,7 +37,7 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
   return (
     <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock">
-        <PageTitle notice={<DocumentNotice />} tab={`${docNo("СП", w.number, null, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${docNo("СП", w.number, null, s.documentFormat)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/writeoffs"
@@ -49,7 +49,7 @@ export default async function WriteOffPage({ params }: { params: Promise<{ id: s
             />
           }
         >
-          Списание {docNo("СП", w.number, null, s.branchPrefix)} от {formatDate(w.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
+          Списание {docNo("СП", w.number, null, s.documentFormat)} от {formatDate(w.date)} <Badge tone={posted ? "green" : "amber"}>{docStatus(posted)}</Badge>
         </PageTitle>
         <Card>
           <ActionForm doc action={updateWriteOffAction.bind(null, w.id)} className="flex flex-wrap items-end gap-3">

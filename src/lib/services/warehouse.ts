@@ -1,5 +1,5 @@
 import { SALE_PAYMENT } from "../cash-operation-names";
-import { branchPrefixOf } from "./settings";
+import { documentFormatOf } from "./settings";
 // Складские документы без поставщика: реализация (продажа без ремонта), списание и инвентаризация.
 // Все три при проведении создают движения StockMove с документом в docId и снимаются при отмене проведения.
 import { z } from "zod";
@@ -240,7 +240,7 @@ export async function addSalePayment(companyId: string, saleId: string, input: u
         amount: d.amount,
         category: SALE_PAYMENT,
         saleId,
-        comment: [`${saleNo(sale.number, sale.numberPrefix, await branchPrefixOf(companyId, tx))}`, client?.name].filter(Boolean).join(", "),
+        comment: [`${saleNo(sale.number, sale.numberPrefix, await documentFormatOf(companyId, tx))}`, client?.name].filter(Boolean).join(", "),
       },
     });
   });

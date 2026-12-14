@@ -88,7 +88,7 @@ export default async function OrderPage({
   const [inspection, lists] = await Promise.all([getInspection(s.companyId, id), dicts(s.companyId, ["DAMAGE_TYPE", "KIT_ITEM", "REPAIR_KIND"])]);
   const cashier = can(s.perms, "cash", "CREATE");
   const car = o.vehicle ? vehicleTitle(o.vehicle) : "автомобиль";
-  const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix, s.branchPrefix)} (${car}). ${s.companyName}`;
+  const message = `Здравствуйте, ${o.client.name}! Пишем по заказ-наряду ${orderNo(o.number, o.numberPrefix, s.documentFormat)} (${car}). ${s.companyName}`;
   const posted = o.status === "POSTED";
   const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
@@ -135,14 +135,14 @@ export default async function OrderPage({
   return (
     <DocumentMessages className="flex flex-col gap-4">
       {sp.created === "1" && <CloseCreatedOrderTab />}
-      <PageTitle notice={<DocumentNotice />} tab={`${orderNo(o.number, o.numberPrefix, s.branchPrefix)} ${o.client.name}`}
+      <PageTitle notice={<DocumentNotice />} tab={`${orderNo(o.number, o.numberPrefix, s.documentFormat)} ${o.client.name}`}
         actions={
           <DocToolbar exitHref="/app/orders" editable={linesEditable} post={canPost ? postAction.bind(null, o.id) : undefined}
             beforePost={canPost && !posted && !isLocalRuntime() ? diagnosticCloseWarning.bind(null,o.id) : undefined}
             postAndClose unpost={canPost && posted ? unpostAction.bind(null, o.id) : undefined} />
         }
       >
-        {orderNo(o.number, o.numberPrefix, s.branchPrefix)} от {formatDate(o.acceptedAt)}{" "}
+        {orderNo(o.number, o.numberPrefix, s.documentFormat)} от {formatDate(o.acceptedAt)}{" "}
         <OrderProgressBadge source={{ status: o.status, appointments: o.appointments }} renderedAt={now} />
       </PageTitle>
 
@@ -508,7 +508,7 @@ export default async function OrderPage({
                     <tr key={x.id} className={`border-b last:border-0 ${x.id === o.id ? "bg-blue-50" : ""}`}>
                       <td className={td}>
                         <Link href={`/app/orders/${x.id}?tab=client`} className="text-blue-600 hover:underline">
-                          {orderNo(x.number, x.numberPrefix, s.branchPrefix)}
+                          {orderNo(x.number, x.numberPrefix, s.documentFormat)}
                         </Link>
                       </td>
                       <td className={td}>{formatDate(x.acceptedAt)}</td>
