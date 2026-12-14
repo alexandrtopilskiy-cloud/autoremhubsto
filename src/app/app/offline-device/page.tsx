@@ -13,11 +13,13 @@ export default async function OfflineDevicePage() {
     where: { companyId: s.companyId, master: { userId: s.userId } },
     select: {
       phase: true,
-      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true, replicaVerifiedAt: true } },
+      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true } },
     },
   });
   if (!reserve) notFound();
 
+  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { leaseUntil: true } });
+  const active = !!sync?.leaseUntil;
   const version = await publishedInstallerVersion();
   const { workstation } = reserve;
   const pendingCode = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
@@ -29,15 +31,29 @@ export default async function OfflineDevicePage() {
           Скачать установщик AutoRemHub СТО для Windows x64{version && ` v.${version}`}
         </a>
       </Card>
+      <Card title="Состояние автоматического резерва">
+        <div className="space-y-2 text-sm" role="status">
+          {s.cloudReadOnly ? (
+            <p className="font-semibold text-amber-900">{reserve.phase === "SYNCING" ? "Идёт сверка баз." : "На сайте доступен только просмотр."} Оставьте программу открытой до завершения синхронизации.</p>
+          ) : active ? (
+            <p className="font-semibold text-emerald-800">Сервер получает запросы от резервного ПК. Запись открыта на сайте.</p>
+          ) : (
+            <p className="font-semibold text-amber-900">Автоматический резерв ещё не активирован. При отключении ПК сайт продолжит принимать изменения.</p>
+          )}
+          <p>Перед отключением интернета проверьте в программе «Режим работы» → «Состояние синхронизации». Дождитесь «Онлайн · Базы синхронизированы».</p>
+          {active && <p>Держите программу открытой. Через 45 секунд после последнего запроса синхронизации запись на сайте приостанавливается. На ПК дождитесь «Офлайн · Запись на этом ПК».</p>}
+        </div>
+      </Card>
       <Card title={workstation?.pairedAt ? "ПК привязан" : "Привязка рабочего компьютера"}>
         {workstation?.pairedAt ? (
           <>
-            <p className="text-sm">К этой СТО привязан ПК «{workstation.name}». Отвязать его может владелец в настройках компании.</p>
-            {s.role === "OWNER" && !s.cloudReadOnly && (
+            <p className="text-sm">К этой СТО привязан ПК «{workstation.name}».</p>
+            {active && <p className="mt-2 text-sm">Коды повторно не нужны. Для входа без интернета используйте email владельца и локальный пароль.</p>}
+            {s.role === "OWNER" && !s.cloudReadOnly && !active && (
               <div className="mt-4 space-y-2 text-sm">
-                <p>На привязанном ПК откройте установленную Программу и нажмите Ctrl+Shift+L для настройки офлайн-кабинета.</p>
-                <p>Получите код загрузки, вставьте его в программу и нажмите «Загрузить снимок».</p>
-                <PairForm replica />
+                <p>Шаг 2. Нажмите Ctrl+Shift+L в программе Windows. Если открылся локальный вход с полем email, база уже загружена. Проверьте состояние синхронизации.</p>
+                <p>Если базы ещё нет, вставьте код загрузки в поле «Код загрузки снимка», задайте локальный пароль и нажмите «Загрузить снимок».</p>
+                <PairForm key="replica" replica />
               </div>
             )}
           </>
@@ -46,24 +62,14 @@ export default async function OfflineDevicePage() {
         ) : (
           <>
             <ol className="mb-4 list-decimal space-y-2 pl-5 text-sm">
-              <li>Установите Программу по ссылке выше и нажмите Ctrl+Shift+L для настройки офлайн-кабинета.</li>
-              <li>Получите код ниже. Вставьте его в окно программы и нажмите «Привязать ПК».</li>
+              <li>Оставьте эту страницу в браузере. В программе Windows откройте «Режим работы» → «Настроить офлайн-кабинет» (Ctrl+Shift+L).</li>
+              <li>Шаг 1. Получите код ниже, вставьте его в поле «Код привязки с сайта» в программе и нажмите «Привязать ПК».</li>
               <li>После подтверждения нажмите «Проверить статус» в кабинете.</li>
             </ol>
-            <PairForm pendingCode={pendingCode} />
+            <PairForm key="pair" pendingCode={pendingCode} />
           </>
         )}
-        <div className="mt-4 border-t border-slate-200 pt-4 text-sm">
-          <h3 className="mb-1 font-semibold">Сверка данных с сервером</h3>
-          {reserve.phase !== "ONLINE" ? (
-            <p className="text-amber-800">{reserve.phase === "SYNCING" ? "Идёт синхронизация" : "На сервере доступен только просмотр"}</p>
-          ) : workstation?.replicaVerifiedAt ? (
-            <p className="text-emerald-800">Снимок данных подтверждён сервером</p>
-          ) : (
-            <p className="text-slate-600">Совпадение данных ещё не подтверждено.</p>
-          )}
-          <p className="mt-2 text-slate-600">После настройки резерва при потере связи с Программой веб-кабинет автоматически переходит в режим просмотра. Запись возобновляется после сверки баз.</p>
-        </div>
+        {s.role !== "OWNER" && <p className="mt-3 text-sm text-amber-900">Для загрузки базы владелец СТО должен назначить мастером себя.</p>}
       </Card>
     </div>
   );
