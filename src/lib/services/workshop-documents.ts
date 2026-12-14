@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Prisma, type DocKind, type StockMoveKind } from "@prisma/client";
+import { documentCounters } from "../counters";
 import { prisma } from "../db";
 import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "../errors";
 import { calendarDay } from "../format";
@@ -39,6 +40,7 @@ type Filter = { companyId: string; kinds: string[]; from: string; to: string };
 type Scope = { companyId: string; [date: string]: string | Prisma.DateTimeFilter };
 type Tx = Prisma.TransactionClient;
 type DocumentDelegate = {
+  findFirst(args: { where: { companyId: string; NOT?: Record<string, Prisma.DateTimeFilter | string> }; select: { id: true } }): Promise<{ id: string } | null>;
   findMany(args: { where: Scope; select: { id: true }; orderBy: { id: "asc" } }): Promise<{ id: string }[]>;
   deleteMany(args: { where: Scope }): Promise<{ count: number }>;
 };
@@ -57,6 +59,21 @@ function scopeFor(filter: Filter) {
     companyId,
     ...(gte || lt ? { [WORKSHOP_DOCUMENTS[kind].date]: { gte: gte ?? undefined, lt: lt ?? undefined } } : {}),
   } : undefined;
+}
+
+// Период или выбор отдельных видов тоже могут охватывать все документы СТО.
+async function coversAllDocuments(tx: Tx, filter: Filter, scope: ReturnType<typeof scopeFor>) {
+  for (const kind of WORKSHOP_DOCUMENT_KINDS) {
+    const selected = scope(kind);
+    if (selected && !filter.from && !filter.to) continue;
+    const { model: name, date } = WORKSHOP_DOCUMENTS[kind];
+    const model = tx[name] as unknown as DocumentDelegate;
+    const remaining = await model.findFirst({
+      where: { companyId: filter.companyId, NOT: selected ? { [date]: selected[date] } : undefined }, select: { id: true },
+    });
+    if (remaining) return false;
+  }
+  return true;
 }
 
 async function deletionPlan(tx: Tx, filter: Filter) {
@@ -100,11 +117,12 @@ async function deletionPlan(tx: Tx, filter: Filter) {
 
   const rows = documents.map(({ kind, spec, ids }) => ({ kind, label: spec.label, count: ids.length }));
   const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const resetNumbers = total > 0 && !blockers.length && await coversAllDocuments(tx, filter, scope);
   const digest = createHash("sha256").update(JSON.stringify([
-    filter.companyId, filter.from, filter.to, documents.map(({ kind, ids }) => [kind, ids]),
+    filter.companyId, filter.from, filter.to, resetNumbers, documents.map(({ kind, ids }) => [kind, ids]),
   ])).digest("hex");
 
-  return { documents, receipt, summary: { workshopName: workshop.name, rows, total, digest, blockers } };
+  return { documents, receipt, summary: { workshopName: workshop.name, rows, total, digest, blockers, resetNumbers } };
 }
 
 export async function previewWorkshopDocuments(filter: Filter) {
@@ -149,6 +167,10 @@ export async function deleteWorkshopDocuments(filter: Filter, digest: string) {
         }
         const { count } = await model.deleteMany({ where });
         if (count !== ids.length) throw new UserError("Список документов изменился. Повторите предварительный просмотр.");
+      }
+      if (summary.resetNumbers) {
+        await tx.counter.deleteMany({ where: { companyId, key: { in: Object.values(documentCounters) } } });
+        await tx.company.update({ where: { id: companyId }, data: { documentNumberWidth: 5 } });
       }
       return summary.total;
     }, { timeout: 60_000 });

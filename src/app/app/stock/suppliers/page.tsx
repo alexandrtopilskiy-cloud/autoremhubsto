@@ -14,7 +14,7 @@ import { previewSession } from "@/lib/preview";
 const PATH = "/app/stock/suppliers";
 
 async function Preview({ companyId, id, costs }: { companyId: string; id: string; costs: boolean }) {
-  const { branchPrefix } = await requireSession();
+  const { documentFormat } = await requireSession();
   const p = await supplierPreview(companyId, id);
   if (!p) return <p className="text-sm text-slate-500">Поставщик не найден.</p>;
   return (
@@ -27,9 +27,9 @@ async function Preview({ companyId, id, costs }: { companyId: string; id: string
         <>
           <PreviewLines
             title="Последние приходы"
-            lines={p.receipts.map((r) => ({ key: r.id, name: `${receiptNo(r.number, r.numberPrefix, branchPrefix)} от ${formatDate(r.date)}`, right: formatRub(r.total) }))}
+            lines={p.receipts.map((r) => ({ key: r.id, name: `${receiptNo(r.number, r.numberPrefix, documentFormat)} от ${formatDate(r.date)}`, right: formatRub(r.total) }))}
           />
-          <PreviewLines title="Последние заказы" lines={p.orders.map((o) => ({ key: o.id, name: `${docNo("ЗП", o.number, null, branchPrefix)} от ${formatDate(o.createdAt)}` }))} />
+          <PreviewLines title="Последние заказы" lines={p.orders.map((o) => ({ key: o.id, name: `${docNo("ЗП", o.number, null, documentFormat)} от ${formatDate(o.createdAt)}` }))} />
         </>
       )}
     </>

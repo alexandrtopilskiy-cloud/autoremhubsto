@@ -49,7 +49,7 @@ export async function updateOrganization(companyId: string, id: string, input: u
 }
 
 
-export async function branchPrefixOf(companyId: string, db: Pick<Prisma.TransactionClient, "company" | "$queryRaw"> = prisma) {
-  if (isLocalRuntime()) return (await localCheckpoint(db, companyId))?.prefix ?? null;
-  return (await db.company.findUniqueOrThrow({ where: { id: companyId }, select: { branchPrefix: true } })).branchPrefix;
+export async function documentFormatOf(companyId: string, db: Pick<Prisma.TransactionClient, "company" | "$queryRaw"> = prisma) {
+  if (isLocalRuntime()) return { branchPrefix: (await localCheckpoint(db, companyId))?.prefix ?? null, documentNumberWidth: null };
+  return db.company.findUniqueOrThrow({ where: { id: companyId }, select: { branchPrefix: true, documentNumberWidth: true } });
 }

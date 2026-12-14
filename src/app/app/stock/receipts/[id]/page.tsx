@@ -47,7 +47,7 @@ export default async function ReceiptPage({ params, searchParams }: { params: Pr
   return (
     <DocumentMessages className="flex flex-col gap-4">
       <Allowed perms={s.perms} section="stock" flag="costs">
-        <PageTitle notice={<DocumentNotice />} tab={`${receiptNo(r.number, r.numberPrefix, s.branchPrefix)}`}
+        <PageTitle notice={<DocumentNotice />} tab={`${receiptNo(r.number, r.numberPrefix, s.documentFormat)}`}
           actions={
             <DocToolbar
               exitHref="/app/stock/receipts"
@@ -59,7 +59,7 @@ export default async function ReceiptPage({ params, searchParams }: { params: Pr
             />
           }
         >
-          Приход {receiptNo(r.number, r.numberPrefix, s.branchPrefix)} от {formatDate(r.date)}{" "}
+          Приход {receiptNo(r.number, r.numberPrefix, s.documentFormat)} от {formatDate(r.date)}{" "}
           <Badge tone={posted ? "green" : "amber"}>{posted ? "Проведён" : "Черновик"}</Badge>
         </PageTitle>
         <nav aria-label="Разделы прихода товара" className="flex gap-4 border-b border-slate-200 text-sm">

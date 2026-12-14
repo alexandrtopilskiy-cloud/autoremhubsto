@@ -84,10 +84,13 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
       {preview.total > 0 && preview.blockers.length === 0 && <ActionForm
         key={preview.digest}
         action={deleteWorkshopDocumentsAction.bind(null, filter, preview.digest)}
-        successMessage="Документы удалены"
+        successMessage={preview.resetNumbers ? "Документы удалены. Нумерация начнётся с 00001" : "Документы удалены"}
         className="mt-4 max-w-xl space-y-3"
       >
         <p className="text-sm text-red-700">Документы удаляются безвозвратно вместе со строками, вложениями и складскими движениями. Удаление проведённых документов меняет остатки и отчёты.</p>
+        <p className="text-sm font-medium">{preview.resetNumbers
+          ? "Будут удалены все документы этой СТО. Нумерация каждого вида начнётся заново с 00001."
+          : "У этой СТО останутся документы. Текущая нумерация сохранится."}</p>
         <Field label="Введите Удали"><Input name="confirmation" required autoComplete="off" /></Field>
         <Field label="Ваш текущий пароль"><Input name="administratorPassword" type="password" autoComplete="current-password" required /></Field>
         <Submit variant="danger">Удалить безвозвратно</Submit>

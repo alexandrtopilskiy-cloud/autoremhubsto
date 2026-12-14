@@ -42,7 +42,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
 
   return (
     <DocumentMessages className="flex flex-col gap-4">
-      <PageTitle notice={<DocumentNotice />} tab={`${docNo("К", e.number, null, s.branchPrefix)} ${e.client.name}`}
+      <PageTitle notice={<DocumentNotice />} tab={`${docNo("К", e.number, null, s.documentFormat)} ${e.client.name}`}
         actions={
           <DocToolbar
             exitHref="/app/estimates"
@@ -51,7 +51,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
           >
             {e.order ? (
               <Link href={`/app/orders/${e.order.id}`} className="rounded-md bg-green-600 px-3 py-2 text-sm font-medium text-white">
-                Открыть {orderNo(e.order.number, e.order.numberPrefix, s.branchPrefix)}
+                Открыть {orderNo(e.order.number, e.order.numberPrefix, s.documentFormat)}
               </Link>
             ) : (
               <ActionForm action={estimateToOrderAction.bind(null, e.id)}>
@@ -61,7 +61,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ id: s
           </DocToolbar>
         }
       >
-        Калькуляция {docNo("К", e.number, null, s.branchPrefix)} от {formatDate(e.createdAt)}{" "}
+        Калькуляция {docNo("К", e.number, null, s.documentFormat)} от {formatDate(e.createdAt)}{" "}
         <Badge tone={e.status === "ACCEPTED" ? "green" : e.status === "SENT" ? "blue" : "slate"}>{estimateStatusLabel(e.status)}</Badge>
       </PageTitle>
 

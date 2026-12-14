@@ -4,6 +4,7 @@ import type { Role } from "@prisma/client";
 import { prisma } from "./db";
 import { parsePermissions, PRESETS, viewOnlyPermissions, type Permissions } from "./permissions";
 import { isLocalRuntime, localCheckpoint } from "./local-runtime";
+import type { DocumentFormat } from "./format";
 import { roleLabel } from "./roles";
 import { UserError } from "./errors";
 
@@ -51,6 +52,7 @@ export type SessionCtx = {
   companyId: string;
   companyName: string;
   branchPrefix: string | null;
+  documentFormat: DocumentFormat;
   isHoldingOwner: boolean;
   role: Role;
   /** Название роли для шапки: своя роль СТО или встроенная. */
@@ -85,6 +87,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
   const checkpoint = local ? await localCheckpoint(prisma, m.companyId) : undefined;
   const cloudReadOnly = local ? sync?.localMode !== "EDIT" || checkpoint?.format !== "2" :
     (!!phase && phase !== "ONLINE") || (sync?.leaseUntil != null && sync.leaseUntil.getTime() <= Date.now());
+  const branchPrefix = local ? checkpoint?.prefix ?? null : m.company.branchPrefix;
   const basePerms = custom ? parsePermissions(custom.permissions) : PRESETS[m.role];
   const perms = local ? { ...basePerms, sections: { ...basePerms.sections, settings: "VIEW" as const } } : basePerms;
   return {
@@ -92,7 +95,8 @@ export async function resolveSession(token: string | undefined): Promise<Session
     userName: s.user.name?.trim() || s.user.email,
     companyId: s.companyId,
     companyName: m.company.name,
-    branchPrefix: local ? checkpoint?.prefix ?? null : m.company.branchPrefix,
+    branchPrefix,
+    documentFormat: { branchPrefix, documentNumberWidth: m.company.documentNumberWidth },
     isHoldingOwner: !local && m.role === "OWNER" && m.company.holding?.ownerId === s.userId,
     role: m.role,
     roleName: custom?.name ?? roleLabel(m.role),

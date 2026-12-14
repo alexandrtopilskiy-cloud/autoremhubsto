@@ -32,9 +32,9 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
           panel={
             r ? (
               <>
-                <PreviewTitle title={`${docNo("ТР", r.number, null, s.branchPrefix)}`} sub={formatDate(r.createdAt, true)} href={`/app/orders/${r.order.id}`} open="Открыть заказ-наряд" />
+                <PreviewTitle title={`${docNo("ТР", r.number, null, s.documentFormat)}`} sub={formatDate(r.createdAt, true)} href={`/app/orders/${r.order.id}`} open="Открыть заказ-наряд" />
                 <PreviewRow label="Статус">{requestStatusLabel(r.status)}</PreviewRow>
-                <PreviewRow label="Заказ-наряд">{orderNo(r.order.number, r.order.numberPrefix, s.branchPrefix)}</PreviewRow>
+                <PreviewRow label="Заказ-наряд">{orderNo(r.order.number, r.order.numberPrefix, s.documentFormat)}</PreviewRow>
                 <PreviewRow label="Клиент">{r.order.client.name}</PreviewRow>
                 <PreviewRow label="Автомобиль">{r.order.vehicle ? vehicleTitle(r.order.vehicle) : null}</PreviewRow>
                 <PreviewRow label="Запросил">{r.requestedBy?.name}</PreviewRow>
@@ -106,11 +106,11 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                   <tbody>
                     {list.map((x) => (
                       <ListRow key={x.id} previewHref={previewHref(PATH, sp, x.id)} openHref={`/app/orders/${x.order.id}`} selected={preview === x.id}>
-                        <td className={td}>{docNo("ТР", x.number, null, s.branchPrefix)}</td>
+                        <td className={td}>{docNo("ТР", x.number, null, s.documentFormat)}</td>
                         <td className={`${td} whitespace-nowrap`}>{formatDate(x.createdAt, true)}</td>
                         <td className={td}>
                           <span className="text-blue-600">
-                            {orderNo(x.order.number, x.order.numberPrefix, s.branchPrefix)}
+                            {orderNo(x.order.number, x.order.numberPrefix, s.documentFormat)}
                           </span>
                         </td>
                         <td className={td}>

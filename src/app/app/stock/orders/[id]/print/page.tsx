@@ -36,7 +36,7 @@ export default async function PrintSupplierOrder({ params }: { params: Promise<{
         {org?.phone && `, ${org.phone}`}
       </p>
       <h1 className="my-4 text-center text-lg font-bold">
-        Заказ {s.branchPrefix ? docNo("ЗП", o.number, null, s.branchPrefix) : `№ ${o.number}`} от {formatDate(o.createdAt)}
+        Заказ {(s.branchPrefix || s.documentFormat.documentNumberWidth) ? docNo("ЗП", o.number, null, s.documentFormat) : `№ ${o.number}`} от {formatDate(o.createdAt)}
       </h1>
       <table className="mb-4 w-full border-collapse">
         <thead>

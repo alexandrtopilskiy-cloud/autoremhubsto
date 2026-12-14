@@ -38,7 +38,7 @@ export type ReplicaFormat = typeof replicaFormat | typeof desktopFormat;
 
 // Keep the v1 contract and digest readable by already installed Windows programs.
 const serverOnlyColumns: Record<string, string[]> = {
-  Company: ["platformBlockedAt", "holdingId", "branchPrefix", "alignmentReminderWorkId"],
+  Company: ["platformBlockedAt", "holdingId", "branchPrefix", "documentNumberWidth", "alignmentReminderWorkId"],
   Employee: ["holdingStaffKey", "holdingUnassignedAt"],
   Organization: ["holdingEntityKey"],
   Membership: ["platformBlockedAt"],

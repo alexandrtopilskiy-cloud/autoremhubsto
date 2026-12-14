@@ -145,6 +145,7 @@ model Company {
   holdingId        String?
   holding          Holding? @relation(fields: [holdingId], references: [id], onDelete: Restrict)
   branchPrefix     String?
+  documentNumberWidth Int? // Минимум цифр после полной очистки. У прежних СТО сохраняется старый формат.
   name             String
   city             String?
   hourPrice        Int               @default(0) // стоимость нормочаса по умолчанию, коп.
