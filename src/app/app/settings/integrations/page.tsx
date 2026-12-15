@@ -61,7 +61,7 @@ export default async function IntegrationsPage() {
       <Allowed perms={s.perms} section="settings">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           
-          {arh && <ArhCard state={arh.state} editable={!s.cloudReadOnly} />}
+          {arh && <ArhCard state={arh.state} revocationSync={arh.revocationSync} editable={!s.cloudReadOnly} />}
           {/* Карточка Rossko */}
           <Card title="Rossko">
             <p className="mb-4 text-sm text-slate-600">
