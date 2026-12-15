@@ -7,7 +7,9 @@ import { issueArhCodeAction, revokeArhAction, checkArhAction } from "./arh-actio
 
 const labels: Record<string, string> = { unconnected: "Не подключено", pending: "Ожидает подтверждения", active: "Подключено", revoked: "Отключено" };
 
-export function ArhCard({ state, editable }: { state: string; editable: boolean }) {
+const syncLabels: Record<string, string> = { received: "Отзыв получен от второго сервера", delivered: "Отзыв подтверждён вторым сервером", failed: "Ошибка доставки отзыва. Обратитесь к администратору.", pending: "Ожидает доставки отзыва" };
+
+export function ArhCard({ state, editable, revocationSync }: { state: string; editable: boolean; revocationSync: string | null }) {
   const router = useRouter();
   const [pairing, setPairing] = useState<{code:string; expiresAt:string} | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +61,7 @@ export function ArhCard({ state, editable }: { state: string; editable: boolean 
     <button type="button" disabled={busy} onClick={() => {setPairing(null); setCheckResult(null); router.refresh();}} className="ml-2 rounded-lg border px-3 py-2 text-sm">Обновить статус</button>
     {editable && state === "active" && <button type="button" disabled={busy} onClick={check} className="ml-2 rounded-lg border px-3 py-2 text-sm">Проверить связь</button>}
     {checkResult && <p role="status" className="mt-2 text-sm">{checkResult.reachable ? "Связь подтверждена" : "Связь не подтверждена"} · {new Date(checkResult.checkedAt).toLocaleString("ru-RU")}</p>}
+    {revocationSync && <p className="mt-2 text-sm">{syncLabels[revocationSync]}</p>}
     {message && <p role="status" className="mt-2 text-sm">{message}</p>}
   </Card>;
 }
