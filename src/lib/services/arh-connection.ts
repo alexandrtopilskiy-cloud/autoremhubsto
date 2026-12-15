@@ -23,6 +23,7 @@ export async function issueArhPairingCode() {
   const expiresAt = new Date(Date.now() + PAIRING_TTL_MS);
 
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${session.companyId} FOR UPDATE`;
     const company = await tx.company.findUnique({
       where: { id: session.companyId },
       select: { platformBlockedAt: true },
@@ -76,11 +77,17 @@ export async function exchangeArhPairingCode(input: {
       where: { codeHash: hashArhToken(input.code) },
       include: { company: { select: { platformBlockedAt: true } } },
     });
-    if (!pairing || pairing.expiresAt <= now ||
-        pairing.company.platformBlockedAt) {
+    if (!pairing) throw new UserError("Код подключения недействителен");
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${pairing.companyId} FOR UPDATE`;
+    const currentPairing = await tx.arhPairingCode.findUnique({
+      where: { id: pairing.id },
+      include: { company: { select: { platformBlockedAt: true } } },
+    });
+    if (!currentPairing || currentPairing.expiresAt <= new Date() ||
+        currentPairing.company.platformBlockedAt) {
       throw new UserError("Код подключения недействителен");
     }
-    if (pairing.consumedAt) {
+    if (currentPairing.consumedAt) {
       const existing = await tx.arhConnection.findUnique({ where: { connectionId: input.connectionId } });
       if (!existing || existing.companyId !== pairing.companyId ||
           existing.remoteOrganizationId !== input.remoteOrganizationId || existing.revokedAt ||
@@ -135,6 +142,7 @@ export async function revokeArhConnectionLocally() {
   assertCan(session.perms, "settings", "FULL");
   await prisma.$transaction(async tx => {
     const now = new Date();
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${session.companyId} FOR UPDATE`;
     const connection = await tx.arhConnection.findUnique({
       where: { companyId: session.companyId },
       select: { connectionId: true },
@@ -171,6 +179,7 @@ export async function receiveArhRevocation(connectionId: string, token: string) 
     });
     const tokenHash = hashArhToken(token);
     if (!row || row.incomingTokenHash !== tokenHash) return null;
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${row.companyId} FOR UPDATE`;
     const now = new Date();
     await tx.arhConnection.updateMany({
       where: { id: row.id, connectionId, incomingTokenHash: tokenHash, revokedAt: null },
