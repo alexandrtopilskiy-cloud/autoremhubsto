@@ -1,9 +1,12 @@
+import { limitArhRequest } from "@/lib/services/arh-rate-limit";
 import { timingSafeEqual } from "node:crypto";
 import { exchangeArhPairingCode } from "@/lib/services/arh-connection";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  const limited = limitArhRequest("exchange");
+  if (limited) return limited;
   const secret = process.env.ARH_BOOTSTRAP_TOKEN;
   const supplied = request.headers.get("authorization") ?? "";
   const expected = Buffer.from("Bearer " + (secret ?? ""));
