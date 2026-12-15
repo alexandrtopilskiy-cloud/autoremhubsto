@@ -77,6 +77,10 @@ export async function exchangeArhPairingCode(input: {
     .digest("base64url");
   const outgoingToken = encrypt(input.outgoingToken);
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${input.connectionId.toLowerCase()}::text, 0))`;
+    if (await tx.arhPairingCancellation.findUnique({ where: { connectionId: input.connectionId } })) {
+      throw new UserError("Попытка подключения отменена");
+    }
     const now = new Date();
     const pairing = await tx.arhPairingCode.findUnique({
       where: { codeHash: hashArhToken(input.code) },
@@ -222,5 +226,19 @@ export async function recoverArhRevocation(connectionId: string, proof: string) 
       where: { companyId: row.companyId, consumedAt: null }, data: { consumedAt: now },
     });
     return { connectionId, state: "revoked" as const };
+  });
+}
+
+export async function cancelArhPairing(input: { connectionId: string; remoteOrganizationId: string }) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.connectionId) ||
+      !/^[1-9][0-9]{0,18}$/.test(input.remoteOrganizationId)) throw new UserError("Некорректные параметры отмены");
+  const connectionId = input.connectionId.toLowerCase();
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${connectionId}::text, 0))`;
+    if (await tx.arhConnection.findUnique({ where: { connectionId } })) throw new UserError("Подключение уже зарегистрировано");
+    const existing = await tx.arhPairingCancellation.findUnique({ where: { connectionId } });
+    if (existing && existing.remoteOrganizationId !== input.remoteOrganizationId) throw new UserError("Несовпадение организации");
+    if (!existing) await tx.arhPairingCancellation.create({ data: { connectionId, remoteOrganizationId: input.remoteOrganizationId } });
+    return { connectionId, remoteOrganizationId: input.remoteOrganizationId, state: "cancelled" as const };
   });
 }
