@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui";
-import { issueArhCodeAction, revokeArhAction } from "./arh-actions";
+import { issueArhCodeAction, revokeArhAction, checkArhAction } from "./arh-actions";
 
 const labels: Record<string, string> = { unconnected: "Не подключено", pending: "Ожидает подтверждения", active: "Подключено", revoked: "Отключено" };
 
@@ -12,6 +12,13 @@ export function ArhCard({ state, editable }: { state: string; editable: boolean 
   const [pairing, setPairing] = useState<{code:string; expiresAt:string} | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [checkResult, setCheckResult] = useState<{reachable:boolean; checkedAt:string} | null>(null);
+  async function check() {
+    setBusy(true); setCheckResult(null); setMessage("");
+    try { setCheckResult(await checkArhAction()); }
+    catch { setMessage("Не удалось выполнить проверку связи"); }
+    finally { setBusy(false); }
+  }
   async function issue() {
     setBusy(true); setMessage(""); setPairing(null);
     try {
@@ -22,6 +29,7 @@ export function ArhCard({ state, editable }: { state: string; editable: boolean 
     finally { setBusy(false); }
   }
   async function revoke() {
+    setCheckResult(null);
     if (!window.confirm("Отключить интеграцию? Повторное подключение пока недоступно.")) return;
     setBusy(true); setMessage(""); setPairing(null);
     try {
@@ -48,7 +56,9 @@ export function ArhCard({ state, editable }: { state: string; editable: boolean 
     </>}
     {editable && (state === "active" || state === "pending") && <button type="button" disabled={busy} onClick={revoke} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Отключить интеграцию</button>}
     {state === "revoked" && <p className="text-sm">Повторное подключение пока недоступно.</p>}
-    <button type="button" disabled={busy} onClick={() => {setPairing(null); router.refresh();}} className="ml-2 rounded-lg border px-3 py-2 text-sm">Обновить статус</button>
+    <button type="button" disabled={busy} onClick={() => {setPairing(null); setCheckResult(null); router.refresh();}} className="ml-2 rounded-lg border px-3 py-2 text-sm">Обновить статус</button>
+    {editable && state === "active" && <button type="button" disabled={busy} onClick={check} className="ml-2 rounded-lg border px-3 py-2 text-sm">Проверить связь</button>}
+    {checkResult && <p role="status" className="mt-2 text-sm">{checkResult.reachable ? "Связь подтверждена" : "Связь не подтверждена"} · {new Date(checkResult.checkedAt).toLocaleString("ru-RU")}</p>}
     {message && <p role="status" className="mt-2 text-sm">{message}</p>}
   </Card>;
 }
