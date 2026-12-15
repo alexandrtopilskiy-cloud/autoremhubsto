@@ -118,3 +118,30 @@ export async function confirmArhConnection(connectionId: string, token: string) 
   });
   return result.count === 1;
 }
+
+export async function getArhConnectionStatus() {
+  const session = await requireSession();
+  assertCan(session.perms, "settings", "FULL");
+  const row = await prisma.arhConnection.findUnique({
+    where: { companyId: session.companyId },
+    select: { connectionId: true, active: true, revokedAt: true },
+  });
+  return row ? { ...row, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
+    : { active: false, state: "unconnected" };
+}
+
+export async function revokeArhConnectionLocally() {
+  const session = await requireSession();
+  assertCan(session.perms, "settings", "FULL");
+  await prisma.$transaction(async tx => {
+    const now = new Date();
+    await tx.arhConnection.updateMany({
+      where: { companyId: session.companyId, revokedAt: null },
+      data: { active: false, revokedAt: now },
+    });
+    await tx.arhPairingCode.updateMany({
+      where: { companyId: session.companyId, consumedAt: null },
+      data: { consumedAt: now },
+    });
+  });
+}
