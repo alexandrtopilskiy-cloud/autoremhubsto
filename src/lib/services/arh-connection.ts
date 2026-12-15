@@ -145,3 +145,28 @@ export async function revokeArhConnectionLocally() {
     });
   });
 }
+
+/** Revocation-only authentication; never use this for business API access. */
+export async function receiveArhRevocation(connectionId: string, token: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(connectionId)) return null;
+
+  return prisma.$transaction(async tx => {
+    const row = await tx.arhConnection.findUnique({
+      where: { connectionId },
+      select: { id: true, companyId: true, incomingTokenHash: true },
+    });
+    const tokenHash = hashArhToken(token);
+    if (!row || row.incomingTokenHash !== tokenHash) return null;
+    const now = new Date();
+    await tx.arhConnection.updateMany({
+      where: { id: row.id, connectionId, incomingTokenHash: tokenHash, revokedAt: null },
+      data: { active: false, revokedAt: now },
+    });
+    await tx.arhPairingCode.updateMany({
+      where: { companyId: row.companyId, consumedAt: null },
+      data: { consumedAt: now },
+    });
+    return { connectionId, state: "revoked" as const };
+  });
+}
