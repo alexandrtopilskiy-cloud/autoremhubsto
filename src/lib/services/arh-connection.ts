@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
-import { encrypt } from "@/lib/crypto";
+import { encrypt, decrypt } from "@/lib/crypto";
 import { UserError } from "@/lib/errors";
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
@@ -64,7 +64,11 @@ export async function exchangeArhPairingCode(input: {
       !/^[1-9][0-9]{0,18}$/.test(input.remoteOrganizationId)) {
     throw new UserError("Некорректные параметры подключения");
   }
-  const incomingToken = generateArhToken();
+  const secret = process.env.ARH_PAIRING_SECRET;
+  if (!secret || secret.length < 43) throw new Error("ARH pairing is not configured");
+  const incomingToken = createHmac("sha256", secret)
+    .update(JSON.stringify(["arh-pairing-v1", input.code, input.connectionId, input.remoteOrganizationId, input.outgoingToken]))
+    .digest("base64url");
   const outgoingToken = encrypt(input.outgoingToken);
   return prisma.$transaction(async (tx) => {
     const now = new Date();
@@ -72,9 +76,19 @@ export async function exchangeArhPairingCode(input: {
       where: { codeHash: hashArhToken(input.code) },
       include: { company: { select: { platformBlockedAt: true } } },
     });
-    if (!pairing || pairing.consumedAt || pairing.expiresAt <= now ||
+    if (!pairing || pairing.expiresAt <= now ||
         pairing.company.platformBlockedAt) {
       throw new UserError("Код подключения недействителен");
+    }
+    if (pairing.consumedAt) {
+      const existing = await tx.arhConnection.findUnique({ where: { connectionId: input.connectionId } });
+      if (!existing || existing.companyId !== pairing.companyId ||
+          existing.remoteOrganizationId !== input.remoteOrganizationId || existing.revokedAt ||
+          existing.incomingTokenHash !== hashArhToken(incomingToken) ||
+          decrypt(existing.outgoingToken) !== input.outgoingToken) {
+        throw new UserError("Код подключения недействителен");
+      }
+      return { connectionId: existing.connectionId, companyId: existing.companyId, incomingToken };
     }
     const claimed = await tx.arhPairingCode.updateMany({
       where: { id: pairing.id, consumedAt: null, expiresAt: { gt: now } },
@@ -93,4 +107,14 @@ export async function exchangeArhPairingCode(input: {
     });
     return { connectionId: input.connectionId, companyId: pairing.companyId, incomingToken };
   });
+}
+
+export async function confirmArhConnection(connectionId: string, token: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  const result = await prisma.arhConnection.updateMany({
+    where: { connectionId, incomingTokenHash: hashArhToken(token), revokedAt: null,
+      company: { platformBlockedAt: null } },
+    data: { active: true },
+  });
+  return result.count === 1;
 }
