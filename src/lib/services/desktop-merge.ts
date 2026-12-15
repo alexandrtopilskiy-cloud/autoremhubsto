@@ -1,3 +1,6 @@
+import { documentCounters } from "../counters";
+import { docNo, formatDate, type DocumentFormat } from "../format";
+import type { Side, SyncIssue } from "./sync-review";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { UserError } from "../errors";
@@ -73,40 +76,197 @@ function validateScope(rows: Indexed, companyId: string, format: ReplicaFormat) 
   }
 }
 
-export function reconcileReplica(base: ReplicaSnapshot, local: ReplicaSnapshot, cloud: ReplicaSnapshot): ReplicaSnapshot {
+type Entry = { row: Row; raw: string };
+const documentKinds: Record<string, [string, string]> = {
+  WorkOrder: ["ЗН", "Заказ-наряд"], Receipt: ["ПН", "Приход"], Sale: ["РТ", "Продажа"],
+  Estimate: ["К", "Калькуляция"], PartsRequest: ["ТР", "Требование"], SupplierOrder: ["ЗП", "Заказ поставщику"],
+  WriteOff: ["СП", "Списание"], Inventory: ["ИН", "Инвентаризация"],
+};
+const labels: Record<string, string> = {
+  Client: "Клиент", Vehicle: "Автомобиль", Payment: "Платёж", WorkOrderWork: "Работа", WorkOrderItem: "Запчасть",
+  Product: "Товар", ReceiptLine: "Строка прихода", Appointment: "Запись", CashOperation: "Операция по кассе",
+};
+const fields: Record<string, string> = {
+  name: "Название", reason: "Причина", comment: "Комментарий", supplierDoc: "Накладная", plate: "Госномер",
+  status: "Статус", stage: "Этап", mileage: "Пробег", qty: "Количество", price: "Цена в коп.", amount: "Сумма в коп.",
+  phone: "Телефон", article: "Артикул", cost: "Стоимость в коп.", note: "Примечание",
+};
+
+const states: Record<string, string> = {
+  DRAFT: "Черновик", POSTED: "Проведён", NEW: "Новый", APPROVING: "Согласование",
+  IN_WORK: "В работе", READY: "Готов", CLOSED: "Закрыт", CANCELLED: "Отменён",
+};
+// Index line previews lazily, once per copy even if many numbers collided.
+function descriptions(data: Indexed) {
+  let lines: Map<unknown, string[]> | undefined;
+  return (row?: Row, other?: Row) => {
+    if (!lines) {
+      lines = new Map();
+      for (const table of ["WorkOrderWork", "WorkOrderItem", "ReceiptLine"]) {
+        for (const { row: item } of data.get(table)!.values()) {
+          const key = item.orderId ?? item.receiptId;
+          const names = lines.get(key) ?? [];
+          const product = data.get("Product")?.get(JSON.stringify([item.productId]))?.row;
+          const name = String(item.name ?? product?.name ?? "").slice(0, 60);
+          if (name) names.push(item.qty == null ? name : name + " × " + item.qty);
+          lines.set(key, names);
+        }
+      }
+    }
+    const items = lines.get(row?.id) ?? [];
+    const summary = items.slice(0, 4).join(", ") + (items.length > 4 ? " и ещё " + (items.length - 4) : "");
+    return describe(data, summary, row, other);
+  };
+}
+
+function describe(data: Indexed, summary: string, row?: Row, other?: Row) {
+  if (!row) return "Запись удалена";
+  const get = (table: string, id: unknown) => id ? data.get(table)?.get(JSON.stringify([id]))?.row : undefined;
+  const vehicle = get("Vehicle", row.vehicleId);
+  const related = [get("Client", row.clientId)?.name, get("Supplier", row.supplierId)?.name,
+    vehicle && [vehicle.make, vehicle.model, vehicle.plate].filter(Boolean).join(" "),
+    get("Product", row.productId)?.name, row.createdAt && formatDate(new Date(String(row.createdAt)), true)];
+  const differences = Object.keys(row).filter(k => other && row[k] !== other[k] && typeof row[k] !== "object"
+    && !["id", "companyId", "data", "content", "bytes", "passwordHash"].includes(k));
+  const keys = [...new Set([...differences, ...Object.keys(fields)])];
+  const value = (key: string) => {
+    const text = String(row[key]).slice(0, 180);
+    return key === "stage" || key === "status" ? states[text] ?? text : text;
+  };
+  return [...related, summary, ...keys.filter(k => row[k] != null && typeof row[k] !== "object" && String(row[k]).length < 1000)
+    .map(k => (fields[k] ?? k) + " — " + value(k)), "ID " + String(row.id ?? row.key ?? "").slice(-10)]
+    .filter(Boolean).join(" · ").slice(0, 900);
+}
+
+// Preserve PostgreSQL jsonb text exactly, including decimal scales and timestamps.
+function replaceField(entry: Entry, field: "number" | "value" | "code", value: string | number): Entry {
+  const token = JSON.stringify(field) + ": " + JSON.stringify(entry.row[field]);
+  const raw = entry.raw.replace(token, () => JSON.stringify(field) + ": " + JSON.stringify(value));
+  if (JSON.parse(raw)[field] !== value) throw new UserError("Не удалось изменить номер в снимке.");
+  return { raw, row: { ...entry.row, [field]: value } };
+}
+
+type Options = { choices?: Side[]; format?: DocumentFormat; ordered?: boolean };
+export function reconcileReplica(base: ReplicaSnapshot, local: ReplicaSnapshot, cloud: ReplicaSnapshot, options: Options = {}) {
   if (base.companyId !== local.companyId || local.companyId !== cloud.companyId) throw new UserError("Снимки разных СТО.");
   if (base.format !== local.format || local.format !== cloud.format) throw new UserError("Разные версии снимков.");
   const a = index(base), l = index(local), c = index(cloud);
-  const tables = tablesFor(cloud.format).map(table => {
+  validateScope(l, local.companyId, local.format);
+  const result: Indexed = new Map();
+  const issues: SyncIssue[] = [];
+  const describeCloud = descriptions(c), describeLocal = descriptions(l);
+  function decide(issue: SyncIssue) {
+    const choice = options.choices?.[issues.length];
+    issues.push(issue);
+    return choice ?? (issue.localOnly ? "local" : "cloud");
+  }
+  function title(table: string, row: Row, number = row.number) {
+    const kind = documentKinds[table];
+    return kind ? kind[1] + " " + docNo(kind[0], Number(number), String(row.numberPrefix ?? ""), options.format)
+      : labels[table] ?? table;
+  }
+  for (const table of tablesFor(cloud.format)) {
     const common = a.get(table)!, ours = l.get(table)!, theirs = c.get(table)!;
     const merged = new Map(theirs);
+    result.set(table, merged);
+    // New IDs on either side are additive. A row present in the signed base
+    // and removed on one side represents a deletion, not a new record.
     for (const key of new Set([...common.keys(), ...ours.keys()])) {
       const old = common.get(key)?.raw;
       const changed = ours.get(key);
       if (changed?.raw === old) continue;
-      const remote = theirs.get(key)?.raw;
+      const remote = theirs.get(key);
       if (protectedTables.has(table)) {
         if (table === "User" && !changed) continue;
         throw new UserError("Изменения пользователей и прав выполняются в онлайн-кабинете.");
       }
-      if (remote !== old && remote !== changed?.raw) {
-        throw new UserError(`Конфликт синхронизации в разделе ${table}. Обе версии сохранены.`);
+      if (table === "Counter") {
+        if (changed && (!remote || Number(changed.row.value) > Number(remote.row.value))) merged.set(key, changed);
+        continue;
+      }
+      if (remote?.raw !== old && remote?.raw !== changed?.raw) {
+        const chosen = decide({ title: title(table, (changed ?? remote)!.row),
+          cloud: describeCloud(remote?.row, changed?.row), local: describeLocal(changed?.row, remote?.row) });
+        if (chosen === "cloud") continue;
       }
       if (changed) merged.set(key, changed);
       else merged.delete(key);
     }
-    return {
-      table,
-      rows: [...merged.values()].sort((a, b) => {
-        for (const field of primary(table).filter(key => key !== "companyId")) {
-          const order = Buffer.compare(Buffer.from(String(a.row[field])), Buffer.from(String(b.row[field])));
-          if (order) return order;
+  }
+
+  const counters = result.get("Counter")!;
+  const clientCodes = new Map<string, [string, string]>();
+  for (const table of ["Client", ...Object.keys(documentKinds)]) {
+    const entries = result.get(table)!;
+    const client = table === "Client";
+    const field = client ? "code" : "number";
+    const counterName = client ? null : documentCounters[(table[0].toLowerCase() + table.slice(1)) as keyof typeof documentCounters];
+    const counterKey = JSON.stringify([cloud.companyId, counterName]);
+    const counter = counterName ? counters.get(counterKey) : undefined;
+    let high = Number(counter?.row.value ?? 0);
+    const taken = new Map<string, string>();
+    const collisions: [string, string][] = [];
+    for (const [key, { row }] of entries) {
+      if (row[field] == null) continue;
+      if (!client || /^\d{6}$/.test(String(row.code))) high = Math.max(high, Number(row[field]));
+      const unique = JSON.stringify([row.numberPrefix ?? "", row[field]]);
+      const prior = taken.get(unique);
+      if (!prior) taken.set(unique, key);
+      else {
+        const localKey = l.get(table)!.has(key) && !c.get(table)!.has(key) ? key : prior;
+        const cloudKey = localKey === prior ? key : prior;
+        if (!c.get(table)!.has(cloudKey) || !l.get(table)!.has(localKey) || c.get(table)!.has(localKey) || l.get(table)!.has(cloudKey)) {
+          throw new UserError("Не удалось определить источник повторяющегося номера.");
         }
-        return 0;
-      }).map(({raw}) => raw),
-    };
-  });
-  return { format: cloud.format, companyId: cloud.companyId, digest: replicaDigest(cloud.companyId, tables, cloud.format), tables };
+        collisions.push([localKey, cloudKey]);
+      }
+    }
+    for (const [localKey, cloudKey] of collisions) {
+      const left = entries.get(localKey)!, right = entries.get(cloudKey)!;
+      if (++high > (client ? 999999 : 2147483647)) throw new UserError("Нет свободных номеров для синхронизации.");
+      const next = client ? String(high).padStart(6, "0") : high;
+      // Older Windows builds insert in id order. Never insert a still-occupied
+      // number before the old owner of that number has been updated.
+      const localOnly = !options.ordered && Buffer.compare(Buffer.from(String(left.row.id)), Buffer.from(String(right.row.id))) > 0;
+      const keep = decide({
+        title: client ? "Код клиента " + left.row.code : title(table, left.row),
+        next: client ? "Код " + next : title(table, left.row, high),
+        cloud: describeCloud(right.row), local: describeLocal(left.row), localOnly,
+      });
+      const key = keep === "cloud" ? localKey : cloudKey;
+      const entry = entries.get(key)!;
+      entries.set(key, replaceField(entry, field, next));
+      if (client) clientCodes.set(String(entry.row.id), [String(entry.row.code), String(next)]);
+    }
+    if (counterName && high > 0 && high !== counter?.row.value) {
+      if (counter) counters.set(counterKey, replaceField(counter, "value", high));
+      else {
+        const row = { key: counterName, value: high, companyId: cloud.companyId };
+        counters.set(counterKey, { row, raw: `{"key": ${JSON.stringify(counterName)}, "value": ${high}, "companyId": ${JSON.stringify(cloud.companyId)}}` });
+      }
+    }
+  }
+  if (clientCodes.size) for (const table of ["ClientContact", "ClientBankAccount", "Vehicle"]) {
+    const entries = result.get(table)!;
+    for (const [id, entry] of entries) {
+      const replacement = clientCodes.get(String(entry.row.clientId));
+      const code = entry.row.code;
+      if (replacement && typeof code === "string" && code.startsWith(replacement[0])) {
+        entries.set(id, replaceField(entry, "code", replacement[1] + code.slice(replacement[0].length)));
+      }
+    }
+  }
+  const tables = Array.from(result, ([table, merged]) => ({
+    table,
+    rows: [...merged.values()].sort((a, b) => {
+      for (const field of primary(table).filter(key => key !== "companyId")) {
+        const order = Buffer.compare(Buffer.from(String(a.row[field])), Buffer.from(String(b.row[field])));
+        if (order) return order;
+      }
+      return 0;
+    }).map(({raw}) => raw),
+  }));
+  return { issues, snapshot: { format: cloud.format, companyId: cloud.companyId, digest: replicaDigest(cloud.companyId, tables, cloud.format), tables } };
 }
 
 export async function applyReplica(tx: Prisma.TransactionClient, source: ReplicaSnapshot, target: ReplicaSnapshot, local: boolean) {
@@ -142,7 +302,9 @@ export async function applyReplica(tx: Prisma.TransactionClient, source: Replica
   for (const table of order) {
     if (!local && table === "User") continue;
     const existing = before.get(table)!;
-    const changed = [...after.get(table)!.entries()].filter(([key, value]) => existing.get(key)?.raw !== value.raw).map(([, row]) => row.raw);
+    // Renumber existing rows before inserting rows using their former unique numbers.
+    const changed = [...after.get(table)!.entries()].filter(([key, value]) => existing.get(key)?.raw !== value.raw)
+      .sort(([x], [y]) => Number(existing.has(y)) - Number(existing.has(x))).map(([, row]) => row.raw);
     if (!changed.length) continue;
     const id = Prisma.raw('"' + table + '"');
     const keys = primary(table);

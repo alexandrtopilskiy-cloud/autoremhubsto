@@ -34,6 +34,7 @@ function indicator({ mode, local, disconnected, webAvailable, syncing, lastSync,
   const view = local ? "Локальный кабинет" : "Веб-кабинет";
   const action = local ? "Вернуться на сайт" : !ready ? "" : mode === "setup" ? "Настроить офлайн-кабинет" : "Открыть локальную базу";
   const status = (tone, state) => ({ tone, state, view, action, time: lastSync ? "Сверка " + lastSync : "" });
+  if (mode === "conflict" && !disconnected) return status("red", connection + " · Требуется решение мастера на сайте");
   if (mode === "error") return status("red", connection + " · Ошибка синхронизации");
   if (mode === "setup") return status("amber", connection + " · Резерв не настроен");
   if (syncing) return status("blue", connection + " · Идёт сверка баз");
