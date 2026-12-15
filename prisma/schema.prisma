@@ -191,6 +191,8 @@ model Company {
   trash            TrashItem[]
   customDicts      DictKind[]        @default([]) // справочники, которые СТО уже меняла; остальные — стандартные
   integrations     Integration[]
+  arhConnection    ArhConnection?
+  arhPairingCodes  ArhPairingCode[]
   equipmentDevices EquipmentDevice[]
   vehicleDocuments VehicleDocument[]
   diagnosticInbox DiagnosticInbox[]
@@ -1459,4 +1461,43 @@ model DiagnosticMailIssue {
   errorCode String
   createdAt DateTime @default(now())
   @@unique([mailboxId, uidValidity, uid])
+}
+
+model ArhConnection {
+  id                    String   @id @default(cuid())
+  companyId             String   @unique
+  company               Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  connectionId          String   @unique @db.Uuid
+  remoteOrganizationId  String   @unique
+  incomingTokenHash     String   @unique @db.VarChar(64)
+  outgoingToken         String
+  active                Boolean  @default(false)
+  revokedAt             DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model ArhPairingCode {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  codeHash    String   @unique @db.VarChar(64)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([companyId, expiresAt])
+}
+
+model ArhRevocationOutbox {
+  connectionId  String    @id @db.Uuid
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  deliveredAt   DateTime?
+  failedAt      DateTime?
+  lastErrorCode String?   @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([deliveredAt, failedAt, nextAttemptAt], map: "ArhRevocationOutbox_due_idx")
 }
