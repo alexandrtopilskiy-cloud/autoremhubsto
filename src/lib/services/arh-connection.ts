@@ -138,8 +138,12 @@ export async function getArhConnectionStatus() {
     where: { companyId: session.companyId },
     select: { connectionId: true, active: true, revokedAt: true },
   });
-  return row ? { ...row, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
-    : { active: false, state: "unconnected" };
+  const event = row?.revokedAt ? await prisma.arhRevocationOutbox.findUnique({
+    where: { connectionId: row.connectionId }, select: { deliveredAt: true, failedAt: true },
+  }) : null;
+  const revocationSync = row?.revokedAt ? (!event ? "received" : event.deliveredAt ? "delivered" : event.failedAt ? "failed" : "pending") : null;
+  return row ? { ...row, revocationSync, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
+    : { active: false, state: "unconnected", revocationSync };
 }
 
 export async function revokeArhConnectionLocally() {
