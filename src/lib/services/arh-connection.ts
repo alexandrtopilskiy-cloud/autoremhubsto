@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
@@ -188,6 +188,28 @@ export async function receiveArhRevocation(connectionId: string, token: string) 
     await tx.arhPairingCode.updateMany({
       where: { companyId: row.companyId, consumedAt: null },
       data: { consumedAt: now },
+    });
+    return { connectionId, state: "revoked" as const };
+  });
+}
+
+/** Recovery proof is the original ARH-generated directional token, not a business credential. */
+export async function recoverArhRevocation(connectionId: string, proof: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(proof) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(connectionId)) return null;
+  return prisma.$transaction(async tx => {
+    const row = await tx.arhConnection.findUnique({ where: { connectionId } });
+    if (!row) return null;
+    const expected = Buffer.from(hashArhToken(decrypt(row.outgoingToken)), "hex");
+    const actual = Buffer.from(hashArhToken(proof), "hex");
+    if (!timingSafeEqual(expected, actual)) return null;
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${row.companyId} FOR UPDATE`;
+    const now = new Date();
+    await tx.arhConnection.updateMany({
+      where: { id: row.id, revokedAt: null }, data: { active: false, revokedAt: now },
+    });
+    await tx.arhPairingCode.updateMany({
+      where: { companyId: row.companyId, consumedAt: null }, data: { consumedAt: now },
     });
     return { connectionId, state: "revoked" as const };
   });
