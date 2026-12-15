@@ -14,6 +14,7 @@ async function authorize() {
   const s = await requireSession();
   assertCan(s.perms, "settings", "FULL");
   if (s.cloudReadOnly || isLocalRuntime()) throw new UserError("Настройка доступна только в облачном кабинете с правом изменения");
+  return s;
 }
 
 export async function issueArhCodeAction() {
@@ -40,8 +41,7 @@ export async function revokeArhAction() {
 
 export async function checkArhAction() {
   try {
-    await authorize();
-    const session = await requireSession();
+    const session = await authorize();
     const row = await prisma.arhConnection.findUnique({ where: { companyId: session.companyId }, include: { company: { select: { platformBlockedAt: true } } } });
     let reachable = false;
     if (row?.active && !row.revokedAt && !row.company.platformBlockedAt) {
