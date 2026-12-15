@@ -8,5 +8,5 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 beforeEach(async () => {
   const { prisma } = await import("@/lib/db");
   // Удаление компаний каскадом чистит все рабочие данные.
-  await prisma.$transaction([prisma.company.deleteMany(), prisma.user.deleteMany()]);
+  await prisma.$transaction([prisma.arhRevocationOutbox.deleteMany(), prisma.arhConnection.deleteMany(), prisma.company.deleteMany(), prisma.user.deleteMany()]);
 });
