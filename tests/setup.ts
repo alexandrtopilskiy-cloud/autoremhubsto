@@ -4,6 +4,7 @@ import { beforeEach } from "vitest";
 loadEnvConfig(process.cwd());
 if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL не задан");
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.ENCRYPTION_SECRET ||= 'test-only-encryption-secret-not-for-production';
 
 beforeEach(async () => {
   const { prisma } = await import("@/lib/db");
