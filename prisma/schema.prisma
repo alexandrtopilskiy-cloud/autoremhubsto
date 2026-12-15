@@ -1501,3 +1501,9 @@ model ArhRevocationOutbox {
 
   @@index([deliveredAt, failedAt, nextAttemptAt], map: "ArhRevocationOutbox_due_idx")
 }
+
+model ArhPairingCancellation {
+  connectionId         String   @id @db.Uuid
+  remoteOrganizationId String
+  createdAt            DateTime @default(now())
+}
