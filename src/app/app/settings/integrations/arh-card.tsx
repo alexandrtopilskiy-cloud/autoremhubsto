@@ -7,7 +7,7 @@ import { issueArhCodeAction, revokeArhAction, checkArhAction } from "./arh-actio
 
 const labels: Record<string, string> = { unconnected: "Не подключено", pending: "Ожидает подтверждения", active: "Подключено", revoked: "Отключено" };
 
-const syncLabels: Record<string, string> = { received: "Отзыв получен от второго сервера", delivered: "Отзыв подтверждён вторым сервером", failed: "Ошибка доставки отзыва. Обратитесь к администратору.", pending: "Ожидает доставки отзыва" };
+const syncLabels: Record<string, string> = { unknown: "Нет записи о локальной доставке отзыва", delivered: "Отзыв подтверждён вторым сервером", failed: "Ошибка доставки отзыва. Обратитесь к администратору.", pending: "Ожидает доставки отзыва" };
 
 export function ArhCard({ state, editable, revocationSync }: { state: string; editable: boolean; revocationSync: string | null }) {
   const router = useRouter();
@@ -36,7 +36,7 @@ export function ArhCard({ state, editable, revocationSync }: { state: string; ed
     setBusy(true); setMessage(""); setPairing(null);
     try {
       const result = await revokeArhAction();
-      setMessage(result.ok ? "Доступ отключён локально. Синхронизация выполняется сервером." : result.error ?? "Ошибка");
+      setMessage(result.ok ? "Доступ отключён локально. Состояние доставки указано в карточке." : result.error ?? "Ошибка");
       router.refresh();
     } catch { setMessage("Не удалось отключить интеграцию"); }
     finally { setBusy(false); }
