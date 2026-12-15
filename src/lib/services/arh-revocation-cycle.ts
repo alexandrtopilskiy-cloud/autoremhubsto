@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
+import { arhBaseUrl } from "./arh-endpoint";
 
 export async function runArhRevocationCycle() {
   const rows = await prisma.arhRevocationOutbox.findMany({
@@ -23,7 +24,7 @@ export async function runArhRevocationCycle() {
         error = "missing_credentials";
         permanent = true;
       } else {
-        const response = await fetch("https://autoremhub.ru/api/integrations/v1/connections/" + row.connectionId + "/revoke", {
+        const response = await fetch(arhBaseUrl() + "/connections/" + row.connectionId + "/revoke", {
           method: "POST", headers: { Authorization: "Bearer " + decrypt(connection.outgoingToken), Accept: "application/json" },
           redirect: "error", signal: AbortSignal.timeout(15000), cache: "no-store",
         });
