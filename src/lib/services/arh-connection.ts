@@ -31,6 +31,11 @@ export async function issueArhPairingCode() {
     if (!company || company.platformBlockedAt) {
       throw new UserError("Подключение компании недоступно");
     }
+    const existing = await tx.arhConnection.findUnique({ where: { companyId: session.companyId }, select: { id: true } });
+    if (existing) throw new UserError("Связь с ARH уже существует; повторное подключение недоступно");
+    await tx.arhPairingCode.updateMany({
+      where: { companyId: session.companyId, consumedAt: null }, data: { consumedAt: new Date() },
+    });
     await tx.arhPairingCode.create({
       data: { companyId: session.companyId, codeHash: hashArhToken(code), expiresAt },
     });
@@ -178,7 +183,7 @@ export async function receiveArhRevocation(connectionId: string, token: string) 
       select: { id: true, companyId: true, incomingTokenHash: true },
     });
     const tokenHash = hashArhToken(token);
-    if (!row || row.incomingTokenHash !== tokenHash) return null;
+    if (!row || !timingSafeEqual(Buffer.from(row.incomingTokenHash, "hex"), Buffer.from(tokenHash, "hex"))) return null;
     await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${row.companyId} FOR UPDATE`;
     const now = new Date();
     await tx.arhConnection.updateMany({
