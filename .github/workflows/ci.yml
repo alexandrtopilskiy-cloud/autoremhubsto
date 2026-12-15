@@ -39,6 +39,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Validate integration preflight syntax
+        run: |
+          bash -n deploy/check-arh-integration.sh
+          sed -n "/<<'NODE'/,/^NODE$/p" deploy/check-arh-integration.sh | sed '1d;$d' > "$RUNNER_TEMP/sto-preflight.js"
+          test "$(wc -l < "$RUNNER_TEMP/sto-preflight.js")" -gt 5
+          node --check "$RUNNER_TEMP/sto-preflight.js"
       - name: Test diagnostic IMAP processor
         run: python3 -m unittest discover -s scripts -p test_diagnostic_imap.py
       - name: Install PDF extraction dependency
