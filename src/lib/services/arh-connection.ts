@@ -141,7 +141,7 @@ export async function getArhConnectionStatus() {
   const event = row?.revokedAt ? await prisma.arhRevocationOutbox.findUnique({
     where: { connectionId: row.connectionId }, select: { deliveredAt: true, failedAt: true },
   }) : null;
-  const revocationSync = row?.revokedAt ? (!event ? "received" : event.deliveredAt ? "delivered" : event.failedAt ? "failed" : "pending") : null;
+  const revocationSync = row?.revokedAt ? (!event ? "unknown" : event.deliveredAt ? "delivered" : event.failedAt ? "failed" : "pending") : null;
   return row ? { ...row, revocationSync, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
     : { active: false, state: "unconnected", revocationSync };
 }
