@@ -13,6 +13,8 @@ import { CheckAutoeuroButton } from "./check-autoeuro-button";
 import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticReports, retryDiagnosticReport, reparseDiagnosticReport, retryDiagnosticMailAction, saveAlignmentReminderWork } from "./diagnostic-actions";
 import { DiagnosticAttach } from "./diagnostic-attach";
 import { EquipmentCard } from "./equipment-card";
+import { ArhCard } from "./arh-card";
+import { getArhConnectionStatus } from "@/lib/services/arh-connection";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
 export default async function IntegrationsPage() {
@@ -38,6 +40,7 @@ export default async function IntegrationsPage() {
   });
 
   const local = isLocalRuntime();
+  const arh = !local && can(s.perms, "settings", "FULL") ? await getArhConnectionStatus() : null;
   const canConfigureAlignment = !local && !s.cloudReadOnly && can(s.perms, "settings", "FULL");
   const alignmentSettings = canConfigureAlignment ? await prisma.company.findUnique({
     where: { id: s.companyId }, select: { alignmentReminderWorkId: true },
@@ -58,6 +61,7 @@ export default async function IntegrationsPage() {
       <Allowed perms={s.perms} section="settings">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           
+          {arh && <ArhCard state={arh.state} revocationSync={arh.revocationSync} editable={!s.cloudReadOnly} />}
           {/* Карточка Rossko */}
           <Card title="Rossko">
             <p className="mb-4 text-sm text-slate-600">

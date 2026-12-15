@@ -77,6 +77,10 @@ export async function exchangeArhPairingCode(input: {
     .digest("base64url");
   const outgoingToken = encrypt(input.outgoingToken);
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${input.connectionId.toLowerCase()}::text, 0))`;
+    if (await tx.arhPairingCancellation.findUnique({ where: { connectionId: input.connectionId } })) {
+      throw new UserError("Попытка подключения отменена");
+    }
     const now = new Date();
     const pairing = await tx.arhPairingCode.findUnique({
       where: { codeHash: hashArhToken(input.code) },
@@ -88,8 +92,7 @@ export async function exchangeArhPairingCode(input: {
       where: { id: pairing.id },
       include: { company: { select: { platformBlockedAt: true } } },
     });
-    if (!currentPairing || currentPairing.expiresAt <= new Date() ||
-        currentPairing.company.platformBlockedAt) {
+    if (!currentPairing || currentPairing.company.platformBlockedAt) {
       throw new UserError("Код подключения недействителен");
     }
     if (currentPairing.consumedAt) {
@@ -102,6 +105,8 @@ export async function exchangeArhPairingCode(input: {
       }
       return { connectionId: existing.connectionId, companyId: existing.companyId, incomingToken };
     }
+    // Expired codes cannot create a connection; only an exact authenticated replay above can recover one.
+    if (currentPairing.expiresAt <= new Date()) throw new UserError("Код подключения недействителен");
     const claimed = await tx.arhPairingCode.updateMany({
       where: { id: pairing.id, consumedAt: null, expiresAt: { gt: now } },
       data: { consumedAt: now },
@@ -138,8 +143,12 @@ export async function getArhConnectionStatus() {
     where: { companyId: session.companyId },
     select: { connectionId: true, active: true, revokedAt: true },
   });
-  return row ? { ...row, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
-    : { active: false, state: "unconnected" };
+  const event = row?.revokedAt ? await prisma.arhRevocationOutbox.findUnique({
+    where: { connectionId: row.connectionId }, select: { deliveredAt: true, failedAt: true },
+  }) : null;
+  const revocationSync = row?.revokedAt ? (!event ? "unknown" : event.deliveredAt ? "delivered" : event.failedAt ? "failed" : "pending") : null;
+  return row ? { ...row, revocationSync, state: row.revokedAt ? "revoked" : row.active ? "active" : "pending" }
+    : { active: false, state: "unconnected", revocationSync };
 }
 
 export async function revokeArhConnectionLocally() {
@@ -217,5 +226,23 @@ export async function recoverArhRevocation(connectionId: string, proof: string) 
       where: { companyId: row.companyId, consumedAt: null }, data: { consumedAt: now },
     });
     return { connectionId, state: "revoked" as const };
+  });
+}
+
+export async function cancelArhPairing(input: { connectionId: string; remoteOrganizationId: string }) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.connectionId) ||
+      !/^[1-9][0-9]{0,18}$/.test(input.remoteOrganizationId)) throw new UserError("Некорректные параметры отмены");
+  const connectionId = input.connectionId.toLowerCase();
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${connectionId}::text, 0))`;
+    const registered = await tx.arhConnection.findUnique({ where: { connectionId } });
+    if (registered) {
+      if (registered.remoteOrganizationId !== input.remoteOrganizationId) throw new UserError("Несовпадение организации");
+      return { connectionId, remoteOrganizationId: input.remoteOrganizationId, state: "registered" as const };
+    }
+    const existing = await tx.arhPairingCancellation.findUnique({ where: { connectionId } });
+    if (existing && existing.remoteOrganizationId !== input.remoteOrganizationId) throw new UserError("Несовпадение организации");
+    if (!existing) await tx.arhPairingCancellation.create({ data: { connectionId, remoteOrganizationId: input.remoteOrganizationId } });
+    return { connectionId, remoteOrganizationId: input.remoteOrganizationId, state: "cancelled" as const };
   });
 }
