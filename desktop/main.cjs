@@ -63,9 +63,11 @@ function run(dataDirectory) {
     });
     const cabinet = view.webContents;
     window.contentView.addChildView(view);
+    let notice = "";
     const layout = () => {
       const [width, height] = window.getContentSize();
-      view.setBounds({ x: 0, y: 40, width, height: Math.max(0, height - 40) });
+      const top = notice ? 90 : 40;
+      view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
     };
     layout();
     window.on("resize", layout);
@@ -152,13 +154,15 @@ function run(dataDirectory) {
       lastSync: lastSync?.toLocaleTimeString("ru-RU"), ready: !!instance,
     });
     const renderStatus = () => {
-      if (!closed()) host.send("cabinet-status", status());
+      if (closed()) return;
+      notice = atLocal() && mode === "conflict" && !disconnected ? problem?.split("\n")[0] ?? "" : "";
+      layout();
+      host.send("cabinet-status", { ...status(), notice });
     };
     let details;
     const menu = () => {
       if (closed()) return;
       details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet);
-      layout();
       renderStatus();
     };
     ipcMain.on("cabinet-control", (event, command) => {

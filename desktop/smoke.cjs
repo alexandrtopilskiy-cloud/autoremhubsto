@@ -33,6 +33,7 @@ async function main() {
   assert.equal(indicator(online).state, "Онлайн · Базы синхронизированы");
   assert.match(indicator({ ...online, mode: "waiting" }).state, /Сверка не завершена/);
   assert.equal(indicator({ ...online, mode: "error" }).tone, "red");
+  assert.match(indicator({ ...online, mode: "conflict" }).state, /Требуется решение мастера/);
   assert.equal(indicator({ ...online, disconnected: true }).tone, "amber");
   assert.match(indicator({ ...online, mode: "offline", local: true }).state, /Запись на этом ПК/);
   console.log("Installed Windows and web version:", displayVersion);

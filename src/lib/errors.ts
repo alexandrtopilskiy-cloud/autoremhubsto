@@ -9,6 +9,8 @@ export class NotFoundError extends UserError {
 
 export const OFFLINE_READ_ONLY_MESSAGE = "СТО в резервном режиме. Изменения на сервере временно приостановлены.";
 
+export const OFFLINE_CONFLICT_MESSAGE = OFFLINE_READ_ONLY_MESSAGE + " - требуется синхронизация баз данных под Мастер-аккаунтом";
+
 export function isOfflineReadOnlyError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("STO_OFFLINE_READ_ONLY");
 }

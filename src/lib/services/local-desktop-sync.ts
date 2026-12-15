@@ -21,6 +21,8 @@ const onlineReply = z.object({
   mode: z.literal("online"), digest: z.string(), proof: z.string(), snapshot: syncSnapshotSchema.optional(),
 });
 
+class SyncConflict extends UserError {}
+
 class ConnectionUnavailable extends Error {
   constructor(operation: string, error: unknown) {
     const cause = error instanceof Error ? error.cause : undefined;
@@ -52,6 +54,7 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
+    if (response.status === 409 && problem?.conflict && typeof problem.error === "string") throw new SyncConflict(problem.error);
     throw new UserError(problem?.error ?? `Сервер отклонил синхронизацию (HTTP ${response.status}).`);
   }
   let bodyText: string;
@@ -168,7 +171,7 @@ async function tick() {
       sending = true;
       sentId = batch.id;
       reply = await cloudRequest(companyId, state.deviceId, {
-        kind: "sync", ...batch, baseline: known?.snapshot ?? batch.local, proof: known?.proof,
+        kind: "sync", ordered: true, ...batch, baseline: known?.snapshot ?? batch.local, proof: known?.proof,
       });
     }
 
@@ -200,6 +203,7 @@ async function tick() {
   } catch (error) {
     if (!(error instanceof ConnectionUnavailable)) {
       outage = undefined;
+      if (error instanceof SyncConflict) return { mode: "conflict", error: error.message };
       return { mode: "error", error: error instanceof UserError ? error.message : "Сверка не завершена. Локальные данные сохранены." };
     }
     if (sending) return { mode: "waiting", error: error.message + " Передача не завершена. Изменения сохранены на ПК." };

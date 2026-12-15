@@ -12,6 +12,8 @@ import { createHolding } from "@/lib/services/holding";
 import { checkUpgrade } from "@/lib/services/local-desktop-sync";
 import { desktopFormat, readReplica, replicaDigest } from "@/lib/services/offline-replica";
 import { issueWorkstationCode, pairWorkstation, setOfflineMaster } from "@/lib/services/offline-reserve";
+import { hasOnlineConflict, masterReview, submitReview } from "@/lib/services/sync-review";
+import { createReceipt } from "@/lib/services/stock";
 import { createOrder } from "@/lib/services/orders";
 
 async function fixture(name: string) {
@@ -131,12 +133,22 @@ it("сохраняет обе базы при конфликте одной ст
   const table = local.tables.find(x => x.table === "WorkOrder")!;
   table.rows[0] = table.rows[0].replace("Исходная причина", "Локальная причина");
   local.digest = replicaDigest(f.company.id, local.tables);
-  await expect(sync.call({ kind: "sync", id: randomUUID(), baseline: sync.baseline, local, proof: sync.proof }))
-    .rejects.toThrow("Конфликт синхронизации");
+  const send = { kind: "sync", id: randomUUID(), baseline: sync.baseline, local, proof: sync.proof };
+  expect(await sync.call(send)).toMatchObject({ status: 409, body: { error: expect.stringContaining("Конфликт синхронизации") } });
+  const actor = { companyId: f.company.id, userId: f.user.id };
+  const review = await masterReview(actor);
+  expect(review?.issues).toMatchObject([{ cloud: expect.stringContaining("Серверная причина"), local: expect.stringContaining("Локальная причина") }]);
   expect((await prisma.workOrder.findUniqueOrThrow({ where: { id: f.order.id } })).reason).toBe("Серверная причина");
   await expect(prisma.workOrder.delete({ where: { id: f.order.id } })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
-  // The test suite removes its companies between runs, independently of production guards.
-  await prisma.offlineDesktopSync.delete({ where: { companyId: f.company.id } });
+  const decision = { revision: review!.revision, choices: ["local"] };
+  await expect(submitReview({ ...actor, userId: "another" }, decision)).rejects.toThrow();
+  await expect(submitReview(actor, { ...decision, revision: "x".repeat(64) })).rejects.toThrow();
+  await submitReview(actor, decision);
+  await expect(submitReview(actor, decision)).rejects.toThrow();
+  const reply = await sync.call(send);
+  expect(reply.status).toBe(200);
+  expect((await prisma.workOrder.findUniqueOrThrow({ where: { id: f.order.id } })).reason).toBe("Локальная причина");
+  expect(await sync.call({ kind: "finish", id: send.id, digest: local.digest })).toMatchObject({ status: 200 });
 });
 
 it("обновляет контрольную копию v1 и синхронизирует поля веб-кабинета и рекомендации v2", async () => {
@@ -187,4 +199,114 @@ it("обновляет контрольную копию v1 и синхрони�
   expect((await sync.call({ kind: "finish", id, digest: local.digest, format: desktopFormat })).status).toBe(200);
   expect(await prisma.workOrderItem.findFirst({ where: { orderId: a.order.id } })).toMatchObject({ note: "Со склада" });
   expect(await prisma.recommendationLine.findFirst({ where: { document: { companyId } } })).toMatchObject({ name: "Фильтр" });
+});
+
+it.each(["local", "cloud"] as const)("один номер у двух ЗН и приходов, исходный номер остаётся за %s", async keep => {
+  const f = await fixture("parallel");
+  const sync = await activate(f);
+  const { companyId } = sync;
+  const actor = { companyId, userId: f.user.id };
+  const other = await fixture("outsider");
+  const remote = await createOrder(companyId, { clientId: f.client.id, reason: "Сайт" });
+  const receipt = await createReceipt(companyId, { comment: "Сайт" });
+  const local = await sync.read();
+  const remap = (table: string, from: string, to: string) => {
+    const data = local.tables.find(t => t.table === table)!;
+    data.rows = data.rows.map(row => row.replace(from, to).replace("Сайт", "Автономно"));
+  };
+  remap("WorkOrder", remote.id, "zz-local-order");
+  remap("Receipt", receipt.id, "zz-local-receipt");
+  local.digest = replicaDigest(companyId, local.tables);
+  // A third order takes the next free number while the PC is unreachable.
+  await createOrder(companyId, { clientId: f.client.id, reason: "Позже" });
+  await sync.expire();
+  const send = { kind: "sync", ordered: keep === "cloud", id: randomUUID(), baseline: sync.baseline, local, proof: sync.proof };
+  expect(await hasOnlineConflict(companyId)).toBe(false);
+  const conflict = await sync.transport(send);
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toMatchObject({ conflict: true, error: expect.stringContaining("требуется синхронизация баз данных под Мастер-аккаунтом") });
+  expect(await hasOnlineConflict(companyId)).toBe(true);
+  expect(await hasOnlineConflict(other.company.id)).toBe(false);
+  const first = (await masterReview(actor))!;
+  await prisma.offlineDesktopSync.update({ where: { companyId }, data: { checkpoint: { review: { ...first, onlineUntil: 0 } } } });
+  expect(await hasOnlineConflict(companyId)).toBe(false);
+  expect((await sync.transport(send)).status).toBe(409);
+  expect(await hasOnlineConflict(companyId)).toBe(true);
+  expect((await masterReview(actor))?.revision).toBe(first.revision);
+  expect(await masterReview({ companyId, userId: other.user.id })).toBeNull();
+  const review = (await masterReview(actor))!;
+  expect(review.issues).toMatchObject([
+    { title: "Заказ-наряд ЗН-2", next: "Заказ-наряд ЗН-4", localOnly: keep === "local" },
+    { title: "Приход ПН-1", next: "Приход ПН-2" },
+  ]);
+  expect(await prisma.workOrder.count({ where: { companyId } })).toBe(3);
+  const selection = { revision: review.revision, choices: [keep, keep] };
+  await expect(submitReview(actor, { ...selection, choices: [keep] })).rejects.toThrow();
+  if (keep === "local") await expect(submitReview(actor, { ...selection, choices: ["cloud", "cloud"] })).rejects.toThrow();
+  await submitReview(actor, selection);
+  await expect(createOrder(companyId, { clientId: f.client.id })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
+  const result = await sync.call(send);
+  if (result.status !== 200 || !("digest" in result.body)) throw new Error("Missing sync result");
+  expect(await sync.call(send)).toEqual(result);
+  expect(await masterReview(actor)).toBeNull();
+  expect(await hasOnlineConflict(companyId)).toBe(false);
+  expect(await prisma.workOrder.findUnique({ where: { id: remote.id } })).toMatchObject({ number: keep === "cloud" ? 2 : 4, reason: "Сайт" });
+  expect(await prisma.workOrder.findUnique({ where: { id: "zz-local-order" } })).toMatchObject({ number: keep === "local" ? 2 : 4, reason: "Автономно" });
+  expect(await prisma.receipt.count({ where: { companyId } })).toBe(2);
+  await expect(createOrder(companyId, { clientId: f.client.id })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
+  expect(await sync.call({ kind: "finish", id: send.id, digest: result.body.digest })).toMatchObject({ status: 200 });
+  expect((await createOrder(companyId, { clientId: f.client.id })).number).toBe(5);
+  expect((await createReceipt(companyId, {})).number).toBe(3);
+});
+
+it("без диалога объединяет новые документы, присутствующие только на одной из сторон", async () => {
+  const f = await fixture("union");
+  const sync = await activate(f);
+  const { companyId } = sync;
+  const receipt = await createReceipt(companyId, { comment: "Только на ПК" });
+  const local = await sync.read();
+  await prisma.receipt.delete({ where: { id: receipt.id } });
+  await prisma.counter.delete({ where: { companyId_key: { companyId, key: "receipt" } } });
+  const order = await createOrder(companyId, { clientId: f.client.id, reason: "Только на сайте" });
+  await sync.expire();
+  const id = randomUUID();
+  const result = await sync.call({ kind: "sync", id, baseline: sync.baseline, local, proof: sync.proof });
+  if (result.status !== 200 || !("digest" in result.body) || !("snapshot" in result.body)) throw new Error("No merged snapshot");
+  expect(result.body.snapshot).toEqual(await sync.read());
+  expect(await prisma.workOrder.findUnique({ where: { id: order.id } })).toBeTruthy();
+  expect(await prisma.receipt.findUnique({ where: { id: receipt.id } })).toBeTruthy();
+  expect(await sync.call({ kind: "finish", id, digest: result.body.digest })).toMatchObject({ status: 200 });
+});
+
+it("переносит зависимые коды вместе с клиентом и не смешивает две карточки", async () => {
+  const f = await fixture("parallel-clients");
+  const sync = await activate(f);
+  const { companyId } = sync;
+  const remote = await createClient(companyId, { name: "Онлайн" }, { lastName: "Онлайн" });
+  const vehicle = await addVehicle(companyId, remote.id, { make: "Kia", model: "Rio" });
+  const local = await sync.read();
+  for (const { table, rows } of local.tables) {
+    if (!["Client", "ClientContact", "Vehicle"].includes(table)) continue;
+    for (const [i, raw] of rows.entries()) {
+      if (!raw.includes(remote.id)) continue;
+      const id = JSON.parse(raw).id as string;
+      rows[i] = raw.replaceAll(remote.id, "zz-client").replace(id, "zz-" + table).replace("Онлайн", "Локально");
+    }
+  }
+  local.digest = replicaDigest(companyId, local.tables);
+  await sync.expire();
+  const id = randomUUID();
+  const send = { kind: "sync", id, ordered: true, baseline: sync.baseline, local, proof: sync.proof };
+  expect((await sync.call(send)).status).toBe(409);
+  const actor = { companyId, userId: f.user.id };
+  const review = (await masterReview(actor))!;
+  expect(review.issues).toMatchObject([{ title: "Код клиента 000002", next: "Код 000003" }]);
+  await submitReview(actor, { revision: review.revision, choices: ["cloud"] });
+  const result = await sync.call(send);
+  if (result.status !== 200 || !("digest" in result.body)) throw new Error("Missing sync result");
+  const saved = await prisma.client.findUniqueOrThrow({ where: { id: "zz-client" }, include: { vehicles: true, contacts: true } });
+  expect(saved.code).toBe("000003");
+  expect(saved.vehicles[0].code).toBe("000003" + vehicle.code!.slice(6));
+  expect(saved.contacts[0].code).toBe("00000301");
+  expect(await sync.call({ kind: "finish", id, digest: result.body.digest })).toMatchObject({ status: 200 });
 });

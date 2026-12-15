@@ -1,9 +1,10 @@
 import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../db";
-import { UserError } from "../errors";
+import { OFFLINE_CONFLICT_MESSAGE, UserError } from "../errors";
 import { applyReplica, reconcileReplica, syncSnapshotSchema } from "./desktop-merge";
 import { readReplica, replicaRequestSchema, desktopFormat, replicaFormat } from "./offline-replica";
+import { pendingReview } from "./sync-review";
 import { lockReserve } from "./offline-reserve";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -15,7 +16,7 @@ const operations = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pulse"), format, digest, initialized: z.boolean() }),
   z.object({ kind: z.literal("probe") }),
   z.object({ kind: z.literal("finish"), format, id: uuid, digest }),
-  z.object({ kind: z.literal("sync"), id: uuid, proof: proofSchema.optional(), baseline: syncSnapshotSchema, local: syncSnapshotSchema }),
+  z.object({ kind: z.literal("sync"), id: uuid, ordered: z.boolean().optional(), proof: proofSchema.optional(), baseline: syncSnapshotSchema, local: syncSnapshotSchema }),
 ]);
 export const desktopSyncRequest = replicaRequestSchema.omit({ digest: true }).extend({
   deviceId: uuid,
@@ -140,8 +141,34 @@ export async function requestDesktopSync(request: Request) {
         if (input.proof && !timingSafeEqual(Buffer.from(expected), Buffer.from(input.proof))) return { status: 403 } as const;
         if (!input.proof && input.baseline.digest !== input.local.digest) return { status: 403 } as const;
         if (input.baseline.companyId !== companyId || input.local.companyId !== companyId) return { status: 403 } as const;
+        let merged = cloud;
+        const saved = pendingReview(state.checkpoint);
+        if (input.proof) {
+          const format = await tx.company.findUniqueOrThrow({
+            where: { id: companyId }, select: { branchPrefix: true, documentNumberWidth: true },
+          });
+          // Bind a decision to the exact authenticated retry. Keep only the previews and
+          // decisions in PostgreSQL. The PC resends the original signed batch until finish.
+          const options = { format, ordered: !!input.ordered };
+          const preview = reconcileReplica(input.baseline, input.local, cloud, options);
+          if (preview.issues.length) {
+            const revision = hashSyncPayload(JSON.stringify([companyId, deviceId, input.id, input.baseline.digest,
+              input.local.digest, cloud.digest, options, preview.issues]));
+            if (saved?.revision !== revision || !saved.choices) {
+              const review = { revision, issues: preview.issues, onlineUntil: Date.now() + leaseDuration };
+              await tx.offlineDesktopSync.update({ where: { companyId }, data: { checkpoint: { review } } });
+              return { status: 409, body: {
+                conflict: true, error: OFFLINE_CONFLICT_MESSAGE + ".\nКонфликт синхронизации. Откройте сайт и выберите решение. Оставьте программу открытой.",
+              } } as const;
+            }
+            const resolved = reconcileReplica(input.baseline, input.local, cloud, { ...options, choices: saved.choices });
+            if (JSON.stringify(resolved.issues) !== JSON.stringify(preview.issues)) {
+              throw new UserError("После выбора изменился список конфликтов. Требуется повторная сверка.");
+            }
+            merged = resolved.snapshot;
+          } else merged = preview.snapshot;
+        } else if (saved) return { status: 403 } as const;
         await tx.offlineReserve.update({ where: { companyId }, data: { phase: "SYNCING" } });
-        const merged = input.proof ? reconcileReplica(input.baseline, input.local, cloud) : cloud;
         snapshot = await applyReplica(tx, cloud, merged, false);
         await tx.offlineDesktopSync.update({
           where: { companyId }, data: {

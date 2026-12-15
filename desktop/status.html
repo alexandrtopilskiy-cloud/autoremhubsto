@@ -10,6 +10,7 @@ header{height:40px;padding:0 12px;display:flex;align-items:center;gap:12px;borde
 button{color:inherit;font:inherit;cursor:pointer;background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 8px;white-space:nowrap}
 button:hover{border-color:#94a3b8;background:#fff}
 button:focus-visible{outline:2px solid #2563eb}
+#notice:not(:empty){padding:6px 12px;background:#fffbeb;color:#92400e;font-weight:600;line-height:18px;height:50px}
 #action{font-weight:600;color:#1d4ed8;background:#fff;border-color:#cbd5e1}
 #status{margin-left:auto;display:flex;align-items:center;gap:9px;min-width:0}
 #status::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:currentColor}
@@ -22,4 +23,4 @@ button:focus-visible{outline:2px solid #2563eb}
 <span id="view">Запуск кабинета</span>
 <button id="action" hidden>Открыть кабинет</button>
 <button id="status" title="Состояние синхронизации"><span id="state" role="status">Проверяем связь…</span><span id="time"></span></button>
-</header></body></html>
+</header><div id="notice" role="status"></div></body></html>
