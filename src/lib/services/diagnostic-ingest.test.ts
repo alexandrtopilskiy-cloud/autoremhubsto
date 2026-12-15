@@ -16,6 +16,8 @@ vi.mock("@/lib/db", async (importOriginal) => {
   return {
     ...actual,
     prisma: {
+      arhRevocationOutbox: actual.prisma.arhRevocationOutbox,
+      arhConnection: actual.prisma.arhConnection,
       company: actual.prisma.company,
       user: actual.prisma.user,
       $transaction: (operation: unknown) => {
