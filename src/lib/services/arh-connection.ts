@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
+import { encrypt } from "@/lib/crypto";
 import { UserError } from "@/lib/errors";
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
@@ -48,4 +49,48 @@ export async function authenticateArhToken(token: string) {
   });
   if (!connection?.active || connection.revokedAt || connection.company.platformBlockedAt) return null;
   return { id: connection.id, companyId: connection.companyId, connectionId: connection.connectionId };
+}
+
+/** Internal exchange service. The HTTP boundary must authenticate the ARH server. */
+export async function exchangeArhPairingCode(input: {
+  code: string;
+  connectionId: string;
+  remoteOrganizationId: string;
+  outgoingToken: string;
+}) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(input.code) ||
+      !/^[A-Za-z0-9_-]{43}$/.test(input.outgoingToken) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.connectionId) ||
+      !/^[1-9][0-9]{0,18}$/.test(input.remoteOrganizationId)) {
+    throw new UserError("Некорректные параметры подключения");
+  }
+  const incomingToken = generateArhToken();
+  const outgoingToken = encrypt(input.outgoingToken);
+  return prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const pairing = await tx.arhPairingCode.findUnique({
+      where: { codeHash: hashArhToken(input.code) },
+      include: { company: { select: { platformBlockedAt: true } } },
+    });
+    if (!pairing || pairing.consumedAt || pairing.expiresAt <= now ||
+        pairing.company.platformBlockedAt) {
+      throw new UserError("Код подключения недействителен");
+    }
+    const claimed = await tx.arhPairingCode.updateMany({
+      where: { id: pairing.id, consumedAt: null, expiresAt: { gt: now } },
+      data: { consumedAt: now },
+    });
+    if (claimed.count !== 1) throw new UserError("Код подключения недействителен");
+    await tx.arhConnection.create({
+      data: {
+        companyId: pairing.companyId,
+        connectionId: input.connectionId,
+        remoteOrganizationId: input.remoteOrganizationId,
+        incomingTokenHash: hashArhToken(incomingToken),
+        outgoingToken,
+        active: false,
+      },
+    });
+    return { connectionId: input.connectionId, companyId: pairing.companyId, incomingToken };
+  });
 }
