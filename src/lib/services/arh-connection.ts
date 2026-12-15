@@ -88,8 +88,7 @@ export async function exchangeArhPairingCode(input: {
       where: { id: pairing.id },
       include: { company: { select: { platformBlockedAt: true } } },
     });
-    if (!currentPairing || currentPairing.expiresAt <= new Date() ||
-        currentPairing.company.platformBlockedAt) {
+    if (!currentPairing || currentPairing.company.platformBlockedAt) {
       throw new UserError("Код подключения недействителен");
     }
     if (currentPairing.consumedAt) {
@@ -102,6 +101,8 @@ export async function exchangeArhPairingCode(input: {
       }
       return { connectionId: existing.connectionId, companyId: existing.companyId, incomingToken };
     }
+    // Expired codes cannot create a connection; only an exact authenticated replay above can recover one.
+    if (currentPairing.expiresAt <= new Date()) throw new UserError("Код подключения недействителен");
     const claimed = await tx.arhPairingCode.updateMany({
       where: { id: pairing.id, consumedAt: null, expiresAt: { gt: now } },
       data: { consumedAt: now },
