@@ -135,10 +135,23 @@ export async function revokeArhConnectionLocally() {
   assertCan(session.perms, "settings", "FULL");
   await prisma.$transaction(async tx => {
     const now = new Date();
-    await tx.arhConnection.updateMany({
-      where: { companyId: session.companyId, revokedAt: null },
-      data: { active: false, revokedAt: now },
+    const connection = await tx.arhConnection.findUnique({
+      where: { companyId: session.companyId },
+      select: { connectionId: true },
     });
+    if (connection) {
+      const changed = await tx.arhConnection.updateMany({
+        where: { companyId: session.companyId, connectionId: connection.connectionId, revokedAt: null },
+        data: { active: false, revokedAt: now },
+      });
+      if (changed.count === 1) {
+        await tx.arhRevocationOutbox.upsert({
+          where: { connectionId: connection.connectionId },
+          create: { connectionId: connection.connectionId, nextAttemptAt: now },
+          update: {},
+        });
+      }
+    }
     await tx.arhPairingCode.updateMany({
       where: { companyId: session.companyId, consumedAt: null },
       data: { consumedAt: now },
