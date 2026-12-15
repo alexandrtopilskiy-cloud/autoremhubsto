@@ -235,7 +235,11 @@ export async function cancelArhPairing(input: { connectionId: string; remoteOrga
   const connectionId = input.connectionId.toLowerCase();
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${connectionId}::text, 0))`;
-    if (await tx.arhConnection.findUnique({ where: { connectionId } })) throw new UserError("Подключение уже зарегистрировано");
+    const registered = await tx.arhConnection.findUnique({ where: { connectionId } });
+    if (registered) {
+      if (registered.remoteOrganizationId !== input.remoteOrganizationId) throw new UserError("Несовпадение организации");
+      return { connectionId, remoteOrganizationId: input.remoteOrganizationId, state: "registered" as const };
+    }
     const existing = await tx.arhPairingCancellation.findUnique({ where: { connectionId } });
     if (existing && existing.remoteOrganizationId !== input.remoteOrganizationId) throw new UserError("Несовпадение организации");
     if (!existing) await tx.arhPairingCancellation.create({ data: { connectionId, remoteOrganizationId: input.remoteOrganizationId } });
