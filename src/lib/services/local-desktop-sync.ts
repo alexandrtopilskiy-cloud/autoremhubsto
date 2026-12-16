@@ -107,6 +107,23 @@ async function tick() {
     if (state.localMode === "DISABLED") {
       const snapshot = await read();
       const reply = await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest });
+      const refresh = z.object({ mode: z.literal("shutdown-refresh"), shutdownId: z.string().uuid(), snapshot: syncSnapshotSchema }).safeParse(reply);
+      if (refresh.success) {
+        if (refresh.data.shutdownId !== state.shutdownId || refresh.data.snapshot.companyId !== companyId || refresh.data.snapshot.format !== format) {
+          throw new UserError("Некорректный снимок отключения.");
+        }
+        await prisma.$transaction(async tx => {
+          await lockReserve(tx, companyId);
+          const current = await tx.offlineDesktopSync.findUniqueOrThrow({ where: { companyId } });
+          if (current.localMode !== "DISABLED" || current.shutdownId !== state.shutdownId) throw new UserError("Состояние отключения изменилось.");
+          const before = await readReplica(tx, companyId, format);
+          if (before.digest !== snapshot.digest) throw new UserError("Локальная база изменилась. Данные сохранены.");
+          const updated = await applyReplica(tx, before, refresh.data.snapshot, true);
+          if (updated.digest !== refresh.data.snapshot.digest) throw new UserError("Сверка снимка не прошла.");
+          await tx.offlineDesktopSync.update({ where: { companyId }, data: { checkpoint: { snapshot: updated } } });
+        }, options);
+        return { mode: "waiting", error: "Повторяем подтверждение отключения." };
+      }
       const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid() }).parse(reply);
       if (result.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
       return { mode: "disabled" };
