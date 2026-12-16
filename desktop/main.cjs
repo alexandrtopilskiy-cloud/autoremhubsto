@@ -4,9 +4,7 @@ const path = require("node:path");
 const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
 const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
-const { pendingDetach, recordDetach, confirmDetach, clearJournal } = require("./detach.cjs");
-const { rm } = require("node:fs/promises");
-const { homedir } = require("node:os");
+const { pendingDetach, recordDetach, confirmDetach, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
 if (!dataOption || !path.isAbsolute(dataOption)) {
@@ -187,12 +185,11 @@ function run(dataDirectory) {
     const completeDetach = async (intent) => {
       await removeDetachedCluster({ directory, dataDirectory });
       await confirmDetach(intent);
-      // Clear the journal before removing the key: a lost response must remain retryable.
       await clearJournal(dataDirectory);
-      await rm(path.join(homedir(), ".autoremhubsto", "workstation-key.pem"), { force: true });
     };
     startup = (async () => {
       await secureUserDirectory(dataDirectory);
+      await finishKeyCleanup(dataDirectory);
       const pending = await pendingDetach(dataDirectory);
       if (pending) await completeDetach(pending);
       return startCabinet({ directory, dataDirectory });
