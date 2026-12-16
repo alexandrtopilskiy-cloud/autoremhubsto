@@ -174,4 +174,18 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
   }
 }
 
-module.exports = { secureUserDirectory, startCabinet };
+// Resume cleanup only after verifying that the dedicated local cluster is stopped.
+async function removeDetachedCluster({ directory, dataDirectory }) {
+  const cluster = path.join(dataDirectory, "postgres");
+  if (!await existingFile(cluster)) return;
+  const postgres = path.join(directory, "postgres", "bin", "pg_ctl" + suffix);
+  try {
+    await exec(postgres, ["-D", cluster, "status"], { windowsHide: true, timeout: 10000 });
+    throw new Error("Локальная база ещё работает. Очистка запрещена.");
+  } catch (error) {
+    if (error.code !== 3) throw error;
+  }
+  await rm(cluster, { recursive: true, force: true });
+}
+
+module.exports = { secureUserDirectory, startCabinet, removeDetachedCluster };
