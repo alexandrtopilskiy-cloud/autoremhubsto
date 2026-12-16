@@ -56,7 +56,7 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
     await lockReserve(tx, companyId);
     const reserve = await tx.offlineReserve.findUnique({
       where: { companyId },
-      include: { master: { select: { userId: true } }, workstation: { select: { pairedAt: true } } },
+      include: { master: { select: { userId: true } }, workstation: { select: { pairedAt: true, publicKey: true } } },
     });
     if (reserve?.master.userId !== actorUserId) throw new UserError("Код может получить только мастер офлайн-резерва");
     if (reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
@@ -65,6 +65,7 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
       if (!state?.shutdownId || state.leaseUntil !== null || state.localMode !== null || state.detachRequestedAt) {
         throw new UserError("Сначала завершите отключение автоматического резерва или отвязку ПК");
       }
+      if (reserve.workstation.publicKey) await tx.offlineRetiredKey.createMany({ data: [{ companyId, publicKey: reserve.workstation.publicKey }], skipDuplicates: true });
       await tx.offlineDesktopSync.delete({ where: { companyId } });
       await tx.offlineWorkstation.delete({ where: { companyId } });
     }
@@ -124,6 +125,8 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
 
   return prisma.$transaction(async (tx) => {
     await lockReserve(tx, pending.companyId);
+    if (await tx.offlineRetiredKey.findUnique({ where: { companyId_publicKey: { companyId: pending.companyId, publicKey } } })) return false;
+    if (await tx.offlineDetachReceipt.findFirst({ where: { companyId: pending.companyId, publicKey } })) return false;
     const now = new Date();
     const result = await tx.offlineWorkstation.updateMany({
       where: {
