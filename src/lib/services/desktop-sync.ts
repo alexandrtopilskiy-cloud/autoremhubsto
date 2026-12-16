@@ -90,6 +90,10 @@ export async function requestDesktopSync(request: Request) {
       return { status: 403 } as const;
     }
 
+    // A completed shutdown retains the pairing but cannot renew a lease.
+    if (state?.shutdownId && state.leaseUntil === null) {
+      return { status: 200, body: { mode: "disabled", shutdownId: state.shutdownId } } as const;
+    }
     const expired = state?.leaseUntil != null && state.leaseUntil.getTime() <= Date.now();
     if (input.kind === "probe") {
       return { status: 200, body: { mode: expired || workstation.reserve.phase !== "ONLINE" ? "blocked" : "online" } } as const;
@@ -113,8 +117,9 @@ export async function requestDesktopSync(request: Request) {
           cloud.digest !== input.digest) {
         return { status: 409, body: { error: "Отключение не подтверждено. Требуется завершить сверку данных." } } as const;
       }
-      await tx.offlineDesktopSync.delete({ where: { companyId } });
-      await tx.offlineWorkstation.deleteMany({ where: { companyId } });
+      await tx.offlineDesktopSync.update({
+        where: { companyId }, data: { leaseUntil: null },
+      });
       return { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId } } as const;
     }
     const shutdown = state?.shutdownId ? { shutdownId: state.shutdownId } : {};
