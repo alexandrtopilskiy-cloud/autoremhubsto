@@ -98,10 +98,22 @@ async function tick() {
 
   let sending = state.localMode === "SENDING";
   const finish = async (id: string, digest: string) => {
-    await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format });
-    await prisma.offlineDesktopSync.update({
-      where: { companyId }, data: { localMode: state.shutdownId ? "DISABLED" : "READY", lastSyncId: null, lastSyncDigest: null },
-    });
+    const reply = z.object({ mode: z.literal("online"), shutdownId: z.string().uuid().optional() }).parse(
+      await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format }),
+    );
+    if (reply.shutdownId && state.shutdownId && reply.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+    // A shutdown may be requested after the upload reply but before finish.
+    // Persist the fence before ever advertising local readiness again.
+    const shutdownId = reply.shutdownId ?? state.shutdownId;
+    await prisma.$transaction(async tx => {
+      await lockReserve(tx, companyId);
+      const changed = await tx.offlineDesktopSync.updateMany({
+        where: { companyId, deviceId: state.deviceId, localMode: "SENDING", lastSyncId: id, lastSyncDigest: digest },
+        data: { localMode: shutdownId ? "DISABLED" : "READY", shutdownId, lastSyncId: null, lastSyncDigest: null },
+      });
+      if (!changed.count) throw new UserError("Состояние локальной базы изменилось. Повторяем проверку.");
+    }, options);
+    return shutdownId;
   };
 
   try {
@@ -171,9 +183,9 @@ async function tick() {
       }
     }
     if (state.localMode === "SENDING" && state.lastSyncId && state.lastSyncDigest) {
-      await finish(state.lastSyncId, state.lastSyncDigest);
+      const shutdownId = await finish(state.lastSyncId, state.lastSyncDigest);
       outage = undefined;
-      return { mode: format === desktopFormat ? "online" : "waiting" };
+      return { mode: !shutdownId && format === desktopFormat ? "online" : "waiting" };
     }
     let reply: unknown;
     let sentId: string | undefined;
@@ -246,7 +258,9 @@ async function tick() {
     }, options);
     if (sentId) {
       state = await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId } });
-      await finish(sentId, result.digest);
+      if (await finish(sentId, result.digest)) {
+        return { mode: "waiting", error: "Подтверждаем отключение автоматического резерва." };
+      }
     }
     if (result.shutdownId) {
       await prisma.$transaction(async tx => {

@@ -144,6 +144,7 @@ export async function requestDesktopSync(request: Request) {
 
     // A completed shutdown retains the pairing but cannot renew a lease.
     if (state?.shutdownId && state.leaseUntil === null) {
+      if (input.kind === "shutdown-ack" && input.shutdownId !== state.shutdownId) return { status: 409 } as const;
       if (input.kind === "detach-ready" || input.kind === "detach-finish") {
         if (!state.detachRequestedAt || input.shutdownId !== state.shutdownId ||
             workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;

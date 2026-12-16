@@ -16,17 +16,18 @@ export default async function OfflineDevicePage() {
     where: { companyId: s.companyId, master: { userId: s.userId } },
     select: {
       phase: true,
-      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true } },
+      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true, publicKey: true } },
     },
   });
   if (!reserve) notFound();
 
-  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { leaseUntil: true, shutdownId: true, detachRequestedAt: true } });
+  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { deviceId: true, publicKey: true, leaseUntil: true, shutdownId: true, detachRequestedAt: true } });
   const active = !!sync?.leaseUntil;
   const disabled = !!sync?.shutdownId && !active;
   const pendingShutdown = !!sync?.shutdownId && active;
   const version = await publishedInstallerVersion();
   const { workstation } = reserve;
+  const deviceId = workstation?.pairedAt && workstation.publicKey && sync?.publicKey === workstation.publicKey ? sync.deviceId : null;
   const pendingCode = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
   return (
     <div className="flex flex-col gap-4">
@@ -53,11 +54,11 @@ export default async function OfflineDevicePage() {
           {active && <p>Держите программу открытой. Через 45 секунд после последнего запроса синхронизации запись на сайте приостанавливается. На ПК дождитесь «Офлайн · Запись на этом ПК».</p>}
         </div>
       </Card>
-      {workstation?.pairedAt && sync?.shutdownId && !sync.detachRequestedAt || workstation?.pairedAt && active && !sync?.shutdownId ? (
+      {deviceId && (active || disabled) && !sync?.detachRequestedAt ? (
         <Card title="Управление резервом">
           <p className="mb-3 text-sm">Полная отвязка удалит локальную копию после синхронизации. Оставьте ПК подключённым к интернету.</p>
-          {active && !pendingShutdown && <ActionForm action={shutdownDesktopAction}><input type="hidden" name="operation" value="disable" /><Submit>Отключить автоматический резерв</Submit></ActionForm>}
-          <ActionForm action={shutdownDesktopAction}><input type="hidden" name="operation" value="detach" /><Submit variant="danger">Запросить полную отвязку ПК</Submit></ActionForm>
+          {active && !pendingShutdown && <ActionForm action={shutdownDesktopAction}><input type="hidden" name="deviceId" value={deviceId} /><input type="hidden" name="operation" value="disable" /><Submit>Отключить автоматический резерв</Submit></ActionForm>}
+          <ActionForm action={shutdownDesktopAction}><input type="hidden" name="deviceId" value={deviceId} /><input type="hidden" name="operation" value="detach" /><Submit variant="danger">Запросить полную отвязку ПК</Submit></ActionForm>
         </Card>
       ) : null}
       <Card title={workstation?.pairedAt ? "ПК привязан" : "Привязка рабочего компьютера"}>

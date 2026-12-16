@@ -203,13 +203,14 @@ describe("безопасное отключение автоматическог
     const a = await shop("shutdown");
     await setOfflineMaster(a.companyId, a.userId, a.ownerId);
     const leaseUntil = new Date(Date.now() + 45000);
-    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId: randomUUID(), leaseUntil } });
-    const first = await requestDesktopShutdown(a.companyId, a.userId);
-    expect(await requestDesktopShutdown(a.companyId, a.userId)).toEqual(first);
+    const deviceId = randomUUID();
+    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId, leaseUntil } });
+    const first = await requestDesktopShutdown(a.companyId, a.userId, deviceId);
+    expect(await requestDesktopShutdown(a.companyId, a.userId, deviceId)).toEqual(first);
     expect(await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: a.companyId } })).toMatchObject({
       shutdownId: first.shutdownId, leaseUntil, detachRequestedAt: null,
     });
-    expect(await requestDesktopShutdown(a.companyId, a.userId, true)).toEqual(first);
+    expect(await requestDesktopShutdown(a.companyId, a.userId, deviceId, true)).toEqual(first);
     expect(await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: a.companyId } })).toMatchObject({
       shutdownId: first.shutdownId, leaseUntil, detachRequestedAt: expect.any(Date),
     });
@@ -222,8 +223,9 @@ describe("безопасное отключение автоматическог
     const master = await prisma.membership.create({ data: { companyId: a.companyId, userId: b.userId, role: "MECHANIC" } });
     await prisma.membership.create({ data: { companyId: a.companyId, userId: c.userId, role: "MECHANIC" } });
     await setOfflineMaster(a.companyId, a.userId, master.id);
-    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId: randomUUID(), leaseUntil: new Date(Date.now() + 45000) } });
-    await expect(requestDesktopShutdown(a.companyId, c.userId, true)).rejects.toThrow("только владелец");
-    await expect(requestDesktopShutdown(a.companyId, b.userId, true)).resolves.toMatchObject({ shutdownId: expect.any(String) });
+    const deviceId = randomUUID();
+    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId, leaseUntil: new Date(Date.now() + 45000) } });
+    await expect(requestDesktopShutdown(a.companyId, c.userId, deviceId, true)).rejects.toThrow("только владелец");
+    await expect(requestDesktopShutdown(a.companyId, b.userId, deviceId, true)).resolves.toMatchObject({ shutdownId: expect.any(String) });
   });
 });
