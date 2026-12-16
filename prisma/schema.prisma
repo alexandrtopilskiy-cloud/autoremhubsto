@@ -1548,3 +1548,12 @@ model OfflineDetachReceipt {
   completedAt DateTime @default(now())
   @@index([companyId])
 }
+
+// Retired device credentials cannot be reused for a new pairing.
+model OfflineRetiredKey {
+  companyId String
+  publicKey String
+  retiredAt DateTime @default(now())
+
+  @@id([companyId, publicKey])
+}
