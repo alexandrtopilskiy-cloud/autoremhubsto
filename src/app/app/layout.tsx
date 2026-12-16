@@ -20,6 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     children: [
       { href: "/app/developer/workshops", label: "Управление СТО" },
       ...(!local ? [{ href: "/app/developer/documents", label: "Удаление документов" }] : []),
+      ...(!local ? [{ href: "/app/developer/import", label: "Импорт базы данных" }] : []),
     ],
   });
   if (s.isOfflineMaster) {
