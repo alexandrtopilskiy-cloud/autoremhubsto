@@ -62,6 +62,7 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
     if (reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
     if (reserve.workstation?.pairedAt) {
       const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
+      if (!state?.shutdownId && !state?.leaseUntil) throw new UserError("Сначала необходимо отвязать текущий ПК");
       if (!state?.shutdownId || state.leaseUntil !== null || state.localMode !== null || state.detachRequestedAt) {
         throw new UserError("Сначала завершите отключение автоматического резерва или отвязку ПК");
       }
