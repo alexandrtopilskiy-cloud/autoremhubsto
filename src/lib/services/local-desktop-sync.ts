@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createPublicKey, type KeyObject } from "node:crypto";
 import { gzip as compress } from "node:zlib";
 import { promisify } from "node:util";
 import { Prisma } from "@prisma/client";
@@ -36,8 +36,8 @@ class ConnectionUnavailable extends Error {
   }
 }
 
-async function cloudRequest(companyId: string, deviceId: string, operation: { kind: string; [key: string]: unknown }) {
-  const key = await workstationKey(false);
+async function cloudRequest(companyId: string, deviceId: string, operation: { kind: string; [key: string]: unknown }, signingKey?: KeyObject) {
+  const key = signingKey ?? await workstationKey(false);
   const unsigned = { companyId, deviceId, at: Date.now(), payload: JSON.stringify(operation) };
   const proof = deviceProof(key, syncMessage(unsigned));
   const body = await gzip(unsigned.payload);
@@ -69,7 +69,7 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
-type ShutdownIdentity = { companyId: string; deviceId: string; shutdownId: string };
+type ShutdownIdentity = { companyId: string; deviceId: string; shutdownId: string; publicKey: string };
 let active: Promise<{ mode: string; error?: string; reactivationReady?: ShutdownIdentity; detach?: ShutdownIdentity }> | undefined;
 let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
@@ -107,12 +107,14 @@ async function tick() {
   try {
     if (state.localMode === "DISABLED") {
       if (!state.shutdownId) throw new UserError("Отсутствует идентификатор отключения.");
-      const status = await cloudRequest(companyId, state.deviceId, { kind: "reactivate-status", shutdownId: state.shutdownId });
+      const signingKey = await workstationKey(false);
+      const publicKey = createPublicKey(signingKey).export({ type: "spki", format: "der" }).toString("base64url");
+      const status = await cloudRequest(companyId, state.deviceId, { kind: "reactivate-status", shutdownId: state.shutdownId }, signingKey);
       const pending = z.object({ mode: z.literal("shutdown-pending"), shutdownId: z.string().uuid() }).safeParse(status);
       if (pending.success && pending.data.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
       const snapshot = await read();
       const reply = pending.success
-        ? await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest })
+        ? await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest }, signingKey)
         : status;
       const refresh = z.object({ mode: z.literal("shutdown-refresh"), shutdownId: z.string().uuid(), snapshot: syncSnapshotSchema }).safeParse(reply);
       if (refresh.success) {
@@ -141,12 +143,12 @@ async function tick() {
       });
       if (result.detachRequested) {
         const authorization = z.object({ mode: z.literal("detach-authorized"), shutdownId: z.string().uuid() }).parse(
-          await cloudRequest(companyId, state.deviceId, { kind: "detach-ready", shutdownId: result.shutdownId }),
+          await cloudRequest(companyId, state.deviceId, { kind: "detach-ready", shutdownId: result.shutdownId }, signingKey),
         );
         if (authorization.shutdownId !== result.shutdownId) throw new UserError("Не совпадает идентификатор отвязки.");
-        return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
+        return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId, publicKey } };
       }
-      return { mode: "disabled", reactivationReady: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
+      return { mode: "disabled", reactivationReady: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId, publicKey } };
     }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
       const since = outage.since;

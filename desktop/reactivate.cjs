@@ -1,21 +1,22 @@
-const { open, rename, readFile, unlink, rm } = require("node:fs/promises");
-const { homedir } = require("node:os");
-const path = require("node:path");
+const { unlink } = require("node:fs/promises");
 const { removeDetachedCluster } = require("./runtime.cjs");
-const marker = directory => path.join(directory, "reactivate-pending.json");
-async function resumeReactivation(dataDirectory, directory) {
-  try {
-    if (await readFile(marker(dataDirectory), "utf8") !== "server-authorized-v2") throw new Error("Некорректный журнал повторной настройки.");
-  } catch (error) { if (error.code === "ENOENT") return; throw error; }
-  await removeDetachedCluster({ directory, dataDirectory });
-  await rm(path.join(homedir(), ".autoremhubsto", "workstation-key.pem"), { force: true });
-  await unlink(marker(dataDirectory));
+const { journalPath, defaultKeyFile, assertCleanupState, readIntent, writeIntent, removeRetiredKey } = require("./shutdown-journal.cjs");
+
+async function resumeReactivation(dataDirectory, directory, { keyFile = defaultKeyFile(), removeCluster = removeDetachedCluster } = {}) {
+  if (await assertCleanupState(dataDirectory) !== "reactivate") return;
+  const marker = journalPath(dataDirectory, "reactivate");
+  const intent = await readIntent(marker);
+  if (!intent) throw new Error("Журнал повторной настройки исчез.");
+  await removeCluster({ directory, dataDirectory });
+  await removeRetiredKey(intent, keyFile);
+  await unlink(marker);
 }
-async function prepareReactivation(dataDirectory, directory) {
-  const temp = marker(dataDirectory) + ".tmp";
-  const file = await open(temp, "w", 0o600);
-  try { await file.writeFile("server-authorized-v2"); await file.sync(); } finally { await file.close(); }
-  await rename(temp, marker(dataDirectory));
-  await resumeReactivation(dataDirectory, directory);
+// Called only after signed server authorization. Store its exact identity,
+// not a generic flag that could authorize deleting a different key later.
+async function prepareReactivation(dataDirectory, directory, intent, options) {
+  const active = await assertCleanupState(dataDirectory);
+  if (active && active !== "reactivate") throw new Error("Другая операция отключения уже выполняется.");
+  await writeIntent(journalPath(dataDirectory, "reactivate"), intent);
+  await resumeReactivation(dataDirectory, directory, options);
 }
 module.exports = { prepareReactivation, resumeReactivation };

@@ -5,6 +5,7 @@ const { nextView, reachable, connectionMonitor, indicator } = require("./navigat
 const { displayVersion } = require("./package.json");
 const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
 const { prepareReactivation, resumeReactivation } = require("./reactivate.cjs");
+const { assertCleanupState, assertIntentKey } = require("./shutdown-journal.cjs");
 const { pendingDetach, recordDetach, confirmDetach, authorizeReactivation, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
@@ -192,7 +193,7 @@ function run(dataDirectory) {
       clearTimeout(connectionTimer);
       try {
         await instance.stop();
-        await prepareReactivation(dataDirectory, directory);
+        await prepareReactivation(dataDirectory, directory, intent);
         app.relaunch();
         app.quit();
       } catch (error) {
@@ -223,12 +224,14 @@ function run(dataDirectory) {
     });
     // Web login and workshop selection are available even without a paired workstation.
     const completeDetach = async (intent) => {
+      await assertIntentKey(intent);
       await removeDetachedCluster({ directory, dataDirectory });
       await confirmDetach(intent);
       await clearJournal(dataDirectory);
     };
     startup = (async () => {
       await secureUserDirectory(dataDirectory);
+      await assertCleanupState(dataDirectory);
       await finishKeyCleanup(dataDirectory);
       await resumeReactivation(dataDirectory, directory);
       const pending = await pendingDetach(dataDirectory);

@@ -40,7 +40,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Test desktop cleanup recovery
-        run: node --test desktop/test-runtime-cleanup.cjs
+        run: node --test desktop/test-runtime-cleanup.cjs desktop/test-shutdown-journals.cjs
       - name: Validate integration preflight syntax
         run: |
           bash -n deploy/check-arh-integration.sh
@@ -83,7 +83,7 @@ jobs:
         with:
           node-version: 22
       - name: Test desktop cleanup recovery
-        run: node --test desktop/test-runtime-cleanup.cjs
+        run: node --test desktop/test-runtime-cleanup.cjs desktop/test-shutdown-journals.cjs
       - name: Test local snapshot with Windows DPAPI
         working-directory: workstation
         run: go test ./...
