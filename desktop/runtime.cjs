@@ -78,6 +78,9 @@ async function requireSuccess(running, description) {
 
 async function prepareCluster(dataDirectory, postgres, env, log) {
   const cluster = path.join(dataDirectory, "postgres");
+  if (await existingFile(path.join(dataDirectory, "postgres-removing"))) {
+    throw new Error("Не завершена очистка локальной базы. Запуск запрещён.");
+  }
   const passwordPath = path.join(dataDirectory, "postgres-password");
   let password;
   try {
@@ -174,18 +177,27 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
   }
 }
 
-// Resume cleanup only after verifying that the dedicated local cluster is stopped.
-async function removeDetachedCluster({ directory, dataDirectory }) {
+// Rename only a verified stopped cluster. If recursive deletion is interrupted,
+// the next run removes the tombstone without asking pg_ctl about a partial cluster.
+async function removeDetachedCluster({ directory, dataDirectory }, runStatus = exec) {
   const cluster = path.join(dataDirectory, "postgres");
-  if (!await existingFile(cluster)) return;
-  const postgres = path.join(directory, "postgres", "bin", "pg_ctl" + suffix);
-  try {
-    await exec(postgres, ["-D", cluster, "status"], { windowsHide: true, timeout: 10000 });
-    throw new Error("Локальная база ещё работает. Очистка запрещена.");
-  } catch (error) {
-    if (error.code !== 3) throw error;
+  const tombstone = path.join(dataDirectory, "postgres-removing");
+  const liveExists = await existingFile(cluster);
+  const deleting = await existingFile(tombstone);
+  if (liveExists && deleting) throw new Error("Обнаружены две локальные базы. Очистка запрещена.");
+  if (liveExists) {
+    const postgres = path.join(directory, "postgres", "bin", "pg_ctl" + suffix);
+    try {
+      await runStatus(postgres, ["-D", cluster, "status"], { windowsHide: true, timeout: 10000 });
+      throw new Error("Локальная база ещё работает. Очистка запрещена.");
+    } catch (error) {
+      if (error.code !== 3) throw error;
+    }
+    await rename(cluster, tombstone);
+  } else if (!deleting) {
+    return;
   }
-  await rm(cluster, { recursive: true, force: true });
+  await rm(tombstone, { recursive: true, force: true });
 }
 
 module.exports = { secureUserDirectory, startCabinet, removeDetachedCluster };
