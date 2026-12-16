@@ -16,6 +16,7 @@ const operations = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pulse"), format, digest, initialized: z.boolean() }),
   z.object({ kind: z.literal("probe") }),
   z.object({ kind: z.literal("shutdown-ack"), shutdownId: uuid, format, digest }),
+  z.object({ kind: z.literal("detach-ready"), shutdownId: uuid }),
   z.object({ kind: z.literal("finish"), format, id: uuid, digest }),
   z.object({ kind: z.literal("sync"), id: uuid, ordered: z.boolean().optional(), proof: proofSchema.optional(), baseline: syncSnapshotSchema, local: syncSnapshotSchema }),
 ]);
@@ -92,8 +93,14 @@ export async function requestDesktopSync(request: Request) {
 
     // A completed shutdown retains the pairing but cannot renew a lease.
     if (state?.shutdownId && state.leaseUntil === null) {
-      return { status: 200, body: { mode: "disabled", shutdownId: state.shutdownId } } as const;
+      if (input.kind === "detach-ready") {
+        if (!state.detachRequestedAt || input.shutdownId !== state.shutdownId ||
+            workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;
+        return { status: 200, body: { mode: "detach-authorized", shutdownId: state.shutdownId } } as const;
+      }
+      return { status: 200, body: { mode: "disabled", shutdownId: state.shutdownId, detachRequested: !!state.detachRequestedAt } } as const;
     }
+    if (input.kind === "detach-ready") return { status: 409 } as const;
     const expired = state?.leaseUntil != null && state.leaseUntil.getTime() <= Date.now();
     if (input.kind === "probe") {
       return { status: 200, body: { mode: expired || workstation.reserve.phase !== "ONLINE" ? "blocked" : "online" } } as const;
@@ -120,7 +127,7 @@ export async function requestDesktopSync(request: Request) {
       await tx.offlineDesktopSync.update({
         where: { companyId }, data: { leaseUntil: null },
       });
-      return { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId } } as const;
+      return { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId, detachRequested: !!state.detachRequestedAt } } as const;
     }
     const shutdown = state?.shutdownId ? { shutdownId: state.shutdownId } : {};
     const secret = state?.secret ?? randomBytes(32).toString("hex");
