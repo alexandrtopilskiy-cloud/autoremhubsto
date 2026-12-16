@@ -18,8 +18,10 @@ export default async function OfflineDevicePage() {
   });
   if (!reserve) notFound();
 
-  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { leaseUntil: true } });
+  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { leaseUntil: true, shutdownId: true, detachRequestedAt: true } });
   const active = !!sync?.leaseUntil;
+  const disabled = !!sync?.shutdownId && !active;
+  const pendingShutdown = !!sync?.shutdownId && active;
   const version = await publishedInstallerVersion();
   const { workstation } = reserve;
   const pendingCode = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
@@ -33,7 +35,11 @@ export default async function OfflineDevicePage() {
       </Card>
       <Card title="Состояние автоматического резерва">
         <div className="space-y-2 text-sm" role="status">
-          {s.cloudReadOnly ? (
+          {pendingShutdown || sync?.detachRequestedAt ? (
+            <p className="font-semibold text-amber-900">Ожидается завершение отключения или отвязки. Оставьте ПК включённым и подключённым к интернету.</p>
+          ) : disabled ? (
+            <p className="font-semibold text-amber-900">Автоматический резерв отключён. Для повторной активации потребуется новая привязка.</p>
+          ) : s.cloudReadOnly ? (
             <p className="font-semibold text-amber-900">{reserve.phase === "SYNCING" ? "Идёт сверка баз." : "На сайте доступен только просмотр."} Оставьте программу открытой до завершения синхронизации.</p>
           ) : active ? (
             <p className="font-semibold text-emerald-800">Сервер получает запросы от резервного ПК. Запись открыта на сайте.</p>
@@ -49,7 +55,8 @@ export default async function OfflineDevicePage() {
           <>
             <p className="text-sm">К этой СТО привязан ПК «{workstation.name}».</p>
             {active && <p className="mt-2 text-sm">Коды повторно не нужны. Для входа без интернета используйте email владельца и локальный пароль.</p>}
-            {s.role === "OWNER" && !s.cloudReadOnly && !active && (
+            {disabled && !sync?.detachRequestedAt && !s.cloudReadOnly && <div className="mt-4"><PairForm key="reactivate" /></div>}
+            {s.role === "OWNER" && !s.cloudReadOnly && !active && !sync?.shutdownId && (
               <div className="mt-4 space-y-2 text-sm">
                 <p>Шаг 2. Нажмите Ctrl+Shift+L в программе Windows. Если открылся локальный вход с полем email, база уже загружена. Проверьте состояние синхронизации.</p>
                 <p>Если базы ещё нет, вставьте код загрузки в поле «Код загрузки снимка», задайте локальный пароль и нажмите «Загрузить снимок».</p>
