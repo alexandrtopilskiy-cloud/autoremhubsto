@@ -132,7 +132,7 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
 }
 
 /** Request a cooperative shutdown; never release the lease here. */
-export function requestDesktopShutdown(companyId: string, actorUserId: string) {
+export function requestDesktopShutdown(companyId: string, actorUserId: string, detach = false) {
   return prisma.$transaction(async tx => {
     await lockReserve(tx, companyId);
     const actor = await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } } });
@@ -143,10 +143,13 @@ export function requestDesktopShutdown(companyId: string, actorUserId: string) {
     const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { platformBlockedAt: true } });
     if (company.platformBlockedAt) throw new UserError("СТО заблокирована");
     const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
-    if (!state?.leaseUntil || state.localMode !== null) throw new UserError("Автоматический резерв не активен");
-    if (state.shutdownId) return { shutdownId: state.shutdownId };
+    if (!state || state.localMode !== null || (!state.leaseUntil && !(detach && state.shutdownId))) throw new UserError("Автоматический резерв не активен");
+    if (state.shutdownId) {
+      if (detach && !state.detachRequestedAt) await tx.offlineDesktopSync.update({ where: { companyId }, data: { detachRequestedAt: new Date() } });
+      return { shutdownId: state.shutdownId };
+    }
     const shutdownId = randomUUID();
-    await tx.offlineDesktopSync.update({ where: { companyId }, data: { shutdownId, shutdownRequestedAt: new Date() } });
+    await tx.offlineDesktopSync.update({ where: { companyId }, data: { shutdownId, shutdownRequestedAt: new Date(), ...(detach ? { detachRequestedAt: new Date() } : {}) } });
     return { shutdownId };
   });
 }
