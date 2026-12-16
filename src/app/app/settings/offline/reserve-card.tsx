@@ -65,11 +65,11 @@ export function OfflineReserveCard({
               </ActionForm>
             </>
           )}
-          {reserve.phase === "ONLINE" && (workstation?.pairedAt || pending) && (
+          {reserve.phase === "ONLINE" && !workstation?.pairedAt && pending && (
             <>
               <p className="text-slate-600">При смене мастера текущая привязка или код будут сброшены.</p>
               <ActionForm action={revokeWorkstationAction}>
-                <Submit variant="danger">{workstation?.pairedAt ? "Отвязать ПК" : "Отозвать код"}</Submit>
+                <Submit variant="danger">Отозвать код</Submit>
               </ActionForm>
             </>
           )}
