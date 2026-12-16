@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
@@ -128,5 +128,22 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
       data: { pairingHash: null, pairingExpiresAt: null, publicKey, name: input.name, pairedAt: now },
     });
     return result.count === 1;
+  });
+}
+
+/** Request a cooperative shutdown; never release the lease here. */
+export function requestDesktopShutdown(companyId: string, actorUserId: string) {
+  return prisma.$transaction(async tx => {
+    await lockReserve(tx, companyId);
+    const actor = await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } } });
+    if (actor?.role !== "OWNER" || actor.platformBlockedAt) throw new UserError("Отключить резерв может только владелец СТО");
+    const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { platformBlockedAt: true } });
+    if (company.platformBlockedAt) throw new UserError("СТО заблокирована");
+    const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
+    if (!state?.leaseUntil || state.localMode !== null) throw new UserError("Автоматический резерв не активен");
+    if (state.shutdownId) return { shutdownId: state.shutdownId };
+    const shutdownId = randomUUID();
+    await tx.offlineDesktopSync.update({ where: { companyId }, data: { shutdownId, shutdownRequestedAt: new Date() } });
+    return { shutdownId };
   });
 }
