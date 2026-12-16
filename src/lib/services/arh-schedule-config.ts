@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { requireSession } from "../auth";
 import { assertCan } from "../permissions";
 import { isLocalRuntime } from "../local-runtime";
@@ -15,6 +16,14 @@ const mappingInput = z.object({
   remoteWorkTypeId: z.string().regex(/^[1-9][0-9]{0,18}$/),
   workGroupId: id.nullable(),
 }).strict();
+
+async function assertScheduleOnline(tx: Prisma.TransactionClient, companyId: string) {
+  const reserve = await tx.offlineReserve.findUnique({ where: { companyId }, select: { phase: true } });
+  const desktop = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true } });
+  if ((reserve && reserve.phase !== "ONLINE") ||
+      (desktop?.leaseUntil && desktop.leaseUntil.getTime() <= Date.now()))
+    throw new UserError("СТО находится в автономном режиме или ожидает синхронизации");
+}
 
 async function authorize() {
   const s = await requireSession();
@@ -47,8 +56,7 @@ export async function setWorkplaceCapabilities(input: unknown) {
   const groups = [...new Set(data.workGroupIds)];
   await prisma.$transaction(async (tx) => {
     await lockSchedule(tx, companyId);
-    const reserve = await tx.offlineReserve.findUnique({ where: { companyId }, select: { phase: true } });
-    if (reserve && reserve.phase !== "ONLINE") throw new UserError("СТО находится в автономном режиме");
+    await assertScheduleOnline(tx, companyId);
     if (!await tx.workplace.findFirst({ where: { companyId, id: data.workplaceId }, select: { id: true } }))
       throw new UserError("Пост не найден");
     if (await tx.workGroup.count({ where: { companyId, id: { in: groups } } }) !== groups.length)
@@ -65,8 +73,7 @@ export async function setArhWorkMapping(input: unknown) {
   const data = mappingInput.parse(input);
   await prisma.$transaction(async (tx) => {
     await lockSchedule(tx, companyId);
-    const reserve = await tx.offlineReserve.findUnique({ where: { companyId }, select: { phase: true } });
-    if (reserve && reserve.phase !== "ONLINE") throw new UserError("СТО находится в автономном режиме");
+    await assertScheduleOnline(tx, companyId);
     const key = { companyId, remoteWorkTypeId: data.remoteWorkTypeId };
     if (data.workGroupId === null) {
       await tx.arhWorkMapping.deleteMany({ where: key });
