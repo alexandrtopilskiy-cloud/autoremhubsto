@@ -1290,6 +1290,7 @@ model OfflineDesktopSync {
   localMode      String?
   shutdownId    String?   @db.Uuid
   shutdownRequestedAt DateTime?
+  detachRequestedAt DateTime?
   checkpoint     Json?
 }
 
