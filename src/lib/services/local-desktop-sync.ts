@@ -69,7 +69,7 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
-let active: Promise<{ mode: string; error?: string }> | undefined;
+let active: Promise<{ mode: string; error?: string; detach?: { companyId: string; deviceId: string; shutdownId: string } }>  | undefined;
 let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
   active ??= tick().finally(() => { active = undefined; });
@@ -124,8 +124,15 @@ async function tick() {
         }, options);
         return { mode: "waiting", error: "Повторяем подтверждение отключения." };
       }
-      const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid() }).parse(reply);
+      const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid(), detachRequested: z.boolean().optional() }).parse(reply);
       if (result.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+      if (result.detachRequested) {
+        const authorization = z.object({ mode: z.literal("detach-authorized"), shutdownId: z.string().uuid() }).parse(
+          await cloudRequest(companyId, state.deviceId, { kind: "detach-ready", shutdownId: result.shutdownId }),
+        );
+        if (authorization.shutdownId !== result.shutdownId) throw new UserError("Не совпадает идентификатор отвязки.");
+        return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
+      }
       return { mode: "disabled" };
     }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
