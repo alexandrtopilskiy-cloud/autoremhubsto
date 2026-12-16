@@ -5,7 +5,7 @@ const { nextView, reachable, connectionMonitor, indicator } = require("./navigat
 const { displayVersion } = require("./package.json");
 const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
 const { prepareReactivation, resumeReactivation } = require("./reactivate.cjs");
-const { pendingDetach, recordDetach, confirmDetach, clearJournal, finishKeyCleanup } = require("./detach.cjs");
+const { pendingDetach, recordDetach, confirmDetach, authorizeReactivation, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
 if (!dataOption || !path.isAbsolute(dataOption)) {
@@ -78,7 +78,7 @@ function run(dataDirectory) {
       if (!cabinet.isDestroyed()) cabinet.close();
     });
     let instance;
-    let reactivationReady = false;
+    let reactivationReady;
     let resetting = false;
     const cloud = "https://sto.autoremhub.ru";
     const trusted = (url) => {
@@ -172,8 +172,23 @@ function run(dataDirectory) {
         detail: "Для новой привязки потребуется новый ключ и актуальный снимок СТО. Старая локальная копия будет заменена.",
       });
       if (answer.response !== 1 || !reactivationReady || syncing || resetting || closed()) return;
+      const intent = reactivationReady;
       resetting = true;
       clearTimeout(pollTimer);
+      // Claim retirement before stopping or deleting anything. If detach won,
+      // resume polling so the normal detach journal can handle it instead.
+      try {
+        await authorizeReactivation(intent);
+      } catch (error) {
+        resetting = false;
+        reactivationReady = undefined;
+        mode = "error";
+        problem = "Повторная настройка не разрешена. Локальная база сохранена. " + error.message;
+        menu();
+        if (!closed()) pollTimer = setTimeout(poll, 5000);
+        return;
+      }
+      if (closed()) return;
       clearTimeout(connectionTimer);
       try {
         await instance.stop();
@@ -253,7 +268,7 @@ function run(dataDirectory) {
     void checkConnection();
     const poll = async () => {
       if (stopping || resetting || window.isDestroyed()) return;
-      reactivationReady = false;
+      reactivationReady = undefined;
       const progress = setTimeout(() => {
         syncing = true;
         renderStatus();
@@ -283,7 +298,7 @@ function run(dataDirectory) {
           return;
         }
       }
-      reactivationReady = result.mode === "disabled" && result.reactivationReady === true;
+      reactivationReady = result.mode === "disabled" ? result.reactivationReady : undefined;
       const previous = mode;
       mode = result.mode;
       problem = result.error;

@@ -5,7 +5,7 @@ import { OFFLINE_CONFLICT_MESSAGE, UserError } from "../errors";
 import { applyReplica, reconcileReplica, syncSnapshotSchema } from "./desktop-merge";
 import { readReplica, replicaRequestSchema, desktopFormat, replicaFormat } from "./offline-replica";
 import { pendingReview } from "./sync-review";
-import { lockReserve } from "./offline-reserve";
+import { lockReserve, retireDisabledPairing } from "./offline-reserve";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const proofSchema = digest;
@@ -16,6 +16,8 @@ const operations = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pulse"), format, digest, initialized: z.boolean() }),
   z.object({ kind: z.literal("probe") }),
   z.object({ kind: z.literal("shutdown-ack"), shutdownId: uuid, format, digest }),
+  z.object({ kind: z.literal("reactivate-status"), shutdownId: uuid }),
+  z.object({ kind: z.literal("reactivate-ready"), shutdownId: uuid }),
   z.object({ kind: z.literal("detach-ready"), shutdownId: uuid }),
   z.object({ kind: z.literal("detach-finish"), shutdownId: uuid }),
   z.object({ kind: z.literal("finish"), format, id: uuid, digest }),
@@ -60,6 +62,14 @@ export async function authorizeSyncEnvelope(envelope: Envelope) {
     select: { pairedAt: true, publicKey: true, reserve: { select: { master: { select: { role: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
   });
   if (workstation?.pairedAt && workstation.publicKey === envelope.publicKey && workstation.reserve.master.role === "OWNER" && !workstation.reserve.master.platformBlockedAt && !workstation.reserve.company.platformBlockedAt) return 200;
+  // A retired key can access only its exact reactivation status/authorization,
+  // never snapshots, writes, lease renewal, or a different device/shutdown.
+  const retired = await prisma.offlineRetiredKey.findUnique({
+    where: { companyId_publicKey: { companyId: envelope.companyId, publicKey: envelope.publicKey } },
+  });
+  if (retired?.deviceId === envelope.deviceId && retired.shutdownId &&
+      ["reactivate-status", "reactivate-ready"].some(kind =>
+        hashSyncPayload(JSON.stringify({ kind, shutdownId: retired.shutdownId })) === envelope.payloadHash)) return 200;
   // Only allow the exact small receipt retry through the envelope gate.
   const receipts = await prisma.offlineDetachReceipt.findMany({
     where: { companyId: envelope.companyId, deviceId: envelope.deviceId, publicKey: envelope.publicKey },
@@ -85,6 +95,17 @@ export async function requestDesktopSync(request: Request) {
   return prisma.$transaction(async tx => {
     await lockReserve(tx, companyId);
     if (Math.abs(Date.now() - request.at) > freshness) return { status: 401 } as const;
+    if (input.kind === "reactivate-status" || input.kind === "reactivate-ready") {
+      const retired = await tx.offlineRetiredKey.findUnique({
+        where: { companyId_publicKey: { companyId, publicKey: request.publicKey } },
+      });
+      if (retired) {
+        if (retired.deviceId !== deviceId || retired.shutdownId !== input.shutdownId) return { status: 403 } as const;
+        return input.kind === "reactivate-ready"
+          ? { status: 200, body: { mode: "reactivation-authorized", shutdownId: input.shutdownId } } as const
+          : { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId, detachRequested: false } } as const;
+      }
+    }
     if (input.kind === "detach-finish") {
       const receipt = await tx.offlineDetachReceipt.findUnique({ where: { shutdownId: input.shutdownId } });
       if (receipt) {
@@ -103,6 +124,22 @@ export async function requestDesktopSync(request: Request) {
     const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
     if (state && (state.deviceId !== deviceId || state.publicKey !== request.publicKey)) {
       return { status: 403 } as const;
+    }
+
+    // Resolve the reactivation/detach race under the same tenant lock as code issuance.
+    if (input.kind === "reactivate-status" || input.kind === "reactivate-ready") {
+      if (!state?.shutdownId || input.shutdownId !== state.shutdownId || state.localMode !== null) return { status: 409 } as const;
+      if (state.leaseUntil !== null || workstation.reserve.phase !== "ONLINE") {
+        return input.kind === "reactivate-status"
+          ? { status: 200, body: { mode: "shutdown-pending", shutdownId: input.shutdownId } } as const
+          : { status: 409 } as const;
+      }
+      if (input.kind === "reactivate-status") {
+        return { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId, detachRequested: !!state.detachRequestedAt } } as const;
+      }
+      if (state.detachRequestedAt) return { status: 409 } as const;
+      await retireDisabledPairing(tx, { companyId, deviceId, publicKey: request.publicKey, shutdownId: input.shutdownId });
+      return { status: 200, body: { mode: "reactivation-authorized", shutdownId: input.shutdownId } } as const;
     }
 
     // A completed shutdown retains the pairing but cannot renew a lease.

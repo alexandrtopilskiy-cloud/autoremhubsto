@@ -69,7 +69,8 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
-let active: Promise<{ mode: string; error?: string; reactivationReady?: boolean; detach?: { companyId: string; deviceId: string; shutdownId: string } }>  | undefined;
+type ShutdownIdentity = { companyId: string; deviceId: string; shutdownId: string };
+let active: Promise<{ mode: string; error?: string; reactivationReady?: ShutdownIdentity; detach?: ShutdownIdentity }> | undefined;
 let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
   active ??= tick().finally(() => { active = undefined; });
@@ -105,8 +106,14 @@ async function tick() {
 
   try {
     if (state.localMode === "DISABLED") {
+      if (!state.shutdownId) throw new UserError("Отсутствует идентификатор отключения.");
+      const status = await cloudRequest(companyId, state.deviceId, { kind: "reactivate-status", shutdownId: state.shutdownId });
+      const pending = z.object({ mode: z.literal("shutdown-pending"), shutdownId: z.string().uuid() }).safeParse(status);
+      if (pending.success && pending.data.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
       const snapshot = await read();
-      const reply = await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest });
+      const reply = pending.success
+        ? await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest })
+        : status;
       const refresh = z.object({ mode: z.literal("shutdown-refresh"), shutdownId: z.string().uuid(), snapshot: syncSnapshotSchema }).safeParse(reply);
       if (refresh.success) {
         if (refresh.data.shutdownId !== state.shutdownId || refresh.data.snapshot.companyId !== companyId || refresh.data.snapshot.format !== format) {
@@ -139,7 +146,7 @@ async function tick() {
         if (authorization.shutdownId !== result.shutdownId) throw new UserError("Не совпадает идентификатор отвязки.");
         return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
       }
-      return { mode: "disabled", reactivationReady: true };
+      return { mode: "disabled", reactivationReady: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
     }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
       const since = outage.since;

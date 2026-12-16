@@ -41,7 +41,7 @@ export default async function OfflineDevicePage() {
           {pendingShutdown || sync?.detachRequestedAt ? (
             <p className="font-semibold text-amber-900">Ожидается завершение отключения или отвязки. Оставьте ПК включённым и подключённым к интернету.</p>
           ) : disabled ? (
-            <p className="font-semibold text-amber-900">Автоматический резерв отключён. Для повторной активации потребуется новая привязка.</p>
+            <p className="font-semibold text-amber-900">Автоматический резерв отключён. Для повторной активации получите новый код и подтвердите «Настроить резерв заново» в программе Windows. Код можно получить до или после подготовки ПК.</p>
           ) : s.cloudReadOnly ? (
             <p className="font-semibold text-amber-900">{reserve.phase === "SYNCING" ? "Идёт сверка баз." : "На сайте доступен только просмотр."} Оставьте программу открытой до завершения синхронизации.</p>
           ) : active ? (

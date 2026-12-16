@@ -34,10 +34,10 @@ async function recordDetach(directory, intent) {
   finally { await file.close(); }
   await rename(temp, journal(directory));
 }
-async function confirmDetach(intent) {
+async function signedShutdownOperation(intent, kind, expectedMode) {
   const { companyId, deviceId, shutdownId } = validate(intent);
   const key = createPrivateKey(await readFile(path.join(homedir(), ".autoremhubsto", "workstation-key.pem")));
-  const payload = JSON.stringify({ kind: "detach-finish", shutdownId });
+  const payload = JSON.stringify({ kind, shutdownId });
   const payloadHash = createHash("sha256").update(payload).digest("hex");
   const at = Date.now();
   const message = JSON.stringify(["autoremhubsto/desktop-sync/v1", companyId, deviceId, at, payloadHash]);
@@ -48,12 +48,14 @@ async function confirmDetach(intent) {
       "x-sto-proof": sign(null, Buffer.from(message), key).toString("base64url"), "x-sto-payload-hash": payloadHash },
     body: payload,
   });
-  if (!response.ok) throw new Error("Сервер не подтвердил отвязку.");
+  if (!response.ok) throw new Error("Сервер не разрешил операцию (" + response.status + ").");
   const reply = await response.json();
-  if (reply.mode !== "detached" || reply.shutdownId !== shutdownId) throw new Error("Некорректное подтверждение отвязки.");
+  if (reply.mode !== expectedMode || reply.shutdownId !== shutdownId) throw new Error("Некорректное подтверждение операции.");
 }
+const confirmDetach = intent => signedShutdownOperation(intent, "detach-finish", "detached");
+const authorizeReactivation = intent => signedShutdownOperation(intent, "reactivate-ready", "reactivation-authorized");
 async function clearJournal(directory) {
   await rename(journal(directory), completed(directory));
   await finishKeyCleanup(directory);
 }
-module.exports = { pendingDetach, recordDetach, confirmDetach, clearJournal, finishKeyCleanup };
+module.exports = { pendingDetach, recordDetach, confirmDetach, authorizeReactivation, clearJournal, finishKeyCleanup };

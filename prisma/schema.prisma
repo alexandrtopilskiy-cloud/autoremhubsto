@@ -1554,6 +1554,9 @@ model OfflineRetiredKey {
   companyId String
   publicKey String
   retiredAt DateTime @default(now())
+  // Identity of the acknowledged shutdown; null only for older retirement rows.
+  deviceId String?
+  shutdownId String? @db.Uuid
 
   @@id([companyId, publicKey])
 }

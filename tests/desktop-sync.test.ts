@@ -354,6 +354,16 @@ it("повторная привязка требует нового ключа �
   const publicKey = fresh.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
   expect(await pairWorkstation({ code, name: "PC", publicKey, signature: sign(null, Buffer.from(message), fresh.privateKey).toString("base64url") })).toBe(true);
   expect(await sync.call({ kind: "probe" })).toMatchObject({ status: 403 });
+  const status = { kind: "reactivate-status", shutdownId };
+  const ready = { kind: "reactivate-ready", shutdownId };
+  expect(await sync.transport(status)).toMatchObject({ status: 200 });
+  expect(await sync.call(status)).toMatchObject({ status: 200, body: { mode: "disabled", shutdownId } });
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "reactivation-authorized", shutdownId } });
+  expect((await sync.transport(ready)).status).toBe(200);
+  expect((await sync.transport({ ...ready, shutdownId: randomUUID() })).status).toBe(403);
+  expect(await sync.call(ready, randomUUID())).toMatchObject({ status: 403 });
+  expect(await sync.call({ kind: "detach-finish", shutdownId })).toMatchObject({ status: 403 });
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: sync.companyId } })).toMatchObject({ publicKey });
   expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
 });
 
@@ -363,4 +373,70 @@ it("запрос полной отвязки исключает выдачу н�
   const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id, true);
   expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
   await expect(issueWorkstationCode(sync.companyId, f.user.id)).rejects.toThrow();
+  expect(await sync.call({ kind: "reactivate-ready", shutdownId })).toMatchObject({ status: 409 });
+  expect(await sync.call({ kind: "reactivate-status", shutdownId })).toMatchObject({ status: 200, body: { mode: "disabled", detachRequested: true } });
+  expect(await sync.call({ kind: "detach-ready", shutdownId })).toMatchObject({ status: 200, body: { mode: "detach-authorized" } });
+});
+
+it("повторная настройка атомарно отзывает ключ только после подтверждения отключения", async () => {
+  const f = await fixture("reactivation-ready");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id);
+  const status = { kind: "reactivate-status", shutdownId };
+  const ready = { kind: "reactivate-ready", shutdownId };
+  expect(await sync.call(status)).toMatchObject({ status: 200, body: { mode: "shutdown-pending", shutdownId } });
+  expect(await sync.call(ready)).toMatchObject({ status: 409 });
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  expect(await sync.call({ ...ready, shutdownId: randomUUID() })).toMatchObject({ status: 409 });
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "reactivation-authorized", shutdownId } });
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "reactivation-authorized", shutdownId } });
+  expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
+  await expect(requestDesktopShutdown(sync.companyId, f.user.id, true)).rejects.toThrow();
+  const { code } = await issueWorkstationCode(sync.companyId, f.user.id);
+  expect(await pairWorkstation({ code, name: "PC", publicKey: sync.publicKey, signature: sync.signature(`autoremhubsto/workstation-pair/v1\n${code}\nPC`) })).toBe(false);
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "reactivation-authorized", shutdownId } });
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: sync.companyId } })).toMatchObject({ pairedAt: null, publicKey: null });
+});
+
+it("при параллельной отвязке и повторной настройке выигрывает ровно одна операция", async () => {
+  const f = await fixture("reactivation-race");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id);
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  const [reset, detach] = await Promise.allSettled([
+    sync.call({ kind: "reactivate-ready", shutdownId }),
+    requestDesktopShutdown(sync.companyId, f.user.id, true),
+  ]);
+  if (reset.status !== "fulfilled") throw reset.reason;
+  if (detach.status === "fulfilled") {
+    expect(reset.value).toMatchObject({ status: 409 });
+    expect(await sync.call({ kind: "reactivate-status", shutdownId })).toMatchObject({ status: 200, body: { mode: "disabled", detachRequested: true } });
+    expect(await sync.call({ kind: "detach-ready", shutdownId })).toMatchObject({ status: 200, body: { mode: "detach-authorized" } });
+    expect(await sync.call({ kind: "detach-finish", shutdownId })).toMatchObject({ status: 200, body: { mode: "detached" } });
+    expect(await sync.call({ kind: "reactivate-ready", shutdownId })).toMatchObject({ status: 403 });
+  } else {
+    expect(reset.value).toMatchObject({ status: 200, body: { mode: "reactivation-authorized" } });
+    expect(await sync.call({ kind: "reactivate-ready", shutdownId })).toMatchObject({ status: 200 });
+    expect(await sync.call({ kind: "detach-finish", shutdownId })).toMatchObject({ status: 403 });
+  }
+});
+
+it("параллельная выдача кода и подготовка старого ПК не отменяют новый код", async () => {
+  const f = await fixture("reactivation-code-race");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id);
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  const ready = { kind: "reactivate-ready", shutdownId };
+  const [reset, { code }] = await Promise.all([
+    sync.call(ready),
+    issueWorkstationCode(sync.companyId, f.user.id),
+  ]);
+  expect(reset).toMatchObject({ status: 200, body: { mode: "reactivation-authorized" } });
+  const fresh = generateKeyPairSync("ed25519");
+  const publicKey = fresh.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  const signature = sign(null, Buffer.from(`autoremhubsto/workstation-pair/v1\n${code}\nPC`), fresh.privateKey).toString("base64url");
+  expect(await pairWorkstation({ code, name: "PC", publicKey, signature })).toBe(true);
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "reactivation-authorized" } });
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: sync.companyId } })).toMatchObject({ publicKey });
 });

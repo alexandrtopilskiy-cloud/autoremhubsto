@@ -51,6 +51,15 @@ export async function setOfflineMaster(companyId: string, actorUserId: string, m
   });
 }
 
+// Caller must hold lockReserve and verify ONLINE, acknowledged shutdown and no detach intent.
+export async function retireDisabledPairing(tx: Prisma.TransactionClient, identity: {
+  companyId: string; publicKey: string; deviceId: string; shutdownId: string;
+}) {
+  await tx.offlineRetiredKey.create({ data: identity });
+  await tx.offlineDesktopSync.delete({ where: { companyId: identity.companyId } });
+  await tx.offlineWorkstation.delete({ where: { companyId: identity.companyId } });
+}
+
 export function issueWorkstationCode(companyId: string, actorUserId: string) {
   return prisma.$transaction(async (tx) => {
     await lockReserve(tx, companyId);
@@ -66,9 +75,9 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
       if (!state?.shutdownId || state.leaseUntil !== null || state.localMode !== null || state.detachRequestedAt) {
         throw new UserError("Сначала завершите отключение автоматического резерва или отвязку ПК");
       }
-      if (reserve.workstation.publicKey) await tx.offlineRetiredKey.createMany({ data: [{ companyId, publicKey: reserve.workstation.publicKey }], skipDuplicates: true });
-      await tx.offlineDesktopSync.delete({ where: { companyId } });
-      await tx.offlineWorkstation.delete({ where: { companyId } });
+      const publicKey = reserve.workstation.publicKey;
+      if (!publicKey || state.publicKey !== publicKey) throw new UserError("Не совпадают данные отключённого ПК.");
+      await retireDisabledPairing(tx, { companyId, publicKey, deviceId: state.deviceId, shutdownId: state.shutdownId });
     }
 
     const code = randomBytes(24).toString("base64url");
