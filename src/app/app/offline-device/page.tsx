@@ -3,11 +3,14 @@ import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { publishedInstallerVersion } from "@/lib/windows-installer";
+import { ActionForm, Submit } from "@/components/form";
+import { isLocalRuntime } from "@/lib/local-runtime";
+import { shutdownDesktopAction } from "../settings/offline/actions";
 import { PairForm } from "./pair-form";
 
 export default async function OfflineDevicePage() {
   const s = await requireSession();
-  if (!s.isOfflineMaster) notFound();
+  if (!s.isOfflineMaster || isLocalRuntime()) notFound();
 
   const reserve = await prisma.offlineReserve.findFirst({
     where: { companyId: s.companyId, master: { userId: s.userId } },
@@ -50,6 +53,13 @@ export default async function OfflineDevicePage() {
           {active && <p>Держите программу открытой. Через 45 секунд после последнего запроса синхронизации запись на сайте приостанавливается. На ПК дождитесь «Офлайн · Запись на этом ПК».</p>}
         </div>
       </Card>
+      {workstation?.pairedAt && sync?.shutdownId && !sync.detachRequestedAt || workstation?.pairedAt && active && !sync?.shutdownId ? (
+        <Card title="Управление резервом">
+          <p className="mb-3 text-sm">Полная отвязка удалит локальную копию после синхронизации. Оставьте ПК подключённым к интернету.</p>
+          {active && !pendingShutdown && <ActionForm action={shutdownDesktopAction}><input type="hidden" name="operation" value="disable" /><Submit>Отключить автоматический резерв</Submit></ActionForm>}
+          <ActionForm action={shutdownDesktopAction}><input type="hidden" name="operation" value="detach" /><Submit variant="danger">Запросить полную отвязку ПК</Submit></ActionForm>
+        </Card>
+      ) : null}
       <Card title={workstation?.pairedAt ? "ПК привязан" : "Привязка рабочего компьютера"}>
         {workstation?.pairedAt ? (
           <>
