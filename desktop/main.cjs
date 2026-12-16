@@ -133,7 +133,7 @@ function run(dataDirectory) {
       const fallback = () => {
         if (attempt !== navigation || closed()) return;
         disconnected = true;
-        void openLocal(false);
+        if (mode !== "disabled") void openLocal(false);
       };
       // A stalled web navigation must never stop the write-lease heartbeat.
       const timeout = setTimeout(() => startup.then(fallback, () => {}), 12_000);
@@ -221,7 +221,7 @@ function run(dataDirectory) {
       webAvailable = ok;
       const wasDisconnected = disconnected;
       disconnected = !ok && (state.disconnected || wasDisconnected);
-      if (disconnected && !atLocal() && !opening) void openLocal(false);
+      if (disconnected && mode !== "disabled" && !atLocal() && !opening) void openLocal(false);
       if (wasDisconnected && ok && mode === "setup" && atLocal() && !localRequested) void openCloud();
       if (wasDisconnected !== disconnected || wasAvailable !== webAvailable) menu();
       connectionTimer = setTimeout(checkConnection, 5000);
