@@ -3,7 +3,7 @@ const { mkdirSync } = require("node:fs");
 const path = require("node:path");
 const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
-const { startCabinet, removeDetachedCluster } = require("./runtime.cjs");
+const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
 const { pendingDetach, recordDetach, confirmDetach, clearJournal } = require("./detach.cjs");
 const { rm } = require("node:fs/promises");
 const { homedir } = require("node:os");
@@ -192,6 +192,7 @@ function run(dataDirectory) {
       await rm(path.join(homedir(), ".autoremhubsto", "workstation-key.pem"), { force: true });
     };
     startup = (async () => {
+      await secureUserDirectory(dataDirectory);
       const pending = await pendingDetach(dataDirectory);
       if (pending) await completeDetach(pending);
       return startCabinet({ directory, dataDirectory });
