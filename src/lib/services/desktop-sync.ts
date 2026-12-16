@@ -15,6 +15,7 @@ const format = z.literal([replicaFormat, desktopFormat]).default(replicaFormat);
 const operations = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pulse"), format, digest, initialized: z.boolean() }),
   z.object({ kind: z.literal("probe") }),
+  z.object({ kind: z.literal("shutdown-ack"), shutdownId: uuid, format, digest }),
   z.object({ kind: z.literal("finish"), format, id: uuid, digest }),
   z.object({ kind: z.literal("sync"), id: uuid, ordered: z.boolean().optional(), proof: proofSchema.optional(), baseline: syncSnapshotSchema, local: syncSnapshotSchema }),
 ]);
@@ -106,6 +107,17 @@ export async function requestDesktopSync(request: Request) {
     if (input.kind === "pulse" && !state && !input.initialized && input.digest !== cloud.digest) {
       return { status: 409, body: { error: "В прежней локальной базе есть расхождения. Она сохранена. Согласуйте данные перед включением синхронизации." } } as const;
     }
+    if (input.kind === "shutdown-ack") {
+      if (!state?.shutdownId || state.shutdownId !== input.shutdownId ||
+          workstation.reserve.phase !== "ONLINE" || pendingReview(state.checkpoint) ||
+          cloud.digest !== input.digest) {
+        return { status: 409, body: { error: "Отключение не подтверждено. Требуется завершить сверку данных." } } as const;
+      }
+      await tx.offlineDesktopSync.delete({ where: { companyId } });
+      await tx.offlineWorkstation.deleteMany({ where: { companyId } });
+      return { status: 200, body: { mode: "disabled", shutdownId: input.shutdownId } } as const;
+    }
+    const shutdown = state?.shutdownId ? { shutdownId: state.shutdownId } : {};
     const secret = state?.secret ?? randomBytes(32).toString("hex");
     const proof = (digest: string) => signBaseline(secret, companyId, deviceId, digest);
     if (input.kind === "finish") {
@@ -122,7 +134,7 @@ export async function requestDesktopSync(request: Request) {
         });
         await tx.offlineReserve.update({ where: { companyId }, data: { phase: "ONLINE" } });
       }
-      return { status: 200, body: { mode: "online" } } as const;
+      return { status: 200, body: { mode: "online", ...shutdown } } as const;
     }
 
     let snapshot = cloud;
@@ -176,7 +188,7 @@ export async function requestDesktopSync(request: Request) {
           },
         });
       }
-      return { status: 200, body: { mode: "online", ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest), snapshot } } as const;
+      return { status: 200, body: { mode: "online", ...shutdown, ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest), snapshot } } as const;
     }
 
     // The request timestamp caps the deadline even if a snapshot takes time to build.
@@ -186,7 +198,7 @@ export async function requestDesktopSync(request: Request) {
       where: { companyId }, create: { companyId, deviceId, ...data }, update: data,
     });
     return { status: 200, body: {
-      mode: "online", ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest),
+      mode: "online", ...shutdown, ...metadata, digest: snapshot.digest, proof: proof(snapshot.digest),
       ...(input.digest === snapshot.digest ? {} : { snapshot }),
     } } as const;
   }, { timeout: 180_000, maxWait: 15_000 });
