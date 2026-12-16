@@ -1,4 +1,4 @@
-const { readFile, open, unlink } = require("node:fs/promises");
+const { readFile, open, unlink, rename, rm } = require("node:fs/promises");
 const { createPrivateKey, createPublicKey, createHash, sign } = require("node:crypto");
 const { homedir } = require("node:os");
 const path = require("node:path");
@@ -10,6 +10,13 @@ function validate(intent) {
   return { companyId: intent.companyId, deviceId: intent.deviceId, shutdownId: intent.shutdownId };
 }
 const journal = directory => path.join(directory, "detach-pending.json");
+const completed = directory => path.join(directory, "detach-completed.json");
+async function finishKeyCleanup(directory) {
+  try { validate(JSON.parse(await readFile(completed(directory), "utf8"))); }
+  catch (error) { if (error.code === "ENOENT") return; throw error; }
+  await rm(path.join(homedir(), ".autoremhubsto", "workstation-key.pem"), { force: true });
+  await unlink(completed(directory));
+}
 async function pendingDetach(directory) {
   try { return validate(JSON.parse(await readFile(journal(directory), "utf8"))); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
@@ -21,9 +28,11 @@ async function recordDetach(directory, intent) {
     if (JSON.stringify(existing) !== JSON.stringify(value)) throw new Error("Другая операция отвязки уже выполняется.");
     return;
   }
-  const file = await open(journal(directory), "wx", 0o600);
+  const temp = journal(directory) + ".tmp";
+  const file = await open(temp, "w", 0o600);
   try { await file.writeFile(JSON.stringify(value)); await file.sync(); }
   finally { await file.close(); }
+  await rename(temp, journal(directory));
 }
 async function confirmDetach(intent) {
   const { companyId, deviceId, shutdownId } = validate(intent);
@@ -43,5 +52,8 @@ async function confirmDetach(intent) {
   const reply = await response.json();
   if (reply.mode !== "detached" || reply.shutdownId !== shutdownId) throw new Error("Некорректное подтверждение отвязки.");
 }
-async function clearJournal(directory) { await unlink(journal(directory)); }
-module.exports = { pendingDetach, recordDetach, confirmDetach, clearJournal };
+async function clearJournal(directory) {
+  await rename(journal(directory), completed(directory));
+  await finishKeyCleanup(directory);
+}
+module.exports = { pendingDetach, recordDetach, confirmDetach, clearJournal, finishKeyCleanup };
