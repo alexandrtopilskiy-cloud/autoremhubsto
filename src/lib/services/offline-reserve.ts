@@ -10,8 +10,8 @@ export function lockReserve(tx: Prisma.TransactionClient, companyId: string) {
 }
 
 export async function assertDesktopCanChange(tx: Prisma.TransactionClient, companyId: string) {
-  const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true } });
-  if (sync?.leaseUntil) throw new UserError("Привязка используется автоматическим резервом. Смена мастера и отвязка ПК в этом режиме недоступны.");
+  const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true, shutdownId: true } });
+  if (sync?.leaseUntil || sync?.shutdownId) throw new UserError("Привязка используется автоматическим резервом. Смена мастера и отвязка ПК в этом режиме недоступны.");
 }
 
 function pairingHash(code: string) {
@@ -60,7 +60,14 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
     });
     if (reserve?.master.userId !== actorUserId) throw new UserError("Код может получить только мастер офлайн-резерва");
     if (reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
-    if (reserve.workstation?.pairedAt) throw new UserError("Владелец должен сначала отвязать текущий ПК");
+    if (reserve.workstation?.pairedAt) {
+      const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
+      if (!state?.shutdownId || state.leaseUntil !== null || state.localMode !== null || state.detachRequestedAt) {
+        throw new UserError("Сначала завершите отключение автоматического резерва или отвязку ПК");
+      }
+      await tx.offlineDesktopSync.delete({ where: { companyId } });
+      await tx.offlineWorkstation.delete({ where: { companyId } });
+    }
 
     const code = randomBytes(24).toString("base64url");
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
