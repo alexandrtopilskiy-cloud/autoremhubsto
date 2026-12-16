@@ -54,4 +54,15 @@ describe("ARH schedule configuration", () => {
     await expect(setArhWorkMapping({remoteWorkTypeId:"123",workGroupId:a.group.id})).rejects.toThrow();
     expect(await prisma.arhWorkMapping.count({where:{companyId:a.company.id}})).toBe(0);
   });
+  it("blocks configuration changes after desktop lease expires", async () => {
+    const a=await fixture("schedule-lease"); session(a.company.id);
+    await prisma.offlineDesktopSync.create({data:{companyId:a.company.id,deviceId:"test-device",leaseUntil:new Date(Date.now()-60000)}});
+    await expect(setWorkplaceCapabilities({workplaceId:a.post.id,workGroupIds:[a.group.id]})).rejects.toThrow("автономном режиме");
+    await expect(setArhWorkMapping({remoteWorkTypeId:"123",workGroupId:a.group.id})).rejects.toThrow("автономном режиме");
+    expect(await prisma.workplaceCapability.count({where:{companyId:a.company.id}})).toBe(0);
+    expect(await prisma.arhWorkMapping.count({where:{companyId:a.company.id}})).toBe(0);
+    await prisma.offlineDesktopSync.update({where:{companyId:a.company.id},data:{leaseUntil:new Date(Date.now()+60000)}});
+    await setWorkplaceCapabilities({workplaceId:a.post.id,workGroupIds:[a.group.id]});
+    expect(await prisma.workplaceCapability.count({where:{companyId:a.company.id}})).toBe(1);
+  });
 });
