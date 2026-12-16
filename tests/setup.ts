@@ -9,5 +9,5 @@ process.env.ENCRYPTION_SECRET ||= 'test-only-encryption-secret-not-for-productio
 beforeEach(async () => {
   const { prisma } = await import("@/lib/db");
   // Удаление компаний каскадом чистит все рабочие данные.
-  await prisma.$transaction([prisma.arhPairingCancellation.deleteMany(), prisma.arhRevocationOutbox.deleteMany(), prisma.arhConnection.deleteMany(), prisma.company.deleteMany(), prisma.user.deleteMany()]);
+  await prisma.$transaction([prisma.arhPairingCancellation.deleteMany(), prisma.arhRevocationOutbox.deleteMany(), prisma.arhConnection.deleteMany(), prisma.offlineDesktopSync.deleteMany(), prisma.offlineWorkstation.deleteMany(), prisma.offlineReserve.deleteMany(), prisma.offlineDetachReceipt.deleteMany(), prisma.offlineRetiredKey.deleteMany(), prisma.company.deleteMany(), prisma.user.deleteMany()]);
 });
