@@ -11,7 +11,7 @@ import { hashSyncPayload, requestDesktopSync, syncMessage } from "@/lib/services
 import { createHolding } from "@/lib/services/holding";
 import { checkUpgrade } from "@/lib/services/local-desktop-sync";
 import { desktopFormat, readReplica, replicaDigest } from "@/lib/services/offline-replica";
-import { issueWorkstationCode, pairWorkstation, setOfflineMaster } from "@/lib/services/offline-reserve";
+import { issueWorkstationCode, pairWorkstation, requestDesktopShutdown, setOfflineMaster } from "@/lib/services/offline-reserve";
 import { hasOnlineConflict, masterReview, submitReview } from "@/lib/services/sync-review";
 import { createReceipt } from "@/lib/services/stock";
 import { createOrder } from "@/lib/services/orders";
@@ -309,4 +309,34 @@ it("переносит зависимые коды вместе с клиент�
   expect(saved.vehicles[0].code).toBe("000003" + vehicle.code!.slice(6));
   expect(saved.contacts[0].code).toBe("00000301");
   expect(await sync.call({ kind: "finish", id, digest: result.body.digest })).toMatchObject({ status: 200 });
+});
+
+it("подтверждает отключение и не позволяет старому heartbeat восстановить аренду", async () => {
+  const f = await fixture("shutdown-protocol");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id);
+  const ack = { kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest };
+  expect(await sync.call({ ...ack, shutdownId: randomUUID() })).toMatchObject({ status: 409 });
+  expect(await sync.call(ack)).toMatchObject({ status: 200, body: { mode: "disabled", shutdownId } });
+  expect(await sync.call(ack)).toMatchObject({ status: 200, body: { mode: "disabled", shutdownId } });
+  expect(await sync.call({ kind: "pulse", digest: sync.baseline.digest, initialized: true })).toMatchObject({ status: 200, body: { mode: "disabled", shutdownId } });
+  expect(await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: sync.companyId } })).toMatchObject({ leaseUntil: null, shutdownId });
+  await expect(createOrder(sync.companyId, { clientId: f.client.id })).resolves.toBeDefined();
+});
+
+it("полная отвязка требует подтверждения отключения и допускает повтор подтверждения удаления", async () => {
+  const f = await fixture("detach-protocol");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id, true);
+  const ready = { kind: "detach-ready", shutdownId };
+  const finish = { kind: "detach-finish", shutdownId };
+  expect(await sync.call(ready)).toMatchObject({ status: 409 });
+  expect(await sync.call(finish)).toMatchObject({ status: 409 });
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  expect(await sync.call(ready)).toMatchObject({ status: 200, body: { mode: "detach-authorized", shutdownId } });
+  expect(await sync.call(finish)).toMatchObject({ status: 200, body: { mode: "detached", shutdownId } });
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
+  expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
+  expect((await sync.transport(finish)).status).toBe(200);
+  expect((await sync.transport({ kind: "probe" })).status).toBe(403);
 });
