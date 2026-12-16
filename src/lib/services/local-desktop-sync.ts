@@ -99,7 +99,7 @@ async function tick() {
   const finish = async (id: string, digest: string) => {
     await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format });
     await prisma.offlineDesktopSync.update({
-      where: { companyId }, data: { localMode: "READY", lastSyncId: null, lastSyncDigest: null },
+      where: { companyId }, data: { localMode: state.shutdownId ? "DISABLED" : "READY", lastSyncId: null, lastSyncDigest: null },
     });
   };
 
@@ -221,14 +221,18 @@ async function tick() {
       await tx.offlineDesktopSync.update({
         where: { companyId },
         data: {
-          localMode: sentId ? "SENDING" : "READY",
+          localMode: sentId ? "SENDING" : result.shutdownId ? "DISABLED" : "READY",
+          shutdownId: result.shutdownId ?? null,
           lastSyncId: sentId ?? null,
           lastSyncDigest: sentId ? result.digest : null,
           checkpoint: { snapshot, proof: result.proof, branchPrefix: result.branchPrefix ?? null },
         },
       });
     }, options);
-    if (sentId) await finish(sentId, result.digest);
+    if (sentId) {
+      state = await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId } });
+      await finish(sentId, result.digest);
+    }
     if (result.shutdownId) {
       await prisma.$transaction(async tx => {
         await lockReserve(tx, companyId);
