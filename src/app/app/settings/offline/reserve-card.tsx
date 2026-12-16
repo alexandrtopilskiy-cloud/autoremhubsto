@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ActionForm, Submit } from "@/components/form";
 import { Card, Field, Select } from "@/components/ui";
 import type { OfflineReservePhase } from "@prisma/client";
-import { revokeWorkstationAction, setOfflineMasterAction } from "./actions";
+import { shutdownDesktopAction, revokeWorkstationAction, setOfflineMasterAction } from "./actions";
 
 const labels: Record<OfflineReservePhase, string> = {
   ONLINE: "Обычный режим",
@@ -51,6 +51,19 @@ export function OfflineReserveCard({
           <p>{workstation?.pairedAt ? `Привязан ПК «${workstation.name}»` : pending ? "Ожидается привязка ПК" : "Резервный ПК не привязан"}</p>
           {isOfflineMaster && (
             <Link className="inline-block text-blue-600 hover:underline" href="/app/offline-device">Открыть настройки резервного ПК</Link>
+          )}
+          {workstation?.pairedAt && (
+            <>
+              <p className="text-slate-600">Отключение завершится после связи с ПК и синхронизации. Полная отвязка дополнительно удаляет локальную копию.</p>
+              <ActionForm action={shutdownDesktopAction}>
+                <input type="hidden" name="operation" value="disable" />
+                <Submit>Отключить автоматический резерв</Submit>
+              </ActionForm>
+              <ActionForm action={shutdownDesktopAction}>
+                <input type="hidden" name="operation" value="detach" />
+                <Submit variant="danger">Запросить полную отвязку ПК</Submit>
+              </ActionForm>
+            </>
           )}
           {reserve.phase === "ONLINE" && (workstation?.pairedAt || pending) && (
             <>
