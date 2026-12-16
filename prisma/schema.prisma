@@ -525,6 +525,10 @@ model WorkGroup {
   createdAt DateTime @default(now())
   works     Work[]
 
+  workplaceCapabilities WorkplaceCapability[]
+  arhMappings ArhWorkMapping[]
+
+  @@unique([companyId, id])
   @@unique([companyId, name])
 }
 
@@ -843,6 +847,9 @@ model Workplace {
   createdAt    DateTime      @default(now())
   appointments Appointment[]
 
+  capabilities WorkplaceCapability[]
+
+  @@unique([companyId, id])
   @@index([companyId])
 }
 
@@ -1506,4 +1513,26 @@ model ArhPairingCancellation {
   connectionId         String   @id @db.Uuid
   remoteOrganizationId String
   createdAt            DateTime @default(now())
+}
+
+ // Cloud scheduling configuration; offline compatibility must be verified before activation.
+model WorkplaceCapability {
+  companyId String
+  workplaceId String
+  workGroupId String
+  workplace Workplace @relation(fields: [companyId, workplaceId], references: [companyId, id], onDelete: Cascade)
+  workGroup WorkGroup @relation(fields: [companyId, workGroupId], references: [companyId, id], onDelete: Cascade)
+
+  @@id([companyId, workplaceId, workGroupId])
+  @@index([companyId, workGroupId])
+}
+
+model ArhWorkMapping {
+  companyId String
+  remoteWorkTypeId String
+  workGroupId String
+  workGroup WorkGroup @relation(fields: [companyId, workGroupId], references: [companyId, id], onDelete: Cascade)
+
+  @@id([companyId, remoteWorkTypeId])
+  @@index([companyId, workGroupId])
 }
