@@ -125,7 +125,9 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
           { env, windowsHide: true, timeout: 30_000 });
       } catch (error) {
         log.write(String(error) + "\n");
+        throw error;
       }
+      dbStarted = false;
     }
     log.end();
   })();
