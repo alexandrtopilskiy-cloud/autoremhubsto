@@ -79,6 +79,13 @@ export async function requestDesktopSync(request: Request) {
   return prisma.$transaction(async tx => {
     await lockReserve(tx, companyId);
     if (Math.abs(Date.now() - request.at) > freshness) return { status: 401 } as const;
+    if (input.kind === "detach-finish") {
+      const receipt = await tx.offlineDetachReceipt.findUnique({ where: { shutdownId: input.shutdownId } });
+      if (receipt) {
+        if (receipt.companyId !== companyId || receipt.deviceId !== deviceId || receipt.publicKey !== request.publicKey) return { status: 403 } as const;
+        return { status: 200, body: { mode: "detached", shutdownId: input.shutdownId } } as const;
+      }
+    }
     const workstation = await tx.offlineWorkstation.findUnique({
       where: { companyId },
       select: { pairedAt: true, publicKey: true,
@@ -98,6 +105,7 @@ export async function requestDesktopSync(request: Request) {
         if (!state.detachRequestedAt || input.shutdownId !== state.shutdownId ||
             workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;
         if (input.kind === "detach-finish") {
+          await tx.offlineDetachReceipt.create({ data: { shutdownId: input.shutdownId, companyId, deviceId, publicKey: request.publicKey } });
           await tx.offlineDesktopSync.delete({ where: { companyId } });
           await tx.offlineWorkstation.deleteMany({ where: { companyId } });
           return { status: 200, body: { mode: "detached", shutdownId: input.shutdownId } } as const;
