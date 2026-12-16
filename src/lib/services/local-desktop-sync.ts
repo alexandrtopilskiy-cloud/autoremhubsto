@@ -18,6 +18,7 @@ const options = { maxWait: 15_000, timeout: 180_000 };
 const checkpointSchema = z.object({ snapshot: syncSnapshotSchema, proof: z.string().optional() });
 const onlineReply = z.object({
   branchPrefix: z.string().regex(/^[A-Z0-9]{2,8}$/).nullable().optional(),
+  shutdownId: z.string().uuid().optional(),
   mode: z.literal("online"), digest: z.string(), proof: z.string(), snapshot: syncSnapshotSchema.optional(),
 });
 
@@ -103,6 +104,13 @@ async function tick() {
   };
 
   try {
+    if (state.localMode === "DISABLED") {
+      const snapshot = await read();
+      const reply = await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest });
+      const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid() }).parse(reply);
+      if (result.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+      return { mode: "disabled" };
+    }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
       const since = outage.since;
       // A probe never extends the server lease. Retry even during the safety pause,
@@ -197,6 +205,13 @@ async function tick() {
       });
     }, options);
     if (sentId) await finish(sentId, result.digest);
+    if (result.shutdownId) {
+      await prisma.$transaction(async tx => {
+        await lockReserve(tx, companyId);
+        await tx.offlineDesktopSync.update({ where: { companyId }, data: { localMode: "DISABLED", shutdownId: result.shutdownId } });
+      }, options);
+      return { mode: "waiting", error: "Подтверждаем отключение автоматического резерва." };
+    }
     if ((result.snapshot?.format ?? format) !== desktopFormat) return { mode: "waiting", error: "Обновляем формат локальной копии. Оставьте интернет включённым." };
     outage = undefined;
     return { mode: "online" };
@@ -206,6 +221,7 @@ async function tick() {
       if (error instanceof SyncConflict) return { mode: "conflict", error: error.message };
       return { mode: "error", error: error instanceof UserError ? error.message : "Сверка не завершена. Локальные данные сохранены." };
     }
+    if (state.localMode === "DISABLED") return { mode: "waiting", error: error.message };
     if (sending) return { mode: "waiting", error: error.message + " Передача не завершена. Изменения сохранены на ПК." };
     if (state.localMode === "EDIT") return { mode: "offline", error: error.message };
     if (format !== desktopFormat) return { mode: "error", error: "После обновления подключите ПК к интернету для сверки локальной базы." };
