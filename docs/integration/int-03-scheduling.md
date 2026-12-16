@@ -29,3 +29,6 @@ Use durable ARH intent/outbox and reconciliation for ambiguous responses; no dis
 4. Atomic reservations, local writer guards, offline compatibility, concurrency tests.
 5. ARH stage integration, UI, reconciliation and rollout.
 No production feature activation before both sides and offline compatibility are verified.
+
+## Configuration replica compatibility
+WorkplaceCapability and ArhWorkMapping are cloud-only configuration, not part of existing replica formats 1/2. Existing local scheduling does not consume them. Updates to existing parent rows preserve mappings; deleting a parent cascades its configuration, requiring explicit reconfiguration. Configuration writes take lockSchedule and reject non-ONLINE phase or expired desktop lease. Future reservation metadata and manual conflict outcomes require separate compatibility tests before booking activation. No replica protocol changes in this increment.
