@@ -1,6 +1,5 @@
 const { access, readFile, open, rename, unlink, link } = require("node:fs/promises");
 const { createPrivateKey, createPublicKey } = require("node:crypto");
-const { homedir } = require("node:os");
 const path = require("node:path");
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,7 +8,6 @@ const files = {
   detach: "detach-pending.json", completed: "detach-completed.json", reactivate: "reactivate-pending.json",
 };
 const journalPath = (directory, kind) => path.join(directory, files[kind]);
-const defaultKeyFile = () => path.join(homedir(), ".autoremhubsto", "workstation-key.pem");
 const quarantinedKey = (keyFile, shutdownId) => keyFile + ".retired-" + shutdownId;
 
 function validateIntent(intent) {
@@ -65,7 +63,14 @@ async function readKey(file) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-async function assertIntentKey(intent, keyFile = defaultKeyFile()) {
+function assertKeyFile(keyFile) {
+  if (typeof keyFile !== "string" || !path.isAbsolute(keyFile) || path.basename(keyFile) !== "workstation-key.pem") {
+    throw new Error("Не задана папка ключа резервного ПК.");
+  }
+}
+
+async function assertIntentKey(intent, keyFile) {
+  assertKeyFile(keyFile);
   const { publicKey } = validateIntent(intent);
   const key = await readKey(keyFile);
   if (!key || keyIdentity(key) !== publicKey) throw new Error("Ключ ПК не соответствует журналу отключения.");
@@ -74,7 +79,8 @@ async function assertIntentKey(intent, keyFile = defaultKeyFile()) {
 
 // A completed journal may survive key rotation. Never remove a different key.
 // Rename first so an interruption cannot turn a retry into deletion of a new key.
-async function removeRetiredKey(intent, keyFile = defaultKeyFile()) {
+async function removeRetiredKey(intent, keyFile) {
+  assertKeyFile(keyFile);
   const { publicKey, shutdownId } = validateIntent(intent);
   const staged = quarantinedKey(keyFile, shutdownId);
   // Ordinarily one pass is enough. A duplicated retired key in both paths
@@ -109,5 +115,5 @@ async function removeRetiredKey(intent, keyFile = defaultKeyFile()) {
   if (current && keyIdentity(current) === publicKey) throw new Error("Удалённый ключ появился повторно. Очистка не завершена.");
 }
 
-module.exports = { journalPath, defaultKeyFile, quarantinedKey, validateIntent, assertCleanupState,
-  readIntent, writeIntent, keyIdentity, assertIntentKey, removeRetiredKey };
+module.exports = { journalPath, quarantinedKey, validateIntent, assertCleanupState,
+  readIntent, writeIntent, keyIdentity, assertKeyFile, assertIntentKey, removeRetiredKey };

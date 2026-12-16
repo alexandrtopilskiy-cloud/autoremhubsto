@@ -24,7 +24,10 @@ Copy-Item .next, node_modules, prisma, public, package.json, next.config.ts "$st
 # next.config.ts references the version helper at startup through Next's configuration loader.
 New-Item -ItemType Directory -Force "$stage/app/src/lib" | Out-Null
 Copy-Item src/lib/version.ts "$stage/app/src/lib"
-Copy-Item desktop/main.cjs, desktop/runtime.cjs, desktop/navigation.cjs, desktop/detach.cjs, desktop/reactivate.cjs, desktop/shutdown-journal.cjs, desktop/status.html, desktop/status-preload.cjs "$stage/desktop"
+# Keep the shared key helper available to the packaged Next server as well.
+New-Item -ItemType Directory -Force "$stage/app/desktop" | Out-Null
+Copy-Item desktop/workstation-key.cjs, desktop/shutdown-journal.cjs "$stage/app/desktop"
+Copy-Item desktop/main.cjs, desktop/runtime.cjs, desktop/navigation.cjs, desktop/detach.cjs, desktop/reactivate.cjs, desktop/shutdown-journal.cjs, desktop/workstation-key.cjs, desktop/status.html, desktop/status-preload.cjs "$stage/desktop"
 
 $version = node desktop/stage-version.cjs $stage
 Write-Host "STO.AUTOREMHUB Windows and web $version"

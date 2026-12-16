@@ -6,6 +6,8 @@ const net = require("node:net");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
+const { prepareKeyScope } = require("./workstation-key.cjs");
+const { assertCleanupState } = require("./shutdown-journal.cjs");
 
 const exec = promisify(execFile);
 const loopback = "127.0.0.1";
@@ -107,6 +109,8 @@ async function prepareCluster(dataDirectory, postgres, env, log) {
 
 async function startCabinet({ directory, dataDirectory, node = process.execPath, nodeEnv = { ELECTRON_RUN_AS_NODE: "1" } }) {
   await secureUserDirectory(dataDirectory);
+  const keyFile = await prepareKeyScope(dataDirectory);
+  if (await assertCleanupState(dataDirectory)) throw new Error("Сначала завершите операцию отключения ПК.");
   const log = createWriteStream(path.join(dataDirectory, "startup.log"), { flags: "w", mode: 0o600 });
   log.on("error", () => {});
   const bundle = path.join(directory, "app");
@@ -153,6 +157,7 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
       APP_VERSION: require("./package.json").displayVersion,
       STO_LOCAL_RUNTIME: "1",
       STO_LOCAL_HOST: host,
+      STO_LOCAL_KEY_FILE: keyFile,
       STO_LOCAL_ACCESS: accessKey,
     });
     await requireSuccess(

@@ -1,9 +1,10 @@
 const { unlink } = require("node:fs/promises");
 const { removeDetachedCluster } = require("./runtime.cjs");
-const { journalPath, defaultKeyFile, assertCleanupState, readIntent, writeIntent, removeRetiredKey } = require("./shutdown-journal.cjs");
+const { journalPath, assertCleanupState, readIntent, writeIntent, assertKeyFile, removeRetiredKey } = require("./shutdown-journal.cjs");
 
-async function resumeReactivation(dataDirectory, directory, { keyFile = defaultKeyFile(), removeCluster = removeDetachedCluster } = {}) {
+async function resumeReactivation(dataDirectory, directory, { keyFile, removeCluster = removeDetachedCluster } = {}) {
   if (await assertCleanupState(dataDirectory) !== "reactivate") return;
+  assertKeyFile(keyFile);
   const marker = journalPath(dataDirectory, "reactivate");
   const intent = await readIntent(marker);
   if (!intent) throw new Error("Журнал повторной настройки исчез.");
@@ -14,6 +15,7 @@ async function resumeReactivation(dataDirectory, directory, { keyFile = defaultK
 // Called only after signed server authorization. Store its exact identity,
 // not a generic flag that could authorize deleting a different key later.
 async function prepareReactivation(dataDirectory, directory, intent, options) {
+  assertKeyFile(options?.keyFile);
   const active = await assertCleanupState(dataDirectory);
   if (active && active !== "reactivate") throw new Error("Другая операция отключения уже выполняется.");
   await writeIntent(journalPath(dataDirectory, "reactivate"), intent);

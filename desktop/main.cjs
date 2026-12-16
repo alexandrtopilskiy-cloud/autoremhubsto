@@ -6,6 +6,7 @@ const { displayVersion } = require("./package.json");
 const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
 const { prepareReactivation, resumeReactivation } = require("./reactivate.cjs");
 const { assertCleanupState, assertIntentKey } = require("./shutdown-journal.cjs");
+const { keyFileFor, prepareKeyScope, cleanupKeyStaging } = require("./workstation-key.cjs");
 const { pendingDetach, recordDetach, confirmDetach, authorizeReactivation, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
@@ -19,6 +20,7 @@ if (!dataOption || !path.isAbsolute(dataOption)) {
 function run(dataDirectory) {
   const directory = path.dirname(__dirname);
   const profile = path.join(dataDirectory, "profile");
+  const keyFile = keyFileFor(dataDirectory);
   // Electron needs a profile before app.ready. The launcher later restricts the parent to the current account.
   mkdirSync(profile, { recursive: true });
   app.setPath("userData", profile);
@@ -179,7 +181,7 @@ function run(dataDirectory) {
       // Claim retirement before stopping or deleting anything. If detach won,
       // resume polling so the normal detach journal can handle it instead.
       try {
-        await authorizeReactivation(intent);
+        await authorizeReactivation(intent, { keyFile });
       } catch (error) {
         resetting = false;
         reactivationReady = undefined;
@@ -193,7 +195,8 @@ function run(dataDirectory) {
       clearTimeout(connectionTimer);
       try {
         await instance.stop();
-        await prepareReactivation(dataDirectory, directory, intent);
+        await cleanupKeyStaging(dataDirectory);
+        await prepareReactivation(dataDirectory, directory, intent, { keyFile });
         app.relaunch();
         app.quit();
       } catch (error) {
@@ -224,16 +227,18 @@ function run(dataDirectory) {
     });
     // Web login and workshop selection are available even without a paired workstation.
     const completeDetach = async (intent) => {
-      await assertIntentKey(intent);
+      await assertIntentKey(intent, keyFile);
+      await cleanupKeyStaging(dataDirectory);
       await removeDetachedCluster({ directory, dataDirectory });
-      await confirmDetach(intent);
-      await clearJournal(dataDirectory);
+      await confirmDetach(intent, { keyFile });
+      await clearJournal(dataDirectory, keyFile);
     };
     startup = (async () => {
       await secureUserDirectory(dataDirectory);
       await assertCleanupState(dataDirectory);
-      await finishKeyCleanup(dataDirectory);
-      await resumeReactivation(dataDirectory, directory);
+      await prepareKeyScope(dataDirectory);
+      await finishKeyCleanup(dataDirectory, keyFile);
+      await resumeReactivation(dataDirectory, directory, { keyFile });
       const pending = await pendingDetach(dataDirectory);
       if (pending) await completeDetach(pending);
       return startCabinet({ directory, dataDirectory });
@@ -287,7 +292,7 @@ function run(dataDirectory) {
       syncing = false;
       if (result.mode === "detach-authorized") {
         try {
-          await recordDetach(dataDirectory, result.detach);
+          await recordDetach(dataDirectory, result.detach, keyFile);
           clearTimeout(connectionTimer);
           await instance.stop();
           await completeDetach(result.detach);
