@@ -140,9 +140,11 @@ export async function requestDesktopSync(request: Request) {
     }
     if (input.kind === "shutdown-ack") {
       if (!state?.shutdownId || state.shutdownId !== input.shutdownId ||
-          workstation.reserve.phase !== "ONLINE" || pendingReview(state.checkpoint) ||
-          cloud.digest !== input.digest) {
+          workstation.reserve.phase !== "ONLINE" || pendingReview(state.checkpoint)) {
         return { status: 409, body: { error: "Отключение не подтверждено. Требуется завершить сверку данных." } } as const;
+      }
+      if (cloud.digest !== input.digest) {
+        return { status: 200, body: { mode: "shutdown-refresh", shutdownId: input.shutdownId, snapshot: cloud } } as const;
       }
       await tx.offlineDesktopSync.update({
         where: { companyId }, data: { leaseUntil: null },
