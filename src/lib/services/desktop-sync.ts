@@ -59,7 +59,13 @@ export async function authorizeSyncEnvelope(envelope: Envelope) {
     where: { companyId: envelope.companyId },
     select: { pairedAt: true, publicKey: true, reserve: { select: { master: { select: { role: true, platformBlockedAt: true } }, company: { select: { platformBlockedAt: true } } } } },
   });
-  return workstation?.pairedAt && workstation.publicKey === envelope.publicKey && workstation.reserve.master.role === "OWNER" && !workstation.reserve.master.platformBlockedAt && !workstation.reserve.company.platformBlockedAt ? 200 : 403;
+  if (workstation?.pairedAt && workstation.publicKey === envelope.publicKey && workstation.reserve.master.role === "OWNER" && !workstation.reserve.master.platformBlockedAt && !workstation.reserve.company.platformBlockedAt) return 200;
+  // Only allow the exact small receipt retry through the envelope gate.
+  const receipts = await prisma.offlineDetachReceipt.findMany({
+    where: { companyId: envelope.companyId, deviceId: envelope.deviceId, publicKey: envelope.publicKey },
+    select: { shutdownId: true },
+  });
+  return receipts.some(receipt => hashSyncPayload(JSON.stringify({ kind: "detach-finish", shutdownId: receipt.shutdownId })) === envelope.payloadHash) ? 200 : 403;
 }
 
 function signBaseline(secret: string, companyId: string, deviceId: string, digest: string) {
