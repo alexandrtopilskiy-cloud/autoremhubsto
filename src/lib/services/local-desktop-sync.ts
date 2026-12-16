@@ -69,7 +69,7 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
-let active: Promise<{ mode: string; error?: string; detach?: { companyId: string; deviceId: string; shutdownId: string } }>  | undefined;
+let active: Promise<{ mode: string; error?: string; reactivationReady?: boolean; detach?: { companyId: string; deviceId: string; shutdownId: string } }>  | undefined;
 let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
   active ??= tick().finally(() => { active = undefined; });
@@ -139,7 +139,7 @@ async function tick() {
         if (authorization.shutdownId !== result.shutdownId) throw new UserError("Не совпадает идентификатор отвязки.");
         return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId } };
       }
-      return { mode: "disabled" };
+      return { mode: "disabled", reactivationReady: true };
     }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
       const since = outage.since;
