@@ -1539,3 +1539,12 @@ model ArhWorkMapping {
   @@id([companyId, remoteWorkTypeId])
   @@index([companyId, workGroupId])
 }
+
+model OfflineDetachReceipt {
+  shutdownId String @id @db.Uuid
+  companyId String
+  deviceId String
+  publicKey String
+  completedAt DateTime @default(now())
+  @@index([companyId])
+}
