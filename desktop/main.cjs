@@ -3,7 +3,10 @@ const { mkdirSync } = require("node:fs");
 const path = require("node:path");
 const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
-const { startCabinet } = require("./runtime.cjs");
+const { startCabinet, removeDetachedCluster } = require("./runtime.cjs");
+const { pendingDetach, recordDetach, confirmDetach, clearJournal } = require("./detach.cjs");
+const { rm } = require("node:fs/promises");
+const { homedir } = require("node:os");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
 if (!dataOption || !path.isAbsolute(dataOption)) {
@@ -181,7 +184,18 @@ function run(dataDirectory) {
       renderStatus();
     });
     // Web login and workshop selection are available even without a paired workstation.
-    startup = startCabinet({ directory, dataDirectory });
+    const completeDetach = async (intent) => {
+      await removeDetachedCluster({ directory, dataDirectory });
+      await confirmDetach(intent);
+      // Clear the journal before removing the key: a lost response must remain retryable.
+      await clearJournal(dataDirectory);
+      await rm(path.join(homedir(), ".autoremhubsto", "workstation-key.pem"), { force: true });
+    };
+    startup = (async () => {
+      const pending = await pendingDetach(dataDirectory);
+      if (pending) await completeDetach(pending);
+      return startCabinet({ directory, dataDirectory });
+    })();
     menu();
     void openCloud();
     try {
@@ -228,6 +242,22 @@ function run(dataDirectory) {
       if (stopping || window.isDestroyed()) return;
       clearTimeout(progress);
       syncing = false;
+      if (result.mode === "detach-authorized") {
+        try {
+          await recordDetach(dataDirectory, result.detach);
+          clearTimeout(connectionTimer);
+          await instance.stop();
+          await completeDetach(result.detach);
+          app.relaunch();
+          app.quit();
+          return;
+        } catch (error) {
+          mode = "error";
+          problem = "Отвязка не завершена. Перезапустите приложение. " + error.message;
+          menu();
+          return;
+        }
+      }
       const previous = mode;
       mode = result.mode;
       problem = result.error;
