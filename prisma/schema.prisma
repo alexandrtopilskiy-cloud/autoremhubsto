@@ -1288,6 +1288,8 @@ model OfflineDesktopSync {
   lastSyncId     String?
   lastSyncDigest String?
   localMode      String?
+  shutdownId    String?   @db.Uuid
+  shutdownRequestedAt DateTime?
   checkpoint     Json?
 }
 
