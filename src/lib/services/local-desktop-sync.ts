@@ -126,6 +126,12 @@ async function tick() {
       }
       const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid(), detachRequested: z.boolean().optional() }).parse(reply);
       if (result.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+      // On the local replica only, leaseUntil remains unused. Record the verified
+      // cloud acknowledgement separately from the initial local write fence.
+      await prisma.offlineDesktopSync.updateMany({
+        where: { companyId, deviceId: state.deviceId, localMode: "DISABLED", shutdownId: result.shutdownId, shutdownRequestedAt: null },
+        data: { shutdownRequestedAt: new Date() },
+      });
       if (result.detachRequested) {
         const authorization = z.object({ mode: z.literal("detach-authorized"), shutdownId: z.string().uuid() }).parse(
           await cloudRequest(companyId, state.deviceId, { kind: "detach-ready", shutdownId: result.shutdownId }),
