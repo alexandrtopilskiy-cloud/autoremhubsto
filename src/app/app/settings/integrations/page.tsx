@@ -14,6 +14,7 @@ import { saveDiagnosticMailbox, checkDiagnosticConnection, receiveDiagnosticRepo
 import { DiagnosticAttach } from "./diagnostic-attach";
 import { EquipmentCard } from "./equipment-card";
 import { ArhCard } from "./arh-card";
+import { ArhScheduleCard } from "./arh-schedule-card";
 import { getArhConnectionStatus } from "@/lib/services/arh-connection";
 import { isLocalRuntime } from "@/lib/local-runtime";
 
@@ -62,6 +63,7 @@ export default async function IntegrationsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           
           {arh && <ArhCard state={arh.state} revocationSync={arh.revocationSync} editable={!s.cloudReadOnly} />}
+          {arh?.state === "active" && !s.cloudReadOnly && <ArhScheduleCard />}
           {/* Карточка Rossko */}
           <Card title="Rossko">
             <p className="mb-4 text-sm text-slate-600">
