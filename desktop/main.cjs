@@ -4,6 +4,7 @@ const path = require("node:path");
 const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
 const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
+const { prepareReactivation, resumeReactivation } = require("./reactivate.cjs");
 const { pendingDetach, recordDetach, confirmDetach, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
@@ -77,6 +78,8 @@ function run(dataDirectory) {
       if (!cabinet.isDestroyed()) cabinet.close();
     });
     let instance;
+    let reactivationReady = false;
+    let resetting = false;
     const cloud = "https://sto.autoremhub.ru";
     const trusted = (url) => {
       try { return [instance?.origin, cloud].includes(new URL(url).origin); } catch { return false; }
@@ -161,9 +164,31 @@ function run(dataDirectory) {
       host.send("cabinet-status", { ...status(), notice });
     };
     let details;
+    const requestReactivation = async () => {
+      if (!reactivationReady || syncing || resetting || closed()) return;
+      const answer = await dialog.showMessageBox(window, {
+        type: "warning", buttons: ["Отмена", "Подготовить новую привязку"], defaultId: 0, cancelId: 0,
+        message: "Повторная настройка резерва",
+        detail: "Для новой привязки потребуется новый ключ и актуальный снимок СТО. Старая локальная копия будет заменена.",
+      });
+      if (answer.response !== 1 || !reactivationReady || syncing || resetting || closed()) return;
+      resetting = true;
+      clearTimeout(pollTimer);
+      clearTimeout(connectionTimer);
+      try {
+        await instance.stop();
+        await prepareReactivation(dataDirectory, directory);
+        app.relaunch();
+        app.quit();
+      } catch (error) {
+        mode = "error";
+        problem = "Повторная настройка не завершена. Перезапустите приложение. " + error.message;
+        menu();
+      }
+    };
     const menu = () => {
       if (closed()) return;
-      details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet);
+      details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet, reactivationReady && !syncing && !resetting ? requestReactivation : undefined);
       renderStatus();
     };
     ipcMain.on("cabinet-control", (event, command) => {
@@ -190,6 +215,7 @@ function run(dataDirectory) {
     startup = (async () => {
       await secureUserDirectory(dataDirectory);
       await finishKeyCleanup(dataDirectory);
+      await resumeReactivation(dataDirectory, directory);
       const pending = await pendingDetach(dataDirectory);
       if (pending) await completeDetach(pending);
       return startCabinet({ directory, dataDirectory });
@@ -226,7 +252,8 @@ function run(dataDirectory) {
     };
     void checkConnection();
     const poll = async () => {
-      if (stopping || window.isDestroyed()) return;
+      if (stopping || resetting || window.isDestroyed()) return;
+      reactivationReady = false;
       const progress = setTimeout(() => {
         syncing = true;
         renderStatus();
@@ -256,6 +283,7 @@ function run(dataDirectory) {
           return;
         }
       }
+      reactivationReady = result.mode === "disabled" && result.reactivationReady === true;
       const previous = mode;
       mode = result.mode;
       problem = result.error;
@@ -277,7 +305,7 @@ function run(dataDirectory) {
   });
 }
 
-function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabinet) {
+function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabinet, reactivate) {
   const details = () => dialog.showMessageBox({
     title: "AutoRemHub СТО", message: status().state,
     detail: [
@@ -294,6 +322,7 @@ function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabin
       { label: "Открыть онлайн-кабинет", accelerator: "Ctrl+Shift+O", click: openCloud },
       { label: mode === "setup" ? "Настроить офлайн-кабинет" : "Открыть локальный кабинет",
         accelerator: "Ctrl+Shift+L", enabled: !!openLocal, click: openLocal },
+      { label: "Настроить резерв заново", enabled: !!reactivate, click: reactivate },
       { label: "Состояние синхронизации", click: details },
     ],
   }, {
