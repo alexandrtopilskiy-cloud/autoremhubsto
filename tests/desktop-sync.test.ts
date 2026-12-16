@@ -62,7 +62,7 @@ async function activate(f: Awaited<ReturnType<typeof fixture>>) {
   if (enrolled.status !== 200 || !("proof" in enrolled.body)) throw new Error("Checkpoint missing");
   const { proof } = enrolled.body;
   const expire = () => prisma.offlineDesktopSync.update({ where: { companyId }, data: { leaseUntil: new Date(0) } });
-  return { call, transport, read, baseline, proof, expire, companyId };
+  return { call, transport, read, baseline, proof, expire, companyId, publicKey, signature };
 }
 
 it("закрывает запись по СТО, применяет данные и открывает доступ только после подтверждения второй базы", async () => {
@@ -339,4 +339,28 @@ it("полная отвязка требует подтверждения отк
   expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
   expect((await sync.transport(finish)).status).toBe(200);
   expect((await sync.transport({ kind: "probe" })).status).toBe(403);
+});
+
+it("повторная привязка требует нового ключа и отзывает старый", async () => {
+  const f = await fixture("reactivation");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id);
+  await expect(issueWorkstationCode(sync.companyId, f.user.id)).rejects.toThrow();
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  const { code } = await issueWorkstationCode(sync.companyId, f.user.id);
+  const message = `autoremhubsto/workstation-pair/v1\n${code}\nPC`;
+  expect(await pairWorkstation({ code, name: "PC", publicKey: sync.publicKey, signature: sync.signature(message) })).toBe(false);
+  const fresh = generateKeyPairSync("ed25519");
+  const publicKey = fresh.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  expect(await pairWorkstation({ code, name: "PC", publicKey, signature: sign(null, Buffer.from(message), fresh.privateKey).toString("base64url") })).toBe(true);
+  expect(await sync.call({ kind: "probe" })).toMatchObject({ status: 403 });
+  expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: sync.companyId } })).toBeNull();
+});
+
+it("запрос полной отвязки исключает выдачу нового кода до завершения удаления", async () => {
+  const f = await fixture("detach-replacement");
+  const sync = await activate(f);
+  const { shutdownId } = await requestDesktopShutdown(sync.companyId, f.user.id, true);
+  expect(await sync.call({ kind: "shutdown-ack", shutdownId, format: sync.baseline.format, digest: sync.baseline.digest })).toMatchObject({ status: 200, body: { mode: "disabled" } });
+  await expect(issueWorkstationCode(sync.companyId, f.user.id)).rejects.toThrow();
 });
