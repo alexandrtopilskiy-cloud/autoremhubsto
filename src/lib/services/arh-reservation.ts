@@ -215,10 +215,10 @@ async function validatePlacement(
 }
 
 /**
- * Dormant service (not wired to any HTTP route, UI or workflow).
- * Creates an entire hold or nothing; only one initial hold for a given ARH
- * request. Confirm, release and rebook use explicit lifecycle commands below.
- * Activation still requires guarding legacy writers and supporting reconciliation.
+ * Creates an entire hold or nothing. A request may start a new reservation
+ * cycle after verified release, but never while any HELD or CONFIRMED cycle
+ * remains. Revision order and command identities span all cycles.
+ * HTTP mutations remain behind the environment-wide write switch.
  */
 export async function createArhHold(token: string, raw: unknown) {
   if (isLocalRuntime()) throw new ReservationError("station_unavailable");
@@ -250,10 +250,18 @@ export async function createArhHold(token: string, raw: unknown) {
       })) throw new ReservationError("reservation_state_conflict");
       return reservationResult(previous);
     }
-    if (await tx.arhReservation.findUnique({
-      where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
+    const requestKey = { companyId, connectionId, requestId: input.requestId };
+    // A released cycle stays immutable and no longer occupies capacity. A
+    // newer command creates a fresh identity, rather than resurrecting it.
+    if (await tx.arhReservation.findFirst({
+      where: { ...requestKey, state: { in: ["HELD", "CONFIRMED"] } },
       select: { id: true },
     })) throw new ReservationError("reservation_exists");
+    const latest = await tx.arhReservation.findFirst({
+      where: requestKey, orderBy: { requestRevision: "desc" },
+      select: { requestRevision: true },
+    });
+    if (latest && input.revision <= latest.requestRevision) throw new ReservationError("stale_revision");
 
     await validatePlacement(tx, companyId, company, input);
 
@@ -319,11 +327,13 @@ async function transitionArhHold(token: string, raw: unknown, target: Transition
       }
       return reservationResult(previous.reservation);
     }
-    const row = await tx.arhReservation.findUnique({
-      where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
+    // Address the exact cycle; an old command must never mutate a newer
+    // reservation sharing the same request UUID.
+    const row = await tx.arhReservation.findFirst({
+      where: { companyId, connectionId, requestId: input.requestId, id: input.reservationId },
       include: withSegments,
     });
-    if (!row || row.id !== input.reservationId) throw new ReservationError("reservation_not_found");
+    if (!row) throw new ReservationError("reservation_not_found");
     if (input.revision <= row.requestRevision) throw new ReservationError("stale_revision");
     if (row.state !== "HELD") throw new ReservationError("reservation_state_conflict");
     const current = reservationResult(row);
@@ -418,11 +428,13 @@ export async function rebookArhHold(token: string, raw: unknown) {
       return result;
     }
 
-    const row = await tx.arhReservation.findUnique({
-      where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
+    // Address the exact cycle; an old command must never mutate a newer
+    // reservation sharing the same request UUID.
+    const row = await tx.arhReservation.findFirst({
+      where: { companyId, connectionId, requestId: input.requestId, id: input.reservationId },
       include: withSegments,
     });
-    if (!row || row.id !== input.reservationId) throw new ReservationError("reservation_not_found");
+    if (!row) throw new ReservationError("reservation_not_found");
     if (input.revision <= row.requestRevision) throw new ReservationError("stale_revision");
     if (row.state !== "HELD") throw new ReservationError("reservation_state_conflict");
     const current = reservationResult(row);
@@ -479,8 +491,10 @@ export const reservationLookupInput = z.union([
 ]);
 
 /** Current authoritative reservation state for reconciliation of ambiguous
- * HTTP responses. The lookup never exposes another connection or PII, and
- * remains read-only even when new reservation writes are disabled.
+ * HTTP responses. By request UUID, select the latest revision (including a
+ * released cycle if no newer hold exists); by reservation ID, select that
+ * exact historical cycle. Neither exposes other connections or PII.
+ * Remains read-only when new reservation writes are disabled.
  */
 export async function getArhReservation(token: string, raw: unknown) {
   if (isLocalRuntime()) throw new ReservationError("station_unavailable");
@@ -496,6 +510,7 @@ export async function getArhReservation(token: string, raw: unknown) {
         companyId: context.companyId, connectionId: context.connectionId,
         ...("requestId" in input ? { requestId: input.requestId } : { id: input.reservationId }),
       },
+      orderBy: { requestRevision: "desc" },
       include: withSegments,
     });
     if (!row) throw new ReservationError("reservation_not_found");
