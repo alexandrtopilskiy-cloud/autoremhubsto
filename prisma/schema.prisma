@@ -878,6 +878,9 @@ model Appointment {
   order        WorkOrder?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
   createdAt    DateTime         @default(now())
 
+  arhReservationSegment ArhReservationSegment?
+
+  @@unique([companyId, id])
   @@index([companyId, startAt])
   @@index([workplaceId, startAt])
   @@index([clientId])
@@ -1486,6 +1489,9 @@ model ArhConnection {
   revokedAt             DateTime?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+  reservations          ArhReservation[]
+
+  @@unique([companyId, connectionId])
 }
 
 model ArhPairingCode {
@@ -1594,4 +1600,43 @@ model OfflineEmergencyReset {
   retiredKeyCount     Int
 
   @@index([companyId, createdAt])
+}
+
+enum ArhReservationState {
+  HELD
+  CONFIRMED
+  RELEASED
+}
+
+model ArhReservation {
+  id              String              @id @default(cuid())
+  companyId       String
+  connectionId    String              @db.Uuid
+  connection      ArhConnection       @relation(fields: [companyId, connectionId], references: [companyId, connectionId], onDelete: Restrict)
+  requestId       String              @db.Uuid
+  commandId       String              @db.Uuid
+  requestRevision Int
+  payloadHash     String              @db.VarChar(64)
+  state           ArhReservationState @default(HELD)
+  routeSnapshot   Json
+  createdAt       DateTime            @default(now())
+  segments        ArhReservationSegment[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, connectionId, requestId])
+  @@unique([companyId, connectionId, commandId])
+}
+
+model ArhReservationSegment {
+  companyId     String
+  reservationId String
+  reservation    ArhReservation @relation(fields: [companyId, reservationId], references: [companyId, id], onDelete: Restrict)
+  operationId   String         @db.VarChar(128)
+  ordinal       Int
+  appointmentId String
+  appointment   Appointment @relation(fields: [companyId, appointmentId], references: [companyId, id], onDelete: Restrict)
+
+  @@id([companyId, reservationId, operationId])
+  @@unique([companyId, reservationId, ordinal])
+  @@unique([companyId, appointmentId])
 }
