@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { UserError } from "../errors";
 import { replicaDigest, replicaFormat, desktopFormat, tablesFor, type ReplicaFormat, readReplica, replicaServerOnlyColumns } from "./offline-replica";
+import { assertArhReplicaCompatible } from "./arh-offline-fence";
 import { cacheFields, restoreOrder, type ReplicaSnapshot } from "./offline-replica-restore";
 
 export const syncSnapshotSchema = z.object({
@@ -272,6 +273,7 @@ export function reconcileReplica(base: ReplicaSnapshot, local: ReplicaSnapshot, 
 export async function applyReplica(tx: Prisma.TransactionClient, source: ReplicaSnapshot, target: ReplicaSnapshot, local: boolean) {
   if (source.companyId !== target.companyId) throw new UserError("Снимки разных СТО.");
   if (source.format !== target.format) throw new UserError("Разные версии снимков.");
+  await assertArhReplicaCompatible(tx, source.companyId);
   if (source.digest === target.digest) return source;
   const before = index(source), after = index(target);
   validateScope(after, source.companyId, source.format);

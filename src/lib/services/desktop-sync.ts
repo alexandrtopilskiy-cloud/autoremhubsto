@@ -6,6 +6,7 @@ import { applyReplica, reconcileReplica, syncSnapshotSchema } from "./desktop-me
 import { readReplica, replicaRequestSchema, desktopFormat, replicaFormat } from "./offline-replica";
 import { pendingReview } from "./sync-review";
 import { lockReserve, retireDisabledPairing } from "./offline-reserve";
+import { ARH_REPLICA_UNSUPPORTED, hasArhReservationHistory } from "./arh-offline-fence";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const proofSchema = digest;
@@ -159,6 +160,9 @@ export async function requestDesktopSync(request: Request) {
       return { status: 200, body: { mode: "disabled", shutdownId: state.shutdownId, detachRequested: !!state.detachRequestedAt } } as const;
     }
     if (input.kind === "detach-ready" || input.kind === "detach-finish") return { status: 409 } as const;
+    if (await hasArhReservationHistory(tx, companyId)) {
+      return { status: 409, body: { error: ARH_REPLICA_UNSUPPORTED } } as const;
+    }
     const expired = state?.leaseUntil != null && state.leaseUntil.getTime() <= Date.now();
     if (input.kind === "probe") {
       return { status: 200, body: { mode: expired || workstation.reserve.phase !== "ONLINE" ? "blocked" : "online" } } as const;

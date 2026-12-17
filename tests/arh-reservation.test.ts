@@ -6,6 +6,9 @@ import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/serv
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
 import { confirmArhHold, createArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment } from "@/lib/services/appointments";
+import { issueWorkstationCode, setOfflineMaster, revokeWorkstation } from "@/lib/services/offline-reserve";
+import { desktopFormat, readReplica, replicaFormat } from "@/lib/services/offline-replica";
+import { ARH_REPLICA_UNSUPPORTED } from "@/lib/services/arh-offline-fence";
 
 const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 const at = (time: string) => tomorrow + "T" + time + ":00.000Z";
@@ -233,7 +236,7 @@ describe("dormant ARH hold lifecycle", () => {
       .resolves.toMatchObject({ state: "HELD" });
   });
 
-  it("rejects foreign identity, stale revision, initial command reuse and offline/revoked access", async () => {
+  it("rejects foreign identity, stale revision, initial command reuse and revoked access; blocks desktop enrollment", async () => {
     const a = await fixture(1), b = await fixture(2);
     const hold = await createArhHold(a.token, a.input);
     const command = transition(a, hold.reservationId);
@@ -246,9 +249,9 @@ describe("dormant ARH hold lifecycle", () => {
       .rejects.toMatchObject({ code: "stale_revision" });
     await expect(confirmArhHold(a.token, { ...command, commandId: a.input.commandId }))
       .rejects.toMatchObject({ code: "idempotency_conflict" });
-    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId: "test-device", leaseUntil: new Date(Date.now() + 60_000) } });
-    await expect(releaseArhHold(a.token, command)).rejects.toMatchObject({ code: "station_unavailable" });
-    await prisma.offlineDesktopSync.delete({ where: { companyId: a.companyId } });
+    await expect(prisma.offlineDesktopSync.create({
+      data: { companyId: a.companyId, deviceId: "test-device", leaseUntil: new Date(Date.now() + 60_000) },
+    })).rejects.toThrow();
     await prisma.arhConnection.update({ where: { companyId: a.companyId }, data: { active: false, revokedAt: new Date() } });
     await expect(confirmArhHold(a.token, command)).rejects.toMatchObject({ code: "unauthorized" });
     expect(await prisma.arhReservationCommand.count()).toBe(0);
@@ -295,5 +298,68 @@ describe("dormant ARH hold lifecycle", () => {
     expect(await prisma.appointment.count({ where: { companyId: a.companyId, stage: "NEW", reason: "зарезервировано ARH" } })).toBe(2);
     await prisma.appointment.delete({ where: { id: overlap.id } });
     await expect(confirmArhHold(a.token, command)).resolves.toMatchObject({ state: "CONFIRMED" });
+  });
+});
+
+
+describe("reciprocal ARH / offline enrollment fence", () => {
+  it("blocks enrollment, phase changes and both snapshot formats even after release, without blocking another tenant", async () => {
+    const a = await fixture(1), b = await fixture(2);
+    const hold = await createArhHold(a.token, a.input);
+    // Appointing a master is not activation: only the incompatible modes are blocked.
+    await setOfflineMaster(a.companyId, a.master.userId, a.master.id);
+    await expect(issueWorkstationCode(a.companyId, a.master.userId)).rejects.toThrow(ARH_REPLICA_UNSUPPORTED);
+    await expect(prisma.offlineWorkstation.create({ data: {
+      companyId: a.companyId, pairingHash: "pending-test-hash", pairingExpiresAt: new Date(Date.now() + 60_000),
+    } })).rejects.toThrow();
+    await expect(prisma.offlineDesktopSync.create({ data: {
+      companyId: a.companyId, deviceId: "test-device", leaseUntil: new Date(Date.now() + 60_000),
+    } })).rejects.toThrow();
+    await expect(prisma.offlineReserve.update({ where: { companyId: a.companyId }, data: { phase: "OFFLINE" } })).rejects.toThrow();
+    await expect(prisma.offlineReserve.update({ where: { companyId: a.companyId }, data: { phase: "SYNCING" } })).rejects.toThrow();
+    expect((await prisma.offlineReserve.findUniqueOrThrow({ where: { companyId: a.companyId } })).phase).toBe("ONLINE");
+    const result = await releaseArhHold(a.token, transition(a, hold.reservationId));
+    expect(result.state).toBe("RELEASED");
+    await expect(issueWorkstationCode(a.companyId, a.master.userId)).rejects.toThrow(ARH_REPLICA_UNSUPPORTED);
+    for (const format of [replicaFormat, desktopFormat] as const) {
+      await expect(prisma.$transaction(tx => readReplica(tx, a.companyId, format))).rejects.toThrow(ARH_REPLICA_UNSUPPORTED);
+      await expect(prisma.$transaction(tx => readReplica(tx, b.companyId, format))).resolves.toMatchObject({ companyId: b.companyId, format });
+    }
+    await setOfflineMaster(b.companyId, b.master.userId, b.master.id);
+    await expect(issueWorkstationCode(b.companyId, b.master.userId)).resolves.toHaveProperty("code");
+    await revokeWorkstation(b.companyId, b.master.userId);
+    await expect(createArhHold(b.token, b.input)).resolves.toMatchObject({ state: "HELD" });
+    // Removing an unused master remains possible without touching ARH history.
+    await setOfflineMaster(a.companyId, a.master.userId, null);
+    expect(await prisma.arhReservation.count({ where: { companyId: a.companyId } })).toBe(1);
+  });
+
+  it("guards direct reservation inserts when a valid pending pairing exists", async () => {
+    const a = await fixture(1);
+    await setOfflineMaster(a.companyId, a.master.userId, a.master.id);
+    await issueWorkstationCode(a.companyId, a.master.userId);
+    await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "station_unavailable" });
+    await expect(prisma.arhReservation.create({ data: {
+      companyId: a.companyId, connectionId: a.connectionId, requestId: a.input.requestId,
+      commandId: a.input.commandId, requestRevision: a.input.revision,
+      payloadHash: "0".repeat(64), routeSnapshot: a.input.route,
+    } })).rejects.toThrow();
+    expect(await prisma.arhReservation.count()).toBe(0);
+    expect(await prisma.offlineWorkstation.count()).toBe(1);
+  });
+
+  it("serializes concurrent issuance of a pairing code and initial hold", async () => {
+    const a = await fixture(1);
+    await setOfflineMaster(a.companyId, a.master.userId, a.master.id);
+    const results = await Promise.allSettled([
+      issueWorkstationCode(a.companyId, a.master.userId),
+      createArhHold(a.token, a.input),
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    const workstations = await prisma.offlineWorkstation.count({ where: { companyId: a.companyId } });
+    const reservations = await prisma.arhReservation.count({ where: { companyId: a.companyId } });
+    expect(workstations + reservations).toBe(1);
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId } })).toBe(reservations * 2);
   });
 });

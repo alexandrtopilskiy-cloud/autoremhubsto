@@ -4,6 +4,7 @@ import { z } from "zod";
 import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "../errors";
 import { prisma } from "../db";
 import { lockReserve } from "./offline-reserve";
+import { assertArhReplicaCompatible, hasArhReservationHistory } from "./arh-offline-fence";
 
 const directTables = [
   "Organization", "Membership", "CompanyRole", "Counter", "Client", "Vehicle", "CarModification",
@@ -70,6 +71,7 @@ const desktopTables = [...replicaTables, "RecommendationDocument", "Recommendati
 export const tablesFor = (format: ReplicaFormat) => format === desktopFormat ? desktopTables : replicaTables;
 
 export async function readReplica(tx: Prisma.TransactionClient, companyId: string, format: ReplicaFormat = replicaFormat) {
+  await assertArhReplicaCompatible(tx, companyId);
   const tables: ReplicaTable[] = [];
 
   async function add(table: string, where: Prisma.Sql, by = Prisma.sql`r."id" COLLATE "C"`) {
@@ -145,6 +147,7 @@ export function issueReplicaCode(companyId: string, userId: string) {
       throw new UserError("Код доступен владельцу, назначенному мастером и привязавшему ПК");
     }
     if (device.reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
+    await assertArhReplicaCompatible(tx, companyId);
     const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { shutdownId: true } });
     if (sync?.shutdownId) throw new UserError("Резерв отключается или отключён. Для загрузки новой копии нужна новая привязка.");
     const code = randomBytes(24).toString("base64url");
@@ -207,7 +210,7 @@ async function serveReplica(
     ) {
       return { status: 403 } as const;
     }
-    if (workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;
+    if (workstation.reserve.phase !== "ONLINE" || await hasArhReservationHistory(tx, companyId)) return { status: 409 } as const;
     const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { shutdownId: true } });
     if (sync?.shutdownId) return { status: 409 } as const;
     const replica = await readReplica(tx, companyId, format);
