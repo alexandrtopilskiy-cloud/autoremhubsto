@@ -1,4 +1,4 @@
-const limits = { exchange: 30, confirm: 60, ping: 120, revoke: 120, recovery: 60, availability: 60 } as const;
+const limits = { exchange: 30, confirm: 60, ping: 120, revoke: 120, recovery: 60, availability: 60, reservationWrite: 60, reservationRead: 120 } as const;
 type Operation = keyof typeof limits;
 
 export function createArhRateLimiter(clock = Date.now) {
