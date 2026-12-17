@@ -32,3 +32,14 @@ No production feature activation before both sides and offline compatibility are
 
 ## Configuration replica compatibility
 WorkplaceCapability and ArhWorkMapping are cloud-only configuration, not part of existing replica formats 1/2. Existing local scheduling does not consume them. Updates to existing parent rows preserve mappings; deleting a parent cascades its configuration, requiring explicit reconfiguration. Configuration writes take lockSchedule and reject non-ONLINE phase or expired desktop lease. Future reservation metadata and manual conflict outcomes require separate compatibility tests before booking activation. No replica protocol changes in this increment.
+
+
+## INT-03.3 — pure route planner (implementation)
+
+`src/lib/services/arh-schedule-planner.ts` provides a deterministic, side-effect-free engine and bounded input/response. It is not yet a booking endpoint.
+
+- Explicit mapped work group, operation line ID, elapsed duration in minutes, dependency IDs and active post capabilities. Reject missing mappings, durations, unknown dependencies and cycles; never infer elapsed duration from price or norm hours. Stable topological ordering: independent operations keep input priority. Operations execute sequentially for one vehicle.
+- Occupancy: half-open UTC intervals; merge and subtract busy windows, including cross-day occupancy, using the same overlap semantics as `checkBookingSlot`. Upcoming API must load all non-cancelled appointments (and later reservations) in the tenant, without exposing appointment/client details. Per-post working windows may include closures/exceptions; initially company defaults (`utcOffset`, `dayStart`, `dayEnd`) are available every date because no individual calendar schema is implemented yet.
+- A segment uses one uninterrupted free working interval. Start aligns to the local 15-minute calendar grid; reserved duration rounds the explicit elapsed minutes **up** to the next grid cell. Waiting gaps between operations are allowed. Each candidate contains the entire route or none. Earliest feasible segment per operation for the fixed topological order, ties by post position and ID; alternatives have distinct increasing first starts, not all permutations. Explicitly no mechanic capacity, alternate dependency-order optimization or transport time yet.
+- Bound horizon to 31 days, 50 operations, 200 posts, 20,000 working/busy intervals and 20 routes. Invalid occupancy fails closed. No DB writes, schema change, API or feature activation in this increment.
+- Next: authenticated read-only availability endpoint, tenant-scoped config/appointment snapshot, cloud availability gate and contract tests with ARH; revalidate atomically before any hold. Individual calendar UI, offline reservation compatibility and real-world activation remain separate gates.
