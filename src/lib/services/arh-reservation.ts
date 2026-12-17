@@ -471,3 +471,34 @@ export async function rebookArhHold(token: string, raw: unknown) {
     return reservationResult(result);
   });
 }
+
+
+export const reservationLookupInput = z.union([
+  z.object({ requestId: z.string().uuid() }).strict(),
+  z.object({ reservationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }).strict(),
+]);
+
+/** Current authoritative reservation state for reconciliation of ambiguous
+ * HTTP responses. The lookup never exposes another connection or PII, and
+ * remains read-only even when new reservation writes are disabled.
+ */
+export async function getArhReservation(token: string, raw: unknown) {
+  if (isLocalRuntime()) throw new ReservationError("station_unavailable");
+  const context = await authenticateArhToken(token);
+  if (!context) throw new ReservationError("unauthorized");
+  const parsed = reservationLookupInput.safeParse(raw);
+  if (!parsed.success) throw new ReservationError("invalid_request");
+  const input = parsed.data;
+  return prisma.$transaction(async tx => {
+    await ensureAuthority(tx, context, token);
+    const row = await tx.arhReservation.findFirst({
+      where: {
+        companyId: context.companyId, connectionId: context.connectionId,
+        ...("requestId" in input ? { requestId: input.requestId } : { id: input.reservationId }),
+      },
+      include: withSegments,
+    });
+    if (!row) throw new ReservationError("reservation_not_found");
+    return reservationResult(row);
+  });
+}

@@ -28,5 +28,9 @@ describe("ARH integration rate limits", () => {
     for (let i = 0; i < 60; i++) expect(limit("availability")).toBeNull();
     expect(limit("availability")?.status).toBe(429);
     expect(limit("revoke")).toBeNull();
+    for (let i = 0; i < 60; i++) expect(limit("reservationWrite")).toBeNull();
+    expect(limit("reservationWrite")?.status).toBe(429);
+    for (let i = 0; i < 120; i++) expect(limit("reservationRead")).toBeNull();
+    expect(limit("reservationRead")?.status).toBe(429);
   });
 });
