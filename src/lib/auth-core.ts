@@ -46,6 +46,11 @@ export async function createSession(userId: string, companyId: string, verifiedP
   return { token, expiresAt };
 }
 
+// Shared by session resolution and sensitive platform-only operations.
+export function isPlatformAdminAccount(account: { platformAdmin: boolean; email: string }) {
+  return !isLocalRuntime() && account.platformAdmin && account.email === "top87_87@mail.ru";
+}
+
 export type SessionCtx = {
   userId: string;
   userName: string;
@@ -102,7 +107,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
     roleName: custom?.name ?? roleLabel(m.role),
     perms: cloudReadOnly ? viewOnlyPermissions(perms) : perms,
     cloudReadOnly,
-    isPlatformAdmin: !local && s.user.platformAdmin && s.user.email === "top87_87@mail.ru",
+    isPlatformAdmin: isPlatformAdminAccount(s.user),
     isOfflineMaster: m.id === m.company.offlineReserve?.masterMembershipId,
   };
 }

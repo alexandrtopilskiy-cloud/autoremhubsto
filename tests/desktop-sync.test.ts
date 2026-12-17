@@ -15,6 +15,7 @@ import { createHolding } from "@/lib/services/holding";
 import { checkUpgrade, pollDesktop } from "@/lib/services/local-desktop-sync";
 import { desktopFormat, issueReplicaCode, readReplica, replicaDigest, requestDesktopReplica, requestReplica } from "@/lib/services/offline-replica";
 import { issueWorkstationCode, pairWorkstation, requestDesktopShutdown, setOfflineMaster } from "@/lib/services/offline-reserve";
+import { emergencyResetOfflineReserve, getPlatformOfflineReset } from "@/lib/services/platform-offline-reset";
 import { hasOnlineConflict, masterReview, submitReview } from "@/lib/services/sync-review";
 import { createReceipt } from "@/lib/services/stock";
 import { createOrder } from "@/lib/services/orders";
@@ -529,4 +530,139 @@ it("локальный finish сохраняет позднее отключен
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+
+async function resetInput(companyId: string) {
+  const preview = await getPlatformOfflineReset(companyId);
+  if (!preview?.available) throw new Error("Reset preview missing");
+  return {
+    token: preview.token, reason: "Альфа-тест: локальная копия выведена из эксплуатации",
+    confirmation: "СБРОС", stopped: "yes", administratorPassword: "password123",
+  };
+}
+
+async function platformResetAdministrator() {
+  const f = await fixture("reset-admin");
+  await prisma.user.update({
+    where: { id: f.user.id },
+    data: { platformAdmin: true, email: "top87_87@mail.ru" },
+  });
+  return f.user.id;
+}
+
+it("аварийный сброс требует администратора, пароль, явное подтверждение и истёкшее разрешение ПК", async () => {
+  const a = await fixture("alpha");
+  const adminId = await platformResetAdministrator();
+  const sync = await activate(a);
+  const input = await resetInput(a.company.id);
+  await expect(emergencyResetOfflineReserve(a.company.id, a.user.id, input)).rejects.toThrow("только администратору платформы");
+  await prisma.user.update({ where: { id: a.user.id }, data: { platformAdmin: true } });
+  await expect(emergencyResetOfflineReserve(a.company.id, a.user.id, input)).rejects.toThrow("только администратору платформы");
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, { ...input, administratorPassword: "wrong" })).rejects.toThrow("пароль");
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, { ...input, stopped: null })).rejects.toThrow("Подтвердите остановку");
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, { ...input, confirmation: "сброс" })).rejects.toThrow("Введите слово СБРОС");
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, input)).rejects.toThrow("Разрешение резервного ПК ещё действует");
+  expect(await prisma.offlineEmergencyReset.count()).toBe(0);
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: a.company.id } })).toMatchObject({ publicKey: sync.publicKey });
+
+  await sync.expire();
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, input)).rejects.toThrow("Состояние резерва изменилось");
+  const fresh = await resetInput(a.company.id);
+  vi.stubEnv("STO_LOCAL_RUNTIME", "1");
+  try {
+    await expect(emergencyResetOfflineReserve(a.company.id, adminId, fresh)).rejects.toThrow("только на сервере");
+    expect(await getPlatformOfflineReset(a.company.id)).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(await prisma.offlineEmergencyReset.count()).toBe(0);
+});
+
+it("аварийный сброс снимает блокировку только целевой СТО, сохраняет серверные данные, отзывает ключ и не подделывает подтверждение shutdown", async () => {
+  const a = await fixture("alpha"), b = await fixture("beta");
+  const adminId = await platformResetAdministrator();
+  const sync = await activate(a), other = await activate(b);
+  await sync.expire();
+  await other.expire();
+  // Prepare an interrupted sync with unresolved shutdown/detach. The business
+  // records already present on the server remain canonical after the reset.
+  const { shutdownId } = await requestDesktopShutdown(a.company.id, a.user.id, sync.deviceId, true);
+  await prisma.offlineReserve.update({ where: { companyId: a.company.id }, data: { phase: "SYNCING" } });
+  const session = await createSession(a.user.id, a.company.id);
+  const before = await sync.read();
+  const otherState = await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: b.company.id } });
+  const otherBefore = await other.read();
+  expect((await resolveSession(session.token))?.cloudReadOnly).toBe(true);
+  const input = await resetInput(a.company.id);
+  const results = await Promise.allSettled([
+    emergencyResetOfflineReserve(a.company.id, adminId, input),
+    emergencyResetOfflineReserve(a.company.id, adminId, input),
+  ]);
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  const rejected = results.find(result => result.status === "rejected");
+  expect(rejected?.status === "rejected" && String(rejected.reason)).toContain("Состояние резерва изменилось");
+  expect(await prisma.offlineEmergencyReset.findMany()).toMatchObject([{
+    companyId: a.company.id, actorUserId: adminId, reason: input.reason,
+    previousPhase: "SYNCING", previousShutdownId: shutdownId,
+    deviceId: sync.deviceId, retiredKeyCount: 1,
+  }]);
+  expect(await prisma.offlineReserve.findUnique({ where: { companyId: a.company.id } })).toMatchObject({
+    phase: "ONLINE", masterMembershipId: a.member.id,
+  });
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: a.company.id } })).toBeNull();
+  expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: a.company.id } })).toBeNull();
+  expect(await prisma.offlineRetiredKey.findUnique({ where: { companyId_publicKey: { companyId: a.company.id, publicKey: sync.publicKey } } })).toMatchObject({
+    deviceId: null, shutdownId: null,
+  });
+  expect(await prisma.offlineDetachReceipt.count()).toBe(0);
+  expect(await sync.read()).toEqual(before);
+  expect(await other.read()).toEqual(otherBefore);
+  expect(await prisma.offlineDesktopSync.findUnique({ where: { companyId: b.company.id } })).toEqual(otherState);
+  expect((await resolveSession(session.token))?.cloudReadOnly).toBe(false);
+  await expect(prisma.workOrder.update({ where: { id: a.order.id }, data: { reason: "Работа в облаке восстановлена" } })).resolves.toBeDefined();
+  await expect(prisma.workOrder.update({ where: { id: b.order.id }, data: { reason: "Не должна пройти" } })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
+
+  for (const operation of [
+    { kind: "pulse", digest: before.digest, initialized: true },
+    { kind: "shutdown-ack", shutdownId, digest: before.digest },
+    { kind: "reactivate-status", shutdownId },
+    { kind: "reactivate-ready", shutdownId },
+    { kind: "detach-finish", shutdownId },
+  ]) {
+    expect(await sync.call(operation)).toEqual({ status: 403 });
+    expect((await sync.transport(operation)).status).toBe(403);
+  }
+  const { code } = await issueWorkstationCode(a.company.id, a.user.id);
+  const message = `autoremhubsto/workstation-pair/v1\n${code}\nСтарый ПК`;
+  expect(await pairWorkstation({
+    code, name: "Старый ПК", publicKey: sync.publicKey, signature: sync.signature(message),
+  })).toBe(false);
+  const freshKey = generateKeyPairSync("ed25519");
+  const freshPublicKey = freshKey.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  expect(await pairWorkstation({
+    code, name: "Новый ПК", publicKey: freshPublicKey,
+    signature: sign(null, Buffer.from(`autoremhubsto/workstation-pair/v1\n${code}\nНовый ПК`), freshKey.privateKey).toString("base64url"),
+  })).toBe(true);
+  const current = await getPlatformOfflineReset(a.company.id);
+  expect(current?.available).toBe(false);
+  expect(current?.lastReset).toMatchObject({ actorUserId: adminId, previousPhase: "SYNCING" });
+  await expect(emergencyResetOfflineReserve(a.company.id, adminId, input)).rejects.toThrow("Состояние резерва изменилось");
+  expect(await prisma.offlineWorkstation.findUnique({ where: { companyId: a.company.id } })).toMatchObject({ publicKey: freshPublicKey });
+});
+
+it("аварийный сброс не снимает независимую платформенную блокировку", async () => {
+  const a = await fixture("alpha");
+  const adminId = await platformResetAdministrator();
+  await setOfflineMaster(a.company.id, a.user.id, a.member.id);
+  await prisma.offlineReserve.update({ where: { companyId: a.company.id }, data: { phase: "OFFLINE" } });
+  const blockedAt = new Date();
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT set_config('sto.platform_company', ${a.company.id}, true)`;
+    await tx.company.update({ where: { id: a.company.id }, data: { platformBlockedAt: blockedAt } });
+  });
+  await emergencyResetOfflineReserve(a.company.id, adminId, await resetInput(a.company.id));
+  expect(await prisma.company.findUnique({ where: { id: a.company.id } })).toMatchObject({ platformBlockedAt: blockedAt });
+  expect(await prisma.offlineReserve.findUnique({ where: { companyId: a.company.id } })).toMatchObject({ phase: "ONLINE" });
+  await expect(prisma.workOrder.update({ where: { id: a.order.id }, data: { reason: "Нельзя" } })).rejects.toThrow("STO_OFFLINE_READ_ONLY");
 });

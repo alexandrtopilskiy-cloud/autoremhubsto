@@ -9,5 +9,5 @@ process.env.ENCRYPTION_SECRET ||= 'test-only-encryption-secret-not-for-productio
 beforeEach(async () => {
   const { prisma } = await import("@/lib/db");
   // Очистка только выделенной тестовой БД, включая состояния с запретом записи.
-  await prisma.$executeRaw`TRUNCATE TABLE "Company", "User", "ArhPairingCancellation", "ArhRevocationOutbox", "OfflineDetachReceipt", "OfflineRetiredKey" CASCADE`;
+  await prisma.$executeRaw`TRUNCATE TABLE "Company", "User", "ArhPairingCancellation", "ArhRevocationOutbox", "OfflineDetachReceipt", "OfflineRetiredKey", "OfflineEmergencyReset" CASCADE`;
 });
