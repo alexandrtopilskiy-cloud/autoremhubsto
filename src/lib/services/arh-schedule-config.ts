@@ -6,6 +6,8 @@ import { isLocalRuntime } from "../local-runtime";
 import { prisma } from "../db";
 import { UserError } from "../errors";
 import { lockSchedule } from "./order-booking";
+import { fetchArhGroupCatalog, remoteGroupSchema } from "./arh-work-catalog";
+import { remoteGroupKey } from "./arh-schedule-mapping";
 
 const id = z.string().min(1).max(128);
 const capabilityInput = z.object({
@@ -18,10 +20,12 @@ const mappingInput = z.object({
 }).strict();
 
 async function assertScheduleOnline(tx: Prisma.TransactionClient, companyId: string) {
+  const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { platformBlockedAt: true } });
+  if (company.platformBlockedAt) throw new UserError("СТО заблокирована");
   const reserve = await tx.offlineReserve.findUnique({ where: { companyId }, select: { phase: true } });
-  const desktop = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true } });
+  const desktop = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true, localMode: true } });
   if ((reserve && reserve.phase !== "ONLINE") ||
-      (desktop?.leaseUntil && desktop.leaseUntil.getTime() <= Date.now()))
+      (desktop?.leaseUntil && desktop.leaseUntil.getTime() <= Date.now()) || desktop?.localMode != null)
     throw new UserError("СТО находится в автономном режиме или ожидает синхронизации");
 }
 
@@ -46,6 +50,7 @@ export async function listArhScheduleConfig() {
         select: { id: true, name: true },
       }),
       mappings: await tx.arhWorkMapping.findMany({ where: { companyId }, orderBy: { remoteWorkTypeId: "asc" } }),
+      groupMappings: await tx.arhWorkGroupMapping.findMany({ where: { companyId }, orderBy: [{ remoteGroupCode: "asc" }, { remoteGroupName: "asc" }] }),
     };
   });
 }
@@ -87,5 +92,64 @@ export async function setArhWorkMapping(input: unknown) {
       create: { ...key, workGroupId },
       update: { workGroupId },
     });
+  });
+}
+
+
+const groupChangeSchema = remoteGroupSchema.extend({
+  previousWorkGroupId: id.nullable(),
+  workGroupId: id.nullable(),
+});
+const groupMappingsInput = z.object({
+  connectionId: z.string().uuid(),
+  changes: z.array(groupChangeSchema).min(1).max(500),
+}).strict().refine(value =>
+  new Set(value.changes.map(remoteGroupKey)).size === value.changes.length, "Группа указана несколько раз");
+
+export async function setArhGroupMappings(input: unknown) {
+  const companyId = await authorize();
+  const data = groupMappingsInput.parse(input);
+  // Authenticated remote read, outside database locks. Never trust a browser
+  // to invent a group identity or reuse a preview from a different connection.
+  const catalog = await fetchArhGroupCatalog();
+  const identities = new Set(catalog.items.map(remoteGroupKey));
+  if (catalog.connectionId !== data.connectionId || data.changes.some(group => !identities.has(remoteGroupKey(group)))) {
+    throw new UserError("Справочник или подключение ARH изменились. Обновите настройки");
+  }
+  await prisma.$transaction(async tx => {
+    await lockSchedule(tx, companyId);
+    await assertScheduleOnline(tx, companyId);
+    const [active] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "ArhConnection" WHERE "companyId" = ${companyId}
+      AND "connectionId" = ${data.connectionId}::uuid AND active AND "revokedAt" IS NULL FOR UPDATE
+    `;
+    if (!active) throw new UserError("Подключение ARH изменилось. Обновите настройки");
+
+    const targetIds = [...new Set(data.changes.flatMap(change => change.workGroupId === null ? [] : [change.workGroupId]))];
+    if (await tx.workGroup.count({ where: { companyId, id: { in: targetIds } } }) !== targetIds.length) {
+      throw new UserError("Группа работ СТО не найдена");
+    }
+    const current = await tx.arhWorkGroupMapping.findMany({ where: { companyId } });
+    const byKey = new Map(current.map(mapping => [
+      remoteGroupKey({ groupCode: mapping.remoteGroupCode, groupName: mapping.remoteGroupName }), mapping.workGroupId,
+    ]));
+    // Check ALL rows before changing any; another administrator's choice
+    // must not be overwritten by a stale bulk preview.
+    if (data.changes.some(change => (byKey.get(remoteGroupKey(change)) ?? null) !== change.previousWorkGroupId)) {
+      throw new UserError("Соответствия уже изменились. Обновите настройки");
+    }
+    for (const change of data.changes) {
+      const key = { companyId, remoteGroupCode: change.groupCode, remoteGroupName: change.groupName };
+      if (change.workGroupId === null) {
+        await tx.arhWorkGroupMapping.deleteMany({ where: key });
+      } else {
+        const workGroupId = change.workGroupId;
+        await tx.arhWorkGroupMapping.upsert({
+          where: { companyId_remoteGroupCode_remoteGroupName: key },
+          create: { ...key, workGroupId },
+          update: { workGroupId },
+        });
+      }
+    }
   });
 }

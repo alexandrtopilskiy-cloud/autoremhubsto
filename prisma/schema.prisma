@@ -527,6 +527,7 @@ model WorkGroup {
 
   workplaceCapabilities WorkplaceCapability[]
   arhMappings ArhWorkMapping[]
+  arhGroupMappings ArhWorkGroupMapping[]
 
   @@unique([companyId, id])
   @@unique([companyId, name])
@@ -1537,6 +1538,19 @@ model ArhWorkMapping {
   workGroup WorkGroup @relation(fields: [companyId, workGroupId], references: [companyId, id], onDelete: Cascade)
 
   @@id([companyId, remoteWorkTypeId])
+  @@index([companyId, workGroupId])
+}
+
+// The ARH group code is not globally unique (legacy LG / miscellaneous OT).
+// Preserve the exact group code/name pair, scoped to the local station.
+model ArhWorkGroupMapping {
+  companyId String
+  remoteGroupCode String
+  remoteGroupName String
+  workGroupId String
+  workGroup WorkGroup @relation(fields: [companyId, workGroupId], references: [companyId, id], onDelete: Cascade)
+
+  @@id([companyId, remoteGroupCode, remoteGroupName])
   @@index([companyId, workGroupId])
 }
 
