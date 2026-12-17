@@ -82,7 +82,7 @@ async function connect(companyId: string, remoteOrganizationId = "101") {
   } });
 }
 function mockCatalog(items = remoteGroups) {
-  const request = vi.fn(async (_url: URL, _init?: RequestInit) => Response.json({items}));
+  const request = vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({items}));
   vi.stubGlobal("fetch", request);
   return request;
 }
