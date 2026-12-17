@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { isLocalRuntime } from "../local-runtime";
 import { authenticateArhToken } from "./arh-connection";
 import { limitArhRequest } from "./arh-rate-limit";
@@ -16,16 +15,6 @@ const json = (body: unknown, status = 200) =>
 
 function tokenFrom(request: Request) {
   return (request.headers.get("authorization") ?? "").match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
-}
-
-/** Explicit alpha opt-in for individual authenticated connections. Invalid or
- * missing configuration fails closed; no wildcard and no browser input.
- */
-function writesAllowed(connectionId: string) {
-  if (process.env.STO_ARH_RESERVATION_WRITES !== "1") return false;
-  const list = (process.env.STO_ARH_RESERVATION_CONNECTIONS ?? "").split(",").map(value => value.trim());
-  const parsed = z.array(z.string().uuid()).safeParse(list);
-  return parsed.success && parsed.data.some(value => value.toLowerCase() === connectionId.toLowerCase());
 }
 
 async function readJson(request: Request): Promise<unknown> {
@@ -94,7 +83,8 @@ export async function reservationMutation(request: Request, action: Mutation, re
     const token = tokenFrom(request);
     const context = token ? await authenticateArhToken(token) : null;
     if (!token || !context) return json({ error: "unauthorized" }, 401);
-    if (!writesAllowed(context.connectionId)) return json({ error: "reservations_disabled" }, 503);
+    // One technical switch for the whole environment; no pilot-tenant list.
+    if (process.env.STO_ARH_RESERVATION_WRITES !== "1") return json({ error: "reservations_disabled" }, 503);
     if (action !== "hold" && !/^[A-Za-z0-9_-]{1,128}$/.test(reservationId ?? "")) {
       return json({ error: "invalid_request" }, 400);
     }

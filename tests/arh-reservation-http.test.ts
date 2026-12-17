@@ -42,9 +42,8 @@ async function fixture(n: number) {
   return { companyId, connectionId, token, input };
 }
 
-function enable(...connectionIds: string[]) {
+function enable() {
   vi.stubEnv("STO_ARH_RESERVATION_WRITES", "1");
-  vi.stubEnv("STO_ARH_RESERVATION_CONNECTIONS", connectionIds.join(","));
 }
 
 function post(token: string, body: unknown, path = "", headers: Record<string, string> = {}) {
@@ -71,25 +70,23 @@ async function body(response: Response, status: number) {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("gated reservation HTTP contract", () => {
-  it("fails closed by default, on empty/malformed allowlist, and for another connection", async () => {
+  it("fails closed until the environment is enabled, then supports all authorized connections", async () => {
     const a = await fixture(1), b = await fixture(2);
-    vi.stubEnv("STO_ARH_RESERVATION_WRITES", "0");
-    vi.stubEnv("STO_ARH_RESERVATION_CONNECTIONS", a.connectionId);
+    vi.stubEnv("STO_ARH_RESERVATION_WRITES", undefined);
     expect(await body(await create(post(a.token, a.input)), 503)).toEqual({ error: "reservations_disabled" });
-    enable();
-    expect(await body(await create(post(a.token, a.input)), 503)).toEqual({ error: "reservations_disabled" });
-    enable(a.connectionId, "*");
-    expect(await body(await create(post(a.token, a.input)), 503)).toEqual({ error: "reservations_disabled" });
-    enable(a.connectionId);
+    vi.stubEnv("STO_ARH_RESERVATION_WRITES", "true");
     expect(await body(await create(post(b.token, b.input)), 503)).toEqual({ error: "reservations_disabled" });
     expect(await prisma.arhReservation.count()).toBe(0);
     expect(await prisma.appointment.count()).toBe(0);
-    expect(await body(await create(post(a.token, a.input)), 200)).toMatchObject({ state: "HELD" });
+    enable();
+    expect(await body(await create(post(a.token, a.input)), 200)).toMatchObject({ state: "HELD", connectionId: a.connectionId });
+    expect(await body(await create(post(b.token, b.input)), 200)).toMatchObject({ state: "HELD", connectionId: b.connectionId });
+    expect(await prisma.arhReservation.count()).toBe(2);
   });
 
   it("creates, retrieves by request ID and reservation ID, rebooks, confirms and reads with writes switched off", async () => {
     const a = await fixture(1);
-    enable(a.connectionId);
+    enable();
     const held = await body(await create(post(a.token, a.input)), 200);
     expect(held).toMatchObject({ version: 1, connectionId: a.connectionId, requestId: a.input.requestId, state: "HELD", revision: 1 });
     expect(await body(await create(post(a.token, a.input)), 200)).toEqual(held);
@@ -123,7 +120,7 @@ describe("gated reservation HTTP contract", () => {
 
   it("returns actionable conflicts, releases capacity with history and replays the release", async () => {
     const a = await fixture(1);
-    enable(a.connectionId);
+    enable();
     const held = await body(await create(post(a.token, a.input)), 200);
     const next = { ...a.input, requestId: randomUUID(), commandId: randomUUID() };
     expect(await body(await create(post(a.token, next)), 409)).toEqual({ error: "slot_conflict", operationId: "line-1" });
@@ -141,7 +138,7 @@ describe("gated reservation HTTP contract", () => {
 
   it("scopes every lookup and mutation to the authenticated connection and denies revoked credentials", async () => {
     const a = await fixture(1), b = await fixture(2);
-    enable(a.connectionId, b.connectionId);
+    enable();
     const held = await body(await create(post(a.token, a.input)), 200);
     const path = "/" + held.reservationId;
     expect(await body(await byId(get(b.token, path), context(held.reservationId)), 404)).toEqual({ error: "reservation_not_found" });
@@ -156,7 +153,7 @@ describe("gated reservation HTTP contract", () => {
 
   it("rejects unexpected fields, malformed JSON, missing JSON type, ambiguous lookup and oversized streamed bodies", async () => {
     const a = await fixture(1);
-    enable(a.connectionId);
+    enable();
     expect(await body(await create(post(a.token, { ...a.input, companyId: "foreign" })), 400)).toEqual({ error: "invalid_request" });
     expect(await body(await create(post(a.token, a.input, "", { "content-type": "text/plain" })), 400)).toEqual({ error: "invalid_request" });
     const malformed = new Request(base, { method: "POST", headers: { authorization: "Bearer " + a.token, "content-type": "application/json" }, body: "{" });
@@ -174,7 +171,7 @@ describe("gated reservation HTTP contract", () => {
 
   it("is inaccessible in local runtime and sanitizes inconsistent storage failures", async () => {
     const a = await fixture(1);
-    enable(a.connectionId);
+    enable();
     const held = await body(await create(post(a.token, a.input)), 200);
     vi.stubEnv("STO_LOCAL_RUNTIME", "1");
     expect(await body(await create(post(a.token, a.input)), 404)).toEqual({ error: "not_available" });
