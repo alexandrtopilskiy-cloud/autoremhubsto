@@ -1621,8 +1621,10 @@ model ArhReservation {
   routeSnapshot   Json
   createdAt       DateTime            @default(now())
   segments        ArhReservationSegment[]
+  commands        ArhReservationCommand[]
 
   @@unique([companyId, id])
+  @@unique([companyId, connectionId, id])
   @@unique([companyId, connectionId, requestId])
   @@unique([companyId, connectionId, commandId])
 }
@@ -1639,4 +1641,19 @@ model ArhReservationSegment {
   @@id([companyId, reservationId, operationId])
   @@unique([companyId, reservationId, ordinal])
   @@unique([companyId, appointmentId])
+}
+
+model ArhReservationCommand {
+  companyId      String
+  connectionId   String              @db.Uuid
+  commandId      String              @db.Uuid
+  reservationId  String
+  reservation    ArhReservation      @relation(fields: [companyId, connectionId, reservationId], references: [companyId, connectionId, id], onDelete: Restrict)
+  revision       Int
+  target         ArhReservationState
+  payloadHash    String              @db.VarChar(64)
+  createdAt      DateTime            @default(now())
+
+  @@id([companyId, connectionId, commandId])
+  @@unique([companyId, reservationId, revision])
 }

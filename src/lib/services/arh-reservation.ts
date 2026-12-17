@@ -36,6 +36,17 @@ type HoldInput = z.infer<typeof holdInput>;
 type Route = z.infer<typeof routeSchema>;
 type Tx = Prisma.TransactionClient;
 const HOLD_LABEL = "зарезервировано ARH";
+const CONFIRMED_LABEL = "запись ARH";
+const RELEASED_LABEL = "резерв ARH снят";
+type TransitionTarget = "CONFIRMED" | "RELEASED";
+
+export const reservationTransitionInput = z.object({
+  connectionId: z.string().uuid(),
+  reservationId: id,
+  requestId: z.string().uuid(),
+  commandId: z.string().uuid(),
+  revision: z.number().int().min(0).max(2147483647),
+}).strict();
 const MINUTE = 60_000;
 const GRID = 15 * MINUTE;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -98,18 +109,21 @@ const withSegments = {
 } satisfies Prisma.ArhReservationInclude;
 type StoredHold = Prisma.ArhReservationGetPayload<{ include: typeof withSegments }>;
 
-function holdResult(row: StoredHold) {
+function reservationResult(row: StoredHold) {
   const parsed = routeSchema.safeParse(row.routeSnapshot);
-  if (!parsed.success || row.state !== "HELD" || row.segments.length !== parsed.data.segments.length) {
+  if (!parsed.success || row.segments.length !== parsed.data.segments.length) {
     throw new ReservationError("reservation_inconsistent");
   }
+  const stage = row.state === "HELD" ? "NEW" : row.state === "CONFIRMED" ? "CONFIRMED" : "CANCELLED";
+  const reason = row.state === "HELD" ? HOLD_LABEL : row.state === "CONFIRMED" ? CONFIRMED_LABEL : RELEASED_LABEL;
   for (const [i, segment] of parsed.data.segments.entries()) {
     const linked = row.segments[i];
     const appt = linked.appointment;
     if (linked.ordinal !== i || linked.operationId !== segment.operationId ||
         appt.companyId !== row.companyId || appt.workplaceId !== segment.workplaceId ||
         appt.startAt.toISOString() !== segment.start || appt.endAt.toISOString() !== segment.end ||
-        appt.stage !== "NEW" || appt.reason !== HOLD_LABEL || appt.orderId !== null) {
+        appt.stage !== stage || appt.reason !== reason || appt.orderId !== null ||
+        appt.clientId !== null || appt.vehicleId !== null || appt.contactName !== null || appt.contactPhone !== null) {
       throw new ReservationError("reservation_inconsistent");
     }
   }
@@ -156,7 +170,7 @@ async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<t
 /**
  * Dormant service (not wired to any HTTP route, UI or workflow).
  * Creates an entire hold or nothing; only one initial hold for a given ARH
- * request. Confirmation, release and rebooking are separate increments.
+ * request. Confirmation and release use the explicit lifecycle commands below; rebooking remains separate.
  * Activation requires guarding all legacy writers and offline enrollment.
  */
 export async function createArhHold(token: string, raw: unknown) {
@@ -175,12 +189,17 @@ export async function createArhHold(token: string, raw: unknown) {
   return prisma.$transaction(async tx => {
     const company = await ensureAuthority(tx, context, token);
     const key = { companyId, connectionId, commandId: input.commandId };
+    if (await tx.arhReservationCommand.findUnique({
+      where: { companyId_connectionId_commandId: key }, select: { commandId: true },
+    })) throw new ReservationError("idempotency_conflict");
     const previous = await tx.arhReservation.findUnique({
       where: { companyId_connectionId_commandId: key }, include: withSegments,
     });
     if (previous) {
       if (previous.payloadHash !== payloadHash) throw new ReservationError("idempotency_conflict");
-      return holdResult(previous);
+      // An old hold command cannot resurrect or masquerade as an active hold.
+      if (previous.state !== "HELD") throw new ReservationError("reservation_state_conflict");
+      return reservationResult(previous);
     }
     if (await tx.arhReservation.findUnique({
       where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
@@ -247,6 +266,97 @@ export async function createArhHold(token: string, raw: unknown) {
       });
     }
     const row = await tx.arhReservation.findUniqueOrThrow({ where: { id: hold.id }, include: withSegments });
-    return holdResult(row);
+    return reservationResult(row);
   });
+}
+
+/**
+ * Dormant lifecycle service: only HELD -> CONFIRMED or HELD -> RELEASED.
+ * A confirmed appointment requires a separate reconciliation/work-order path
+ * before it can be cancelled or moved. Never release committed work implicitly.
+ */
+async function transitionArhHold(token: string, raw: unknown, target: TransitionTarget) {
+  if (isLocalRuntime()) throw new ReservationError("station_unavailable");
+  const context = await authenticateArhToken(token);
+  if (!context) throw new ReservationError("unauthorized");
+  const parsed = reservationTransitionInput.safeParse(raw);
+  if (!parsed.success) throw new ReservationError("invalid_request");
+  const input = parsed.data;
+  if (input.connectionId !== context.connectionId) throw new ReservationError("unauthorized");
+  const { companyId, connectionId } = context;
+  const key = { companyId, connectionId, commandId: input.commandId };
+  const payloadHash = createHash("sha256").update(JSON.stringify([target, input])).digest("hex");
+
+  return prisma.$transaction(async tx => {
+    await ensureAuthority(tx, context, token);
+    if (await tx.arhReservation.findUnique({
+      where: { companyId_connectionId_commandId: key }, select: { id: true },
+    })) throw new ReservationError("idempotency_conflict");
+    const previous = await tx.arhReservationCommand.findUnique({
+      where: { companyId_connectionId_commandId: key },
+      include: { reservation: { include: withSegments } },
+    });
+    if (previous) {
+      if (previous.payloadHash !== payloadHash) throw new ReservationError("idempotency_conflict");
+      if (previous.reservation.state !== target || previous.reservation.requestRevision !== input.revision) {
+        throw new ReservationError("reservation_state_conflict");
+      }
+      return reservationResult(previous.reservation);
+    }
+    const row = await tx.arhReservation.findUnique({
+      where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
+      include: withSegments,
+    });
+    if (!row || row.id !== input.reservationId) throw new ReservationError("reservation_not_found");
+    if (input.revision <= row.requestRevision) throw new ReservationError("stale_revision");
+    if (row.state !== "HELD") throw new ReservationError("reservation_state_conflict");
+    const current = reservationResult(row);
+    if (target === "CONFIRMED") {
+      // Retain the reserved route in place. Do not recalculate durations or
+      // choose other posts. A stale/past hold must be reconciled, not confirmed.
+      const ids = [...new Set(current.route.segments.map(segment => segment.workplaceId))].sort();
+      const posts = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Workplace" WHERE "companyId" = ${companyId}
+          AND active AND id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE
+      `;
+      if (posts.length !== ids.length) throw new ReservationError("no_capable_post");
+      if (Date.parse(current.route.start) < Date.now()) throw new ReservationError("invalid_route");
+      for (const linked of row.segments) {
+        const a = linked.appointment;
+        try {
+          await checkBookingSlot(tx, companyId, a.workplaceId, a.startAt, a.endAt, a.id);
+        } catch (error) {
+          if (error instanceof UserError) throw new ReservationError("slot_conflict", linked.operationId);
+          throw error;
+        }
+      }
+      if (Date.parse(current.route.start) < Date.now()) throw new ReservationError("invalid_route");
+    }
+    await tx.arhReservationCommand.create({
+      data: { ...key, reservationId: row.id, revision: input.revision, target, payloadHash },
+    });
+    await tx.arhReservation.update({
+      where: { id: row.id }, data: { state: target, requestRevision: input.revision },
+    });
+    // The trigger permits exactly this stage/label transition when matching
+    // durable command and reservation state exist. No deletion, detachment or
+    // unrestricted bypass, and any failure rolls back the complete route.
+    const updated = await tx.appointment.updateMany({
+      where: { companyId, id: { in: row.segments.map(segment => segment.appointmentId) }, stage: "NEW", reason: HOLD_LABEL },
+      data: target === "CONFIRMED"
+        ? { stage: "CONFIRMED", reason: CONFIRMED_LABEL }
+        : { stage: "CANCELLED", reason: RELEASED_LABEL },
+    });
+    if (updated.count !== row.segments.length) throw new ReservationError("reservation_inconsistent");
+    const result = await tx.arhReservation.findUniqueOrThrow({ where: { id: row.id }, include: withSegments });
+    return reservationResult(result);
+  });
+}
+
+export function confirmArhHold(token: string, raw: unknown) {
+  return transitionArhHold(token, raw, "CONFIRMED");
+}
+
+export function releaseArhHold(token: string, raw: unknown) {
+  return transitionArhHold(token, raw, "RELEASED");
 }
