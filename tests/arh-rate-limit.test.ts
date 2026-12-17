@@ -25,5 +25,8 @@ describe("ARH integration rate limits", () => {
     expect(limit("ping")?.status).toBe(429);
     expect(limit("revoke")).toBeNull();
     expect(limit("recovery")).toBeNull();
+    for (let i = 0; i < 60; i++) expect(limit("availability")).toBeNull();
+    expect(limit("availability")?.status).toBe(429);
+    expect(limit("revoke")).toBeNull();
   });
 });
