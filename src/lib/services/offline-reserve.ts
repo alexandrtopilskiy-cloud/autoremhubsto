@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
 import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "../errors";
+import { assertArhReplicaCompatible, hasArhReservationHistory } from "./arh-offline-fence";
 
 export function lockReserve(tx: Prisma.TransactionClient, companyId: string) {
   // Тот же ключ, что и у триггера миграции offline_reserve.
@@ -69,6 +70,7 @@ export function issueWorkstationCode(companyId: string, actorUserId: string) {
     });
     if (reserve?.master.userId !== actorUserId) throw new UserError("Код может получить только мастер офлайн-резерва");
     if (reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
+    await assertArhReplicaCompatible(tx, companyId);
     if (reserve.workstation?.pairedAt) {
       const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
       if (!state?.shutdownId && !state?.leaseUntil) throw new UserError("Сначала необходимо отвязать текущий ПК");
@@ -135,6 +137,7 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
 
   return prisma.$transaction(async (tx) => {
     await lockReserve(tx, pending.companyId);
+    if (await hasArhReservationHistory(tx, pending.companyId)) return false;
     if (await tx.offlineRetiredKey.findUnique({ where: { companyId_publicKey: { companyId: pending.companyId, publicKey } } })) return false;
     if (await tx.offlineDetachReceipt.findFirst({ where: { companyId: pending.companyId, publicKey } })) return false;
     const now = new Date();
