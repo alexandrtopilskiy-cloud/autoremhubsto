@@ -21,6 +21,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
       arhConnection: actual.prisma.arhConnection,
       company: actual.prisma.company,
       user: actual.prisma.user,
+      $executeRaw: actual.prisma.$executeRaw.bind(actual.prisma),
       $transaction: (operation: unknown) => {
         if (typeof operation === "function") return operation(tx);
         return actual.prisma.$transaction(operation as Parameters<typeof actual.prisma.$transaction>[0] & []);

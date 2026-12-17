@@ -1,5 +1,6 @@
 // Display state is independent of permission to write. Only sync may grant EDIT.
 function nextView({ mode, previous, local, manual, disconnected, webAvailable }) {
+  if (mode === "disabled") return local && webAvailable && !manual ? "cloud" : "stay";
   if (!local && (disconnected || mode === "offline" || (mode === "waiting" && !webAvailable))) return "local";
   if (local && !manual && !disconnected && mode === "online") return "cloud";
   if (local && mode !== previous && (mode === "offline" || previous === "offline")) return "refresh";
@@ -36,6 +37,7 @@ function indicator({ mode, local, disconnected, webAvailable, syncing, lastSync,
   const status = (tone, state) => ({ tone, state, view, action, time: lastSync ? "Сверка " + lastSync : "" });
   if (mode === "conflict" && !disconnected) return status("red", connection + " · Требуется решение мастера на сайте");
   if (mode === "error") return status("red", connection + " · Ошибка синхронизации");
+  if (mode === "disabled") return status("amber", connection + " · Автоматический резерв отключён · Локальная запись запрещена");
   if (mode === "setup") return status("amber", connection + " · Резерв не настроен");
   if (syncing) return status("blue", connection + " · Идёт сверка баз");
   if (mode === "offline") return status("amber", local ? "Офлайн · Запись на этом ПК" : "Офлайн · Открываем локальную базу");

@@ -3,25 +3,31 @@ import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { publishedInstallerVersion } from "@/lib/windows-installer";
+import { ActionForm, Submit } from "@/components/form";
+import { isLocalRuntime } from "@/lib/local-runtime";
+import { shutdownDesktopAction } from "../settings/offline/actions";
 import { PairForm } from "./pair-form";
 
 export default async function OfflineDevicePage() {
   const s = await requireSession();
-  if (!s.isOfflineMaster) notFound();
+  if (!s.isOfflineMaster || isLocalRuntime()) notFound();
 
   const reserve = await prisma.offlineReserve.findFirst({
     where: { companyId: s.companyId, master: { userId: s.userId } },
     select: {
       phase: true,
-      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true } },
+      workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true, publicKey: true } },
     },
   });
   if (!reserve) notFound();
 
-  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { leaseUntil: true } });
+  const sync = await prisma.offlineDesktopSync.findUnique({ where: { companyId: s.companyId }, select: { deviceId: true, publicKey: true, leaseUntil: true, shutdownId: true, detachRequestedAt: true } });
   const active = !!sync?.leaseUntil;
+  const disabled = !!sync?.shutdownId && !active;
+  const pendingShutdown = !!sync?.shutdownId && active;
   const version = await publishedInstallerVersion();
   const { workstation } = reserve;
+  const deviceId = workstation?.pairedAt && workstation.publicKey && sync?.publicKey === workstation.publicKey ? sync.deviceId : null;
   const pendingCode = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
   return (
     <div className="flex flex-col gap-4">
@@ -33,7 +39,11 @@ export default async function OfflineDevicePage() {
       </Card>
       <Card title="Состояние автоматического резерва">
         <div className="space-y-2 text-sm" role="status">
-          {s.cloudReadOnly ? (
+          {pendingShutdown || sync?.detachRequestedAt ? (
+            <p className="font-semibold text-amber-900">Ожидается завершение отключения или отвязки. Оставьте ПК включённым и подключённым к интернету.</p>
+          ) : disabled ? (
+            <p className="font-semibold text-amber-900">Автоматический резерв отключён. Для повторной активации получите новый код и подтвердите «Настроить резерв заново» в программе Windows. Код можно получить до или после подготовки ПК.</p>
+          ) : s.cloudReadOnly ? (
             <p className="font-semibold text-amber-900">{reserve.phase === "SYNCING" ? "Идёт сверка баз." : "На сайте доступен только просмотр."} Оставьте программу открытой до завершения синхронизации.</p>
           ) : active ? (
             <p className="font-semibold text-emerald-800">Сервер получает запросы от резервного ПК. Запись открыта на сайте.</p>
@@ -44,12 +54,20 @@ export default async function OfflineDevicePage() {
           {active && <p>Держите программу открытой. Через 45 секунд после последнего запроса синхронизации запись на сайте приостанавливается. На ПК дождитесь «Офлайн · Запись на этом ПК».</p>}
         </div>
       </Card>
+      {deviceId && (active || disabled) && !sync?.detachRequestedAt ? (
+        <Card title="Управление резервом">
+          <p className="mb-3 text-sm">Полная отвязка удалит локальную копию после синхронизации. Оставьте ПК подключённым к интернету.</p>
+          {active && !pendingShutdown && <ActionForm action={shutdownDesktopAction}><input type="hidden" name="deviceId" value={deviceId} /><input type="hidden" name="operation" value="disable" /><Submit>Отключить автоматический резерв</Submit></ActionForm>}
+          <ActionForm action={shutdownDesktopAction}><input type="hidden" name="deviceId" value={deviceId} /><input type="hidden" name="operation" value="detach" /><Submit variant="danger">Запросить полную отвязку ПК</Submit></ActionForm>
+        </Card>
+      ) : null}
       <Card title={workstation?.pairedAt ? "ПК привязан" : "Привязка рабочего компьютера"}>
         {workstation?.pairedAt ? (
           <>
             <p className="text-sm">К этой СТО привязан ПК «{workstation.name}».</p>
             {active && <p className="mt-2 text-sm">Коды повторно не нужны. Для входа без интернета используйте email владельца и локальный пароль.</p>}
-            {s.role === "OWNER" && !s.cloudReadOnly && !active && (
+            {disabled && !sync?.detachRequestedAt && !s.cloudReadOnly && <div className="mt-4"><PairForm key="reactivate" /></div>}
+            {s.role === "OWNER" && !s.cloudReadOnly && !active && !sync?.shutdownId && (
               <div className="mt-4 space-y-2 text-sm">
                 <p>Шаг 2. Нажмите Ctrl+Shift+L в программе Windows. Если открылся локальный вход с полем email, база уже загружена. Проверьте состояние синхронизации.</p>
                 <p>Если базы ещё нет, вставьте код загрузки в поле «Код загрузки снимка», задайте локальный пароль и нажмите «Загрузить снимок».</p>

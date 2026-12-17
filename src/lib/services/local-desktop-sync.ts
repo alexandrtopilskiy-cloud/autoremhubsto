@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createPublicKey, type KeyObject } from "node:crypto";
 import { gzip as compress } from "node:zlib";
 import { promisify } from "node:util";
 import { Prisma } from "@prisma/client";
@@ -18,6 +18,7 @@ const options = { maxWait: 15_000, timeout: 180_000 };
 const checkpointSchema = z.object({ snapshot: syncSnapshotSchema, proof: z.string().optional() });
 const onlineReply = z.object({
   branchPrefix: z.string().regex(/^[A-Z0-9]{2,8}$/).nullable().optional(),
+  shutdownId: z.string().uuid().optional(),
   mode: z.literal("online"), digest: z.string(), proof: z.string(), snapshot: syncSnapshotSchema.optional(),
 });
 
@@ -35,8 +36,8 @@ class ConnectionUnavailable extends Error {
   }
 }
 
-async function cloudRequest(companyId: string, deviceId: string, operation: { kind: string; [key: string]: unknown }) {
-  const key = await workstationKey(false);
+async function cloudRequest(companyId: string, deviceId: string, operation: { kind: string; [key: string]: unknown }, signingKey?: KeyObject) {
+  const key = signingKey ?? await workstationKey(false);
   const unsigned = { companyId, deviceId, at: Date.now(), payload: JSON.stringify(operation) };
   const proof = deviceProof(key, syncMessage(unsigned));
   const body = await gzip(unsigned.payload);
@@ -68,7 +69,8 @@ async function cloudRequest(companyId: string, deviceId: string, operation: { ki
 
 // Only the desktop main process may drive this poll. Keep attempts serialized
 // and use the monotonic clock to wait out earlier requests that may have arrived.
-let active: Promise<{ mode: string; error?: string }> | undefined;
+type ShutdownIdentity = { companyId: string; deviceId: string; shutdownId: string; publicKey: string };
+let active: Promise<{ mode: string; error?: string; reactivationReady?: ShutdownIdentity; detach?: ShutdownIdentity }> | undefined;
 let outage: { deviceId: string; since: number } | undefined;
 export function pollDesktop() {
   active ??= tick().finally(() => { active = undefined; });
@@ -96,13 +98,70 @@ async function tick() {
 
   let sending = state.localMode === "SENDING";
   const finish = async (id: string, digest: string) => {
-    await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format });
-    await prisma.offlineDesktopSync.update({
-      where: { companyId }, data: { localMode: "READY", lastSyncId: null, lastSyncDigest: null },
-    });
+    const reply = z.object({ mode: z.literal("online"), shutdownId: z.string().uuid().optional() }).parse(
+      await cloudRequest(companyId, state.deviceId, { kind: "finish", id, digest, format }),
+    );
+    if (reply.shutdownId && state.shutdownId && reply.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+    // A shutdown may be requested after the upload reply but before finish.
+    // Persist the fence before ever advertising local readiness again.
+    const shutdownId = reply.shutdownId ?? state.shutdownId;
+    await prisma.$transaction(async tx => {
+      await lockReserve(tx, companyId);
+      const changed = await tx.offlineDesktopSync.updateMany({
+        where: { companyId, deviceId: state.deviceId, localMode: "SENDING", lastSyncId: id, lastSyncDigest: digest },
+        data: { localMode: shutdownId ? "DISABLED" : "READY", shutdownId, lastSyncId: null, lastSyncDigest: null },
+      });
+      if (!changed.count) throw new UserError("Состояние локальной базы изменилось. Повторяем проверку.");
+    }, options);
+    return shutdownId;
   };
 
   try {
+    if (state.localMode === "DISABLED") {
+      if (!state.shutdownId) throw new UserError("Отсутствует идентификатор отключения.");
+      const signingKey = await workstationKey(false);
+      const publicKey = createPublicKey(signingKey).export({ type: "spki", format: "der" }).toString("base64url");
+      const status = await cloudRequest(companyId, state.deviceId, { kind: "reactivate-status", shutdownId: state.shutdownId }, signingKey);
+      const pending = z.object({ mode: z.literal("shutdown-pending"), shutdownId: z.string().uuid() }).safeParse(status);
+      if (pending.success && pending.data.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+      const snapshot = await read();
+      const reply = pending.success
+        ? await cloudRequest(companyId, state.deviceId, { kind: "shutdown-ack", shutdownId: state.shutdownId, format, digest: snapshot.digest }, signingKey)
+        : status;
+      const refresh = z.object({ mode: z.literal("shutdown-refresh"), shutdownId: z.string().uuid(), snapshot: syncSnapshotSchema }).safeParse(reply);
+      if (refresh.success) {
+        if (refresh.data.shutdownId !== state.shutdownId || refresh.data.snapshot.companyId !== companyId || refresh.data.snapshot.format !== format) {
+          throw new UserError("Некорректный снимок отключения.");
+        }
+        await prisma.$transaction(async tx => {
+          await lockReserve(tx, companyId);
+          const current = await tx.offlineDesktopSync.findUniqueOrThrow({ where: { companyId } });
+          if (current.localMode !== "DISABLED" || current.shutdownId !== state.shutdownId) throw new UserError("Состояние отключения изменилось.");
+          const before = await readReplica(tx, companyId, format);
+          if (before.digest !== snapshot.digest) throw new UserError("Локальная база изменилась. Данные сохранены.");
+          const updated = await applyReplica(tx, before, refresh.data.snapshot, true);
+          if (updated.digest !== refresh.data.snapshot.digest) throw new UserError("Сверка снимка не прошла.");
+          await tx.offlineDesktopSync.update({ where: { companyId }, data: { checkpoint: { snapshot: updated } } });
+        }, options);
+        return { mode: "waiting", error: "Повторяем подтверждение отключения." };
+      }
+      const result = z.object({ mode: z.literal("disabled"), shutdownId: z.string().uuid(), detachRequested: z.boolean().optional() }).parse(reply);
+      if (result.shutdownId !== state.shutdownId) throw new UserError("Не совпадает идентификатор отключения.");
+      // On the local replica only, leaseUntil remains unused. Record the verified
+      // cloud acknowledgement separately from the initial local write fence.
+      await prisma.offlineDesktopSync.updateMany({
+        where: { companyId, deviceId: state.deviceId, localMode: "DISABLED", shutdownId: result.shutdownId, shutdownRequestedAt: null },
+        data: { shutdownRequestedAt: new Date() },
+      });
+      if (result.detachRequested) {
+        const authorization = z.object({ mode: z.literal("detach-authorized"), shutdownId: z.string().uuid() }).parse(
+          await cloudRequest(companyId, state.deviceId, { kind: "detach-ready", shutdownId: result.shutdownId }, signingKey),
+        );
+        if (authorization.shutdownId !== result.shutdownId) throw new UserError("Не совпадает идентификатор отвязки.");
+        return { mode: "detach-authorized", detach: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId, publicKey } };
+      }
+      return { mode: "disabled", reactivationReady: { companyId, deviceId: state.deviceId, shutdownId: result.shutdownId, publicKey } };
+    }
     if (state.localMode === "READY" && outage && known?.proof && format === desktopFormat) {
       const since = outage.since;
       // A probe never extends the server lease. Retry even during the safety pause,
@@ -124,9 +183,9 @@ async function tick() {
       }
     }
     if (state.localMode === "SENDING" && state.lastSyncId && state.lastSyncDigest) {
-      await finish(state.lastSyncId, state.lastSyncDigest);
+      const shutdownId = await finish(state.lastSyncId, state.lastSyncDigest);
       outage = undefined;
-      return { mode: format === desktopFormat ? "online" : "waiting" };
+      return { mode: !shutdownId && format === desktopFormat ? "online" : "waiting" };
     }
     let reply: unknown;
     let sentId: string | undefined;
@@ -189,14 +248,27 @@ async function tick() {
       await tx.offlineDesktopSync.update({
         where: { companyId },
         data: {
-          localMode: sentId ? "SENDING" : "READY",
+          localMode: sentId ? "SENDING" : result.shutdownId ? "DISABLED" : "READY",
+          shutdownId: result.shutdownId ?? null,
           lastSyncId: sentId ?? null,
           lastSyncDigest: sentId ? result.digest : null,
           checkpoint: { snapshot, proof: result.proof, branchPrefix: result.branchPrefix ?? null },
         },
       });
     }, options);
-    if (sentId) await finish(sentId, result.digest);
+    if (sentId) {
+      state = await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId } });
+      if (await finish(sentId, result.digest)) {
+        return { mode: "waiting", error: "Подтверждаем отключение автоматического резерва." };
+      }
+    }
+    if (result.shutdownId) {
+      await prisma.$transaction(async tx => {
+        await lockReserve(tx, companyId);
+        await tx.offlineDesktopSync.update({ where: { companyId }, data: { localMode: "DISABLED", shutdownId: result.shutdownId } });
+      }, options);
+      return { mode: "waiting", error: "Подтверждаем отключение автоматического резерва." };
+    }
     if ((result.snapshot?.format ?? format) !== desktopFormat) return { mode: "waiting", error: "Обновляем формат локальной копии. Оставьте интернет включённым." };
     outage = undefined;
     return { mode: "online" };
@@ -206,6 +278,7 @@ async function tick() {
       if (error instanceof SyncConflict) return { mode: "conflict", error: error.message };
       return { mode: "error", error: error instanceof UserError ? error.message : "Сверка не завершена. Локальные данные сохранены." };
     }
+    if (state.localMode === "DISABLED") return { mode: "waiting", error: error.message };
     if (sending) return { mode: "waiting", error: error.message + " Передача не завершена. Изменения сохранены на ПК." };
     if (state.localMode === "EDIT") return { mode: "offline", error: error.message };
     if (format !== desktopFormat) return { mode: "error", error: "После обновления подключите ПК к интернету для сверки локальной базы." };

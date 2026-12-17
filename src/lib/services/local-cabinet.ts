@@ -1,7 +1,6 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { createPublicKey, randomUUID, sign, type KeyObject } from "node:crypto";
+import { hostname } from "node:os";
+import { loadWorkstationKey } from "../../../desktop/workstation-key.cjs";
 import { z } from "zod";
 import { prisma } from "../db";
 import { isLocalRuntime } from "../local-runtime";
@@ -28,22 +27,11 @@ export const snapshotResponse = z.object({
 type CloudRequest = (path: string, body: object) => Promise<unknown>;
 
 export async function workstationKey(pairing: boolean) {
-  const directory = join(homedir(), ".autoremhubsto");
-  const path = join(directory, "workstation-key.pem");
-  try {
-    return createPrivateKey(await readFile(path));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    if (!pairing) throw new UserError("Сначала привяжите этот ПК к СТО в разделе «Резервный ПК».");
-  }
-  const { privateKey } = generateKeyPairSync("ed25519");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  try {
-    await writeFile(path, privateKey.export({ type: "pkcs8", format: "pem" }), { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  return createPrivateKey(await readFile(path));
+  const keyFile = process.env.STO_LOCAL_KEY_FILE;
+  if (!isLocalRuntime() || !keyFile) throw new UserError("Не задана папка ключа резервного ПК.");
+  const key = await loadWorkstationKey(keyFile, pairing);
+  if (!key) throw new UserError("Сначала привяжите этот ПК к СТО в разделе «Резервный ПК».");
+  return key;
 }
 
 export function deviceProof(key: KeyObject, message: string) {

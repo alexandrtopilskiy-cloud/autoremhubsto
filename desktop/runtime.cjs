@@ -6,6 +6,8 @@ const net = require("node:net");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
+const { prepareKeyScope } = require("./workstation-key.cjs");
+const { assertCleanupState } = require("./shutdown-journal.cjs");
 
 const exec = promisify(execFile);
 const loopback = "127.0.0.1";
@@ -78,6 +80,9 @@ async function requireSuccess(running, description) {
 
 async function prepareCluster(dataDirectory, postgres, env, log) {
   const cluster = path.join(dataDirectory, "postgres");
+  if (await existingFile(path.join(dataDirectory, "postgres-removing"))) {
+    throw new Error("Не завершена очистка локальной базы. Запуск запрещён.");
+  }
   const passwordPath = path.join(dataDirectory, "postgres-password");
   let password;
   try {
@@ -104,6 +109,8 @@ async function prepareCluster(dataDirectory, postgres, env, log) {
 
 async function startCabinet({ directory, dataDirectory, node = process.execPath, nodeEnv = { ELECTRON_RUN_AS_NODE: "1" } }) {
   await secureUserDirectory(dataDirectory);
+  const keyFile = await prepareKeyScope(dataDirectory);
+  if (await assertCleanupState(dataDirectory)) throw new Error("Сначала завершите операцию отключения ПК.");
   const log = createWriteStream(path.join(dataDirectory, "startup.log"), { flags: "w", mode: 0o600 });
   log.on("error", () => {});
   const bundle = path.join(directory, "app");
@@ -125,7 +132,9 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
           { env, windowsHide: true, timeout: 30_000 });
       } catch (error) {
         log.write(String(error) + "\n");
+        throw error;
       }
+      dbStarted = false;
     }
     log.end();
   })();
@@ -148,6 +157,7 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
       APP_VERSION: require("./package.json").displayVersion,
       STO_LOCAL_RUNTIME: "1",
       STO_LOCAL_HOST: host,
+      STO_LOCAL_KEY_FILE: keyFile,
       STO_LOCAL_ACCESS: accessKey,
     });
     await requireSuccess(
@@ -172,4 +182,27 @@ async function startCabinet({ directory, dataDirectory, node = process.execPath,
   }
 }
 
-module.exports = { secureUserDirectory, startCabinet };
+// Rename only a verified stopped cluster. If recursive deletion is interrupted,
+// the next run removes the tombstone without asking pg_ctl about a partial cluster.
+async function removeDetachedCluster({ directory, dataDirectory }, runStatus = exec) {
+  const cluster = path.join(dataDirectory, "postgres");
+  const tombstone = path.join(dataDirectory, "postgres-removing");
+  const liveExists = await existingFile(cluster);
+  const deleting = await existingFile(tombstone);
+  if (liveExists && deleting) throw new Error("Обнаружены две локальные базы. Очистка запрещена.");
+  if (liveExists) {
+    const postgres = path.join(directory, "postgres", "bin", "pg_ctl" + suffix);
+    try {
+      await runStatus(postgres, ["-D", cluster, "status"], { windowsHide: true, timeout: 10000 });
+      throw new Error("Локальная база ещё работает. Очистка запрещена.");
+    } catch (error) {
+      if (error.code !== 3) throw error;
+    }
+    await rename(cluster, tombstone);
+  } else if (!deleting) {
+    return;
+  }
+  await rm(tombstone, { recursive: true, force: true });
+}
+
+module.exports = { secureUserDirectory, startCabinet, removeDetachedCluster };

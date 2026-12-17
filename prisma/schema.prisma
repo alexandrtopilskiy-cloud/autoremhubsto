@@ -1288,6 +1288,9 @@ model OfflineDesktopSync {
   lastSyncId     String?
   lastSyncDigest String?
   localMode      String?
+  shutdownId    String?   @db.Uuid
+  shutdownRequestedAt DateTime?
+  detachRequestedAt DateTime?
   checkpoint     Json?
 }
 
@@ -1535,4 +1538,25 @@ model ArhWorkMapping {
 
   @@id([companyId, remoteWorkTypeId])
   @@index([companyId, workGroupId])
+}
+
+model OfflineDetachReceipt {
+  shutdownId String @id @db.Uuid
+  companyId String
+  deviceId String
+  publicKey String
+  completedAt DateTime @default(now())
+  @@index([companyId])
+}
+
+// Retired device credentials cannot be reused for a new pairing.
+model OfflineRetiredKey {
+  companyId String
+  publicKey String
+  retiredAt DateTime @default(now())
+  // Identity of the acknowledged shutdown; null only for older retirement rows.
+  deviceId String?
+  shutdownId String? @db.Uuid
+
+  @@id([companyId, publicKey])
 }

@@ -8,6 +8,6 @@ process.env.ENCRYPTION_SECRET ||= 'test-only-encryption-secret-not-for-productio
 
 beforeEach(async () => {
   const { prisma } = await import("@/lib/db");
-  // Удаление компаний каскадом чистит все рабочие данные.
-  await prisma.$transaction([prisma.arhPairingCancellation.deleteMany(), prisma.arhRevocationOutbox.deleteMany(), prisma.arhConnection.deleteMany(), prisma.company.deleteMany(), prisma.user.deleteMany()]);
+  // Очистка только выделенной тестовой БД, включая состояния с запретом записи.
+  await prisma.$executeRaw`TRUNCATE TABLE "Company", "User", "ArhPairingCancellation", "ArhRevocationOutbox", "OfflineDetachReceipt", "OfflineRetiredKey" CASCADE`;
 });

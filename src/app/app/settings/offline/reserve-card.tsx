@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ActionForm, Submit } from "@/components/form";
 import { Card, Field, Select } from "@/components/ui";
 import type { OfflineReservePhase } from "@prisma/client";
-import { revokeWorkstationAction, setOfflineMasterAction } from "./actions";
+import { shutdownDesktopAction, revokeWorkstationAction, setOfflineMasterAction } from "./actions";
 
 const labels: Record<OfflineReservePhase, string> = {
   ONLINE: "Обычный режим",
@@ -13,19 +13,23 @@ const labels: Record<OfflineReservePhase, string> = {
 export function OfflineReserveCard({
   members,
   reserve,
+  sync,
   isOfflineMaster,
 }: {
   members: { id: string; user: { name: string; email: string } }[];
   reserve: {
     masterMembershipId: string;
     phase: OfflineReservePhase;
-    workstation: { name: string | null; pairedAt: Date | null; pairingExpiresAt: Date | null } | null;
+    workstation: { name: string | null; pairedAt: Date | null; pairingExpiresAt: Date | null; publicKey: string | null } | null;
   } | null;
+  sync: { deviceId: string; publicKey: string | null; leaseUntil: Date | null; shutdownId: string | null; detachRequestedAt: Date | null } | null;
   isOfflineMaster: boolean;
 }) {
   const master = members.find((member) => member.id === reserve?.masterMembershipId);
   const workstation = reserve?.workstation;
   const pending = !!workstation?.pairingExpiresAt && workstation.pairingExpiresAt > new Date();
+  const deviceId = workstation?.pairedAt && workstation.publicKey && sync?.publicKey === workstation.publicKey ? sync.deviceId : null;
+  const controlled = !!sync?.leaseUntil || !!sync?.shutdownId;
   return (
     <Card title="Офлайн-резерв">
       {reserve ? (
@@ -52,11 +56,37 @@ export function OfflineReserveCard({
           {isOfflineMaster && (
             <Link className="inline-block text-blue-600 hover:underline" href="/app/offline-device">Открыть настройки резервного ПК</Link>
           )}
-          {reserve.phase === "ONLINE" && (workstation?.pairedAt || pending) && (
+          {deviceId && controlled && (
+            <>
+              {sync?.detachRequestedAt ? <p>Ожидается полная отвязка ПК.</p> : sync?.shutdownId ? (
+                <p>{sync.leaseUntil ? "Ожидается завершение отключения." : "Автоматический резерв отключён."}</p>
+              ) : null}
+              {!sync?.detachRequestedAt && <p className="text-slate-600">Отключение завершится после связи с ПК и синхронизации. Полная отвязка дополнительно удаляет локальную копию.</p>}
+              {sync?.leaseUntil && !sync.shutdownId && <ActionForm action={shutdownDesktopAction}>
+                <input type="hidden" name="deviceId" value={deviceId} />
+                <input type="hidden" name="operation" value="disable" />
+                <Submit>Отключить автоматический резерв</Submit>
+              </ActionForm>}
+              {!sync?.detachRequestedAt && <ActionForm action={shutdownDesktopAction}>
+                <input type="hidden" name="deviceId" value={deviceId} />
+                <input type="hidden" name="operation" value="detach" />
+                <Submit variant="danger">Запросить полную отвязку ПК</Submit>
+              </ActionForm>}
+            </>
+          )}
+          {reserve.phase === "ONLINE" && workstation?.pairedAt && !controlled && (
+            <>
+              <p className="text-slate-600">Автоматический резерв ещё не активирован. Отзыв привязки не удаляет локальную копию.</p>
+              <ActionForm action={revokeWorkstationAction}>
+                <Submit variant="danger">Отозвать неактивную привязку</Submit>
+              </ActionForm>
+            </>
+          )}
+          {reserve.phase === "ONLINE" && !workstation?.pairedAt && pending && (
             <>
               <p className="text-slate-600">При смене мастера текущая привязка или код будут сброшены.</p>
               <ActionForm action={revokeWorkstationAction}>
-                <Submit variant="danger">{workstation?.pairedAt ? "Отвязать ПК" : "Отозвать код"}</Submit>
+                <Submit variant="danger">Отозвать код</Submit>
               </ActionForm>
             </>
           )}

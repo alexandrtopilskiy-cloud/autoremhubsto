@@ -3,7 +3,11 @@ const { mkdirSync } = require("node:fs");
 const path = require("node:path");
 const { nextView, reachable, connectionMonitor, indicator } = require("./navigation.cjs");
 const { displayVersion } = require("./package.json");
-const { startCabinet } = require("./runtime.cjs");
+const { secureUserDirectory, startCabinet, removeDetachedCluster } = require("./runtime.cjs");
+const { prepareReactivation, resumeReactivation } = require("./reactivate.cjs");
+const { assertCleanupState, assertIntentKey } = require("./shutdown-journal.cjs");
+const { keyFileFor, prepareKeyScope, cleanupKeyStaging } = require("./workstation-key.cjs");
+const { pendingDetach, recordDetach, confirmDetach, authorizeReactivation, clearJournal, finishKeyCleanup } = require("./detach.cjs");
 
 const dataOption = process.argv.find((argument) => argument.startsWith("--offline-data="))?.slice("--offline-data=".length);
 if (!dataOption || !path.isAbsolute(dataOption)) {
@@ -16,6 +20,7 @@ if (!dataOption || !path.isAbsolute(dataOption)) {
 function run(dataDirectory) {
   const directory = path.dirname(__dirname);
   const profile = path.join(dataDirectory, "profile");
+  const keyFile = keyFileFor(dataDirectory);
   // Electron needs a profile before app.ready. The launcher later restricts the parent to the current account.
   mkdirSync(profile, { recursive: true });
   app.setPath("userData", profile);
@@ -76,6 +81,8 @@ function run(dataDirectory) {
       if (!cabinet.isDestroyed()) cabinet.close();
     });
     let instance;
+    let reactivationReady;
+    let resetting = false;
     const cloud = "https://sto.autoremhub.ru";
     const trusted = (url) => {
       try { return [instance?.origin, cloud].includes(new URL(url).origin); } catch { return false; }
@@ -130,7 +137,7 @@ function run(dataDirectory) {
       const fallback = () => {
         if (attempt !== navigation || closed()) return;
         disconnected = true;
-        void openLocal(false);
+        if (mode !== "disabled") void openLocal(false);
       };
       // A stalled web navigation must never stop the write-lease heartbeat.
       const timeout = setTimeout(() => startup.then(fallback, () => {}), 12_000);
@@ -160,9 +167,47 @@ function run(dataDirectory) {
       host.send("cabinet-status", { ...status(), notice });
     };
     let details;
+    const requestReactivation = async () => {
+      if (!reactivationReady || syncing || resetting || closed()) return;
+      const answer = await dialog.showMessageBox(window, {
+        type: "warning", buttons: ["Отмена", "Подготовить новую привязку"], defaultId: 0, cancelId: 0,
+        message: "Повторная настройка резерва",
+        detail: "Для новой привязки потребуется новый ключ и актуальный снимок СТО. Старая локальная копия будет заменена.",
+      });
+      if (answer.response !== 1 || !reactivationReady || syncing || resetting || closed()) return;
+      const intent = reactivationReady;
+      resetting = true;
+      clearTimeout(pollTimer);
+      // Claim retirement before stopping or deleting anything. If detach won,
+      // resume polling so the normal detach journal can handle it instead.
+      try {
+        await authorizeReactivation(intent, { keyFile });
+      } catch (error) {
+        resetting = false;
+        reactivationReady = undefined;
+        mode = "error";
+        problem = "Повторная настройка не разрешена. Локальная база сохранена. " + error.message;
+        menu();
+        if (!closed()) pollTimer = setTimeout(poll, 5000);
+        return;
+      }
+      if (closed()) return;
+      clearTimeout(connectionTimer);
+      try {
+        await instance.stop();
+        await cleanupKeyStaging(dataDirectory);
+        await prepareReactivation(dataDirectory, directory, intent, { keyFile });
+        app.relaunch();
+        app.quit();
+      } catch (error) {
+        mode = "error";
+        problem = "Повторная настройка не завершена. Перезапустите приложение. " + error.message;
+        menu();
+      }
+    };
     const menu = () => {
       if (closed()) return;
-      details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet);
+      details = WindowMenu(mode, problem, openCloud, instance && (() => openLocal(true)), lastSync, status, cabinet, reactivationReady && !syncing && !resetting ? requestReactivation : undefined);
       renderStatus();
     };
     ipcMain.on("cabinet-control", (event, command) => {
@@ -181,7 +226,23 @@ function run(dataDirectory) {
       renderStatus();
     });
     // Web login and workshop selection are available even without a paired workstation.
-    startup = startCabinet({ directory, dataDirectory });
+    const completeDetach = async (intent) => {
+      await assertIntentKey(intent, keyFile);
+      await cleanupKeyStaging(dataDirectory);
+      await removeDetachedCluster({ directory, dataDirectory });
+      await confirmDetach(intent, { keyFile });
+      await clearJournal(dataDirectory, keyFile);
+    };
+    startup = (async () => {
+      await secureUserDirectory(dataDirectory);
+      await assertCleanupState(dataDirectory);
+      await prepareKeyScope(dataDirectory);
+      await finishKeyCleanup(dataDirectory, keyFile);
+      await resumeReactivation(dataDirectory, directory, { keyFile });
+      const pending = await pendingDetach(dataDirectory);
+      if (pending) await completeDetach(pending);
+      return startCabinet({ directory, dataDirectory });
+    })();
     menu();
     void openCloud();
     try {
@@ -207,14 +268,15 @@ function run(dataDirectory) {
       webAvailable = ok;
       const wasDisconnected = disconnected;
       disconnected = !ok && (state.disconnected || wasDisconnected);
-      if (disconnected && !atLocal() && !opening) void openLocal(false);
+      if (disconnected && mode !== "disabled" && !atLocal() && !opening) void openLocal(false);
       if (wasDisconnected && ok && mode === "setup" && atLocal() && !localRequested) void openCloud();
       if (wasDisconnected !== disconnected || wasAvailable !== webAvailable) menu();
       connectionTimer = setTimeout(checkConnection, 5000);
     };
     void checkConnection();
     const poll = async () => {
-      if (stopping || window.isDestroyed()) return;
+      if (stopping || resetting || window.isDestroyed()) return;
+      reactivationReady = undefined;
       const progress = setTimeout(() => {
         syncing = true;
         renderStatus();
@@ -228,6 +290,23 @@ function run(dataDirectory) {
       if (stopping || window.isDestroyed()) return;
       clearTimeout(progress);
       syncing = false;
+      if (result.mode === "detach-authorized") {
+        try {
+          await recordDetach(dataDirectory, result.detach, keyFile);
+          clearTimeout(connectionTimer);
+          await instance.stop();
+          await completeDetach(result.detach);
+          app.relaunch();
+          app.quit();
+          return;
+        } catch (error) {
+          mode = "error";
+          problem = "Отвязка не завершена. Перезапустите приложение. " + error.message;
+          menu();
+          return;
+        }
+      }
+      reactivationReady = result.mode === "disabled" ? result.reactivationReady : undefined;
       const previous = mode;
       mode = result.mode;
       problem = result.error;
@@ -249,7 +328,7 @@ function run(dataDirectory) {
   });
 }
 
-function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabinet) {
+function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabinet, reactivate) {
   const details = () => dialog.showMessageBox({
     title: "AutoRemHub СТО", message: status().state,
     detail: [
@@ -266,6 +345,7 @@ function WindowMenu(mode, problem, openCloud, openLocal, lastSync, status, cabin
       { label: "Открыть онлайн-кабинет", accelerator: "Ctrl+Shift+O", click: openCloud },
       { label: mode === "setup" ? "Настроить офлайн-кабинет" : "Открыть локальный кабинет",
         accelerator: "Ctrl+Shift+L", enabled: !!openLocal, click: openLocal },
+      { label: "Настроить резерв заново", enabled: !!reactivate, click: reactivate },
       { label: "Состояние синхронизации", click: details },
     ],
   }, {

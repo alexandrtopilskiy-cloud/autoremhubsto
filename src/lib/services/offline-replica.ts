@@ -145,6 +145,8 @@ export function issueReplicaCode(companyId: string, userId: string) {
       throw new UserError("Код доступен владельцу, назначенному мастером и привязавшему ПК");
     }
     if (device.reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
+    const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { shutdownId: true } });
+    if (sync?.shutdownId) throw new UserError("Резерв отключается или отключён. Для загрузки новой копии нужна новая привязка.");
     const code = randomBytes(24).toString("base64url");
     await tx.offlineWorkstation.update({
       where: { companyId },
@@ -206,6 +208,8 @@ async function serveReplica(
       return { status: 403 } as const;
     }
     if (workstation.reserve.phase !== "ONLINE") return { status: 409 } as const;
+    const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { shutdownId: true } });
+    if (sync?.shutdownId) return { status: 409 } as const;
     const replica = await readReplica(tx, companyId, format);
     if (!input.digest) {
       return { status: 200, body: desktop ? { ...replica, masterUserId: workstation.reserve.master.userId } : replica } as const;

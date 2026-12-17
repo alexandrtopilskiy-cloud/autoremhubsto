@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { POST as pairWorkstationRequest } from "@/app/api/offline/workstation/pair/route";
 import { run } from "@/lib/actions";
@@ -10,7 +10,7 @@ import { registerCompany } from "@/lib/services/accounts";
 import { listCategories } from "@/lib/services/cash-categories";
 import { createClient } from "@/lib/services/clients";
 import { syncOrderTotals } from "@/lib/services/doc-totals";
-import { issueWorkstationCode, revokeWorkstation, setOfflineMaster } from "@/lib/services/offline-reserve";
+import { issueWorkstationCode, requestDesktopShutdown, revokeWorkstation, setOfflineMaster } from "@/lib/services/offline-reserve";
 import { addWork, createOrder } from "@/lib/services/orders";
 
 async function shop(label: string) {
@@ -195,5 +195,37 @@ describe("офлайн-резерв СТО", () => {
       await Promise.allSettled([prior, switching]);
       await prisma.offlineReserve.update({ where: { companyId: a.companyId }, data: { phase: "ONLINE" } });
     }
+  });
+});
+
+describe("безопасное отключение автоматического резерва", () => {
+  it("запрос отключения идемпотентен и не снимает действующую аренду", async () => {
+    const a = await shop("shutdown");
+    await setOfflineMaster(a.companyId, a.userId, a.ownerId);
+    const leaseUntil = new Date(Date.now() + 45000);
+    const deviceId = randomUUID();
+    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId, leaseUntil } });
+    const first = await requestDesktopShutdown(a.companyId, a.userId, deviceId);
+    expect(await requestDesktopShutdown(a.companyId, a.userId, deviceId)).toEqual(first);
+    expect(await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: a.companyId } })).toMatchObject({
+      shutdownId: first.shutdownId, leaseUntil, detachRequestedAt: null,
+    });
+    expect(await requestDesktopShutdown(a.companyId, a.userId, deviceId, true)).toEqual(first);
+    expect(await prisma.offlineDesktopSync.findUniqueOrThrow({ where: { companyId: a.companyId } })).toMatchObject({
+      shutdownId: first.shutdownId, leaseUntil, detachRequestedAt: expect.any(Date),
+    });
+  });
+
+  it("посторонний сотрудник не может отключить резерв, назначенный мастер может", async () => {
+    const a = await shop("shutdown-owner");
+    const b = await shop("shutdown-master");
+    const c = await shop("shutdown-other");
+    const master = await prisma.membership.create({ data: { companyId: a.companyId, userId: b.userId, role: "MECHANIC" } });
+    await prisma.membership.create({ data: { companyId: a.companyId, userId: c.userId, role: "MECHANIC" } });
+    await setOfflineMaster(a.companyId, a.userId, master.id);
+    const deviceId = randomUUID();
+    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId, leaseUntil: new Date(Date.now() + 45000) } });
+    await expect(requestDesktopShutdown(a.companyId, c.userId, deviceId, true)).rejects.toThrow("только владелец");
+    await expect(requestDesktopShutdown(a.companyId, b.userId, deviceId, true)).resolves.toMatchObject({ shutdownId: expect.any(String) });
   });
 });

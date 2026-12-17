@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
@@ -10,8 +10,8 @@ export function lockReserve(tx: Prisma.TransactionClient, companyId: string) {
 }
 
 export async function assertDesktopCanChange(tx: Prisma.TransactionClient, companyId: string) {
-  const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true } });
-  if (sync?.leaseUntil) throw new UserError("Привязка используется автоматическим резервом. Смена мастера и отвязка ПК в этом режиме недоступны.");
+  const sync = await tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { leaseUntil: true, shutdownId: true } });
+  if (sync?.leaseUntil || sync?.shutdownId) throw new UserError("Привязка используется автоматическим резервом. Смена мастера и отвязка ПК в этом режиме недоступны.");
 }
 
 function pairingHash(code: string) {
@@ -51,16 +51,34 @@ export async function setOfflineMaster(companyId: string, actorUserId: string, m
   });
 }
 
+// Caller must hold lockReserve and verify ONLINE, acknowledged shutdown and no detach intent.
+export async function retireDisabledPairing(tx: Prisma.TransactionClient, identity: {
+  companyId: string; publicKey: string; deviceId: string; shutdownId: string;
+}) {
+  await tx.offlineRetiredKey.create({ data: identity });
+  await tx.offlineDesktopSync.delete({ where: { companyId: identity.companyId } });
+  await tx.offlineWorkstation.delete({ where: { companyId: identity.companyId } });
+}
+
 export function issueWorkstationCode(companyId: string, actorUserId: string) {
   return prisma.$transaction(async (tx) => {
     await lockReserve(tx, companyId);
     const reserve = await tx.offlineReserve.findUnique({
       where: { companyId },
-      include: { master: { select: { userId: true } }, workstation: { select: { pairedAt: true } } },
+      include: { master: { select: { userId: true } }, workstation: { select: { pairedAt: true, publicKey: true } } },
     });
     if (reserve?.master.userId !== actorUserId) throw new UserError("Код может получить только мастер офлайн-резерва");
     if (reserve.phase !== "ONLINE") throw new UserError(OFFLINE_READ_ONLY_MESSAGE);
-    if (reserve.workstation?.pairedAt) throw new UserError("Владелец должен сначала отвязать текущий ПК");
+    if (reserve.workstation?.pairedAt) {
+      const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
+      if (!state?.shutdownId && !state?.leaseUntil) throw new UserError("Сначала необходимо отвязать текущий ПК");
+      if (!state?.shutdownId || state.leaseUntil !== null || state.localMode !== null || state.detachRequestedAt) {
+        throw new UserError("Сначала завершите отключение автоматического резерва или отвязку ПК");
+      }
+      const publicKey = reserve.workstation.publicKey;
+      if (!publicKey || state.publicKey !== publicKey) throw new UserError("Не совпадают данные отключённого ПК.");
+      await retireDisabledPairing(tx, { companyId, publicKey, deviceId: state.deviceId, shutdownId: state.shutdownId });
+    }
 
     const code = randomBytes(24).toString("base64url");
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -117,6 +135,8 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
 
   return prisma.$transaction(async (tx) => {
     await lockReserve(tx, pending.companyId);
+    if (await tx.offlineRetiredKey.findUnique({ where: { companyId_publicKey: { companyId: pending.companyId, publicKey } } })) return false;
+    if (await tx.offlineDetachReceipt.findFirst({ where: { companyId: pending.companyId, publicKey } })) return false;
     const now = new Date();
     const result = await tx.offlineWorkstation.updateMany({
       where: {
@@ -128,5 +148,33 @@ export async function pairWorkstation(input: z.infer<typeof workstationPairingSc
       data: { pairingHash: null, pairingExpiresAt: null, publicKey, name: input.name, pairedAt: now },
     });
     return result.count === 1;
+  });
+}
+
+/** Request a cooperative shutdown; never release the lease here. */
+export function requestDesktopShutdown(companyId: string, actorUserId: string, expectedDeviceId: string, detach = false) {
+  return prisma.$transaction(async tx => {
+    await lockReserve(tx, companyId);
+    const actor = await tx.membership.findUnique({ where: { userId_companyId: { userId: actorUserId, companyId } } });
+    const reserve = await tx.offlineReserve.findUnique({ where: { companyId }, select: { masterMembershipId: true } });
+    if (!actor || actor.platformBlockedAt || (actor.role !== "OWNER" && actor.id !== reserve?.masterMembershipId)) {
+      throw new UserError("Отключить резерв может только владелец СТО или назначенный мастер");
+    }
+    const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { platformBlockedAt: true } });
+    if (company.platformBlockedAt) throw new UserError("СТО заблокирована");
+    const state = await tx.offlineDesktopSync.findUnique({ where: { companyId } });
+    if (!state || state.localMode !== null || (!state.leaseUntil && !state.shutdownId)) throw new UserError("Автоматический резерв не активен");
+    if (state.deviceId !== expectedDeviceId) throw new UserError("Резервный ПК изменился. Обновите страницу.");
+    if (state.shutdownId) {
+      if (detach && !state.detachRequestedAt) await tx.offlineDesktopSync.update({ where: { companyId }, data: { detachRequestedAt: new Date() } });
+      return { shutdownId: state.shutdownId };
+    }
+    const shutdownId = randomUUID();
+    // Invalidate any outstanding setup/snapshot code under the same lock.
+    await tx.offlineWorkstation.updateMany({
+      where: { companyId }, data: { replicaCodeHash: null, replicaCodeExpiry: null, replicaVerifiedAt: null },
+    });
+    await tx.offlineDesktopSync.update({ where: { companyId }, data: { shutdownId, shutdownRequestedAt: new Date(), ...(detach ? { detachRequestedAt: new Date() } : {}) } });
+    return { shutdownId };
   });
 }

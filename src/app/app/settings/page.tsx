@@ -45,14 +45,18 @@ function OrgFields({ o = {} }: { o?: Org }) {
 
 export default async function SettingsPage() {
   const s = await requireSession();
-  const [company, orgs, workplaces, members, reserve] = await Promise.all([
+  const manageReserve = s.role === "OWNER" && !isLocalRuntime();
+  const [company, orgs, workplaces, members, reserve, sync] = await Promise.all([
     getCompany(s.companyId),
     listOrganizations(s.companyId),
     listWorkplaces(s.companyId, { all: true }),
     s.role === "OWNER" ? listMembers(s.companyId) : [],
-    s.role === "OWNER" ? prisma.offlineReserve.findUnique({
+    manageReserve ? prisma.offlineReserve.findUnique({
       where: { companyId: s.companyId },
-      include: { workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true } } },
+      include: { workstation: { select: { name: true, pairedAt: true, pairingExpiresAt: true, publicKey: true } } },
+    }) : null,
+    manageReserve ? prisma.offlineDesktopSync.findUnique({
+      where: { companyId: s.companyId }, select: { deviceId: true, publicKey: true, leaseUntil: true, shutdownId: true, detachRequestedAt: true },
     }) : null,
   ]);
   return (
@@ -67,7 +71,7 @@ export default async function SettingsPage() {
         Настройки СТО
       </PageTitle>
       <Allowed perms={s.perms} section="settings">
-        {s.role === "OWNER" && <OfflineReserveCard members={members} reserve={reserve} isOfflineMaster={s.isOfflineMaster} />}
+        {manageReserve && <OfflineReserveCard members={members} reserve={reserve} sync={sync} isOfflineMaster={s.isOfflineMaster} />}
         <Card title="Компания">
           <ActionForm action={updateCompanyAction} className="flex flex-wrap items-end gap-3">
             <Field label="Название СТО" className="min-w-64 flex-1">
