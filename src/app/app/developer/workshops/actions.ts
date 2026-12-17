@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { fields, run, type FormState } from "@/lib/actions";
 import { UserError } from "@/lib/errors";
 import { requirePlatformAdmin } from "@/lib/platform-access";
+import { emergencyResetOfflineReserve } from "@/lib/services/platform-offline-reset";
 import {
   changeWorkshopBlock, changeWorkshopMemberBlock, confirmPlatformPassword, deletePlatformWorkshop,
   resetWorkshopMemberPassword, WORKSHOPS_PATH,
@@ -49,4 +50,22 @@ export async function deleteWorkshopAction(companyId: string, _: FormState, fd: 
   if (!result?.ok) return result;
   revalidatePath(WORKSHOPS_PATH);
   redirect(WORKSHOPS_PATH);
+}
+
+export async function emergencyResetOfflineReserveAction(companyId: string, _: FormState, fd: FormData) {
+  const actor = await requirePlatformAdmin();
+  const result = await run(() => emergencyResetOfflineReserve(companyId, actor.userId, {
+    token: fd.get("token"),
+    reason: fd.get("reason"),
+    confirmation: fd.get("confirmation"),
+    stopped: fd.get("stopped"),
+    administratorPassword: fd.get("administratorPassword"),
+  }));
+  if (result?.ok) {
+    revalidatePath(WORKSHOPS_PATH);
+    revalidatePath(`${WORKSHOPS_PATH}/${companyId}`);
+    revalidatePath("/app/settings");
+    revalidatePath("/app/offline-device");
+  }
+  return result;
 }

@@ -1554,9 +1554,30 @@ model OfflineRetiredKey {
   companyId String
   publicKey String
   retiredAt DateTime @default(now())
-  // Identity of the acknowledged shutdown; null only for older retirement rows.
+  // Identity of an acknowledged shutdown; null for legacy or emergency revocation.
   deviceId String?
   shutdownId String? @db.Uuid
 
   @@id([companyId, publicKey])
+}
+
+
+// Platform-only audit. Intentionally not replicated to offline cabinets or removed
+// with a workshop; audit identifiers do not reference mutable business records.
+model OfflineEmergencyReset {
+  id                  String              @id @default(uuid()) @db.Uuid
+  companyId           String
+  actorUserId         String
+  createdAt           DateTime            @default(now())
+  reason              String
+  previousPhase       OfflineReservePhase
+  previousLeaseUntil  DateTime?
+  previousShutdownId  String?             @db.Uuid
+  previousSyncId      String?
+  hadCheckpoint       Boolean
+  deviceId            String?
+  workstationName     String?
+  retiredKeyCount     Int
+
+  @@index([companyId, createdAt])
 }

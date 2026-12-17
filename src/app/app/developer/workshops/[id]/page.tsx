@@ -8,7 +8,8 @@ import { requirePlatformAdmin } from "@/lib/platform-access";
 import { isLocalRuntime } from "@/lib/local-runtime";
 import { roleLabel } from "@/lib/roles";
 import { getPlatformWorkshop, WORKSHOPS_PATH } from "@/lib/services/platform-admin";
-import { deleteWorkshopAction, resetWorkshopPasswordAction, setWorkshopBlockedAction, setWorkshopMemberBlockedAction } from "../actions";
+import { getPlatformOfflineReset } from "@/lib/services/platform-offline-reset";
+import { emergencyResetOfflineReserveAction, deleteWorkshopAction, resetWorkshopPasswordAction, setWorkshopBlockedAction, setWorkshopMemberBlockedAction } from "../actions";
 
 export default async function WorkshopPage({ params }: { params: Promise<{ id: string }> }) {
   const actor = await requirePlatformAdmin();
@@ -17,6 +18,7 @@ export default async function WorkshopPage({ params }: { params: Promise<{ id: s
   if (!workshop) notFound();
   const ownWorkshop = actor.companyId === id;
   const blocked = Boolean(workshop.platformBlockedAt);
+  const reserve = await getPlatformOfflineReset(id);
 
   return <div className="space-y-4">
     <PageTitle tab={workshop.name} actions={
@@ -42,6 +44,44 @@ export default async function WorkshopPage({ params }: { params: Promise<{ id: s
       </ActionForm>}
       {ownWorkshop && <p className="mt-3 text-sm text-slate-500">Блокировка и удаление текущей СТО недоступны из её кабинета.</p>}
     </Card>
+
+    {reserve && <Card title="Автономный резерв" actions={
+      <Badge tone={reserve.available ? "amber" : "slate"}>{reserve.phase}</Badge>
+    }>
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-slate-500">Резервный ПК</dt><dd>{reserve.workstationName ?? "Не привязан"}</dd></div>
+        <div><dt className="text-slate-500">Идентификатор ПК</dt><dd className="break-all">{reserve.deviceId ?? "—"}</dd></div>
+        <div><dt className="text-slate-500">Последнее разрешение записи до</dt><dd>{reserve.leaseUntil ? reserve.leaseUntil.toISOString() : "—"}</dd></div>
+        <div><dt className="text-slate-500">Операция резерва</dt><dd>{reserve.detachPending ? "Ожидается отвязка" : reserve.shutdownPending ? "Ожидается отключение" : "—"}</dd></div>
+        <div><dt className="text-slate-500">Контрольная точка синхронизации</dt><dd>{reserve.hasCheckpoint ? "Есть" : "Нет"}</dd></div>
+      </dl>
+      {reserve.available && <details className="mt-4">
+        <summary className="cursor-pointer font-medium text-red-700">Аварийный сброс автономного резерва</summary>
+        <div className="my-3 space-y-2 text-sm text-slate-700">
+          <p>Только для восстановления после сбоя, когда штатное отключение невозможно. Текущие серверные данные сохранятся; несинхронизированные локальные изменения будут потеряны. Уже применённые к серверу изменения не откатываются.</p>
+          <p>Остановите старое ПК-приложение на месте, исключите использование его локальной базы, дождитесь истечения разрешения записи и создайте резервную копию. После сброса нужен новый ключ и новая привязка. Старую локальную базу не удаляйте до окончания проверки.</p>
+          {blocked && <p className="text-amber-800">Отдельная блокировка СТО администратором сохранится.</p>}
+        </div>
+        <ActionForm action={emergencyResetOfflineReserveAction.bind(null, id)} className="max-w-lg space-y-3" inlineMessage reset successMessage="Аварийный сброс выполнен">
+          <input type="hidden" name="token" value={reserve.token} />
+          <Field label="Причина аварийного сброса"><Input name="reason" required minLength={3} maxLength={500} /></Field>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="stopped" value="yes" required className="mt-1" />
+            <span>Подтверждаю остановку старого ПК, отказ от его локальной базы и возможную потерю несинхронизированных изменений.</span>
+          </label>
+          <Field label="Введите СБРОС"><Input name="confirmation" required autoComplete="off" /></Field>
+          <Field label="Ваш текущий пароль"><Input name="administratorPassword" type="password" autoComplete="current-password" required /></Field>
+          <Submit variant="danger">Выполнить аварийный сброс</Submit>
+        </ActionForm>
+      </details>}
+      {reserve.lastReset && <div className="mt-4 border-t pt-3 text-sm">
+        <p className="font-medium">Последний аварийный сброс: {reserve.lastReset.createdAt.toISOString()}</p>
+        <p className="break-all">Администратор: {reserve.lastReset.actorUserId}</p>
+        <p className="break-all">Причина: {reserve.lastReset.reason}</p>
+        <p>Предыдущее состояние: {reserve.lastReset.previousPhase}</p>
+      </div>}
+      {!reserve.available && <p className="mt-3 text-sm text-slate-500">Нет доступного для аварийного сброса серверного состояния резерва.</p>}
+    </Card>}
 
     <Card title="Аккаунты">
       <div className="overflow-x-auto">
