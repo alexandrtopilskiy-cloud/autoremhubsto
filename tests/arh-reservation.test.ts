@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
 import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/services/arh-connection";
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
-import { confirmArhHold, createArhHold, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
+import { confirmArhHold, createArhHold, getArhReservation, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment } from "@/lib/services/appointments";
 import { issueWorkstationCode, setOfflineMaster, revokeWorkstation } from "@/lib/services/offline-reserve";
 import { desktopFormat, readReplica, replicaFormat } from "@/lib/services/offline-replica";
@@ -234,6 +234,76 @@ describe("dormant ARH hold lifecycle", () => {
       .rejects.toMatchObject({ code: "reservation_state_conflict" });
     await expect(createArhHold(a.token, { ...a.input, commandId: randomUUID(), requestId: randomUUID() }))
       .resolves.toMatchObject({ state: "HELD" });
+  });
+
+
+  it("starts a fresh cycle only after release with a strictly newer revision and keeps exact historical lookups", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const release = transition(a, hold.reservationId);
+    const released = await releaseArhHold(a.token, release);
+    expect(await getArhReservation(a.token, { requestId: a.input.requestId })).toEqual(released);
+    for (const revision of [3, 4]) {
+      await expect(createArhHold(a.token, { ...a.input, commandId: randomUUID(), revision }))
+        .rejects.toMatchObject({ code: "stale_revision" });
+    }
+    const next = { ...a.input, commandId: randomUUID(), revision: 5 };
+    const reopened = await createArhHold(a.token, next);
+    expect(reopened).toMatchObject({ requestId: hold.requestId, revision: 5, state: "HELD" });
+    expect(reopened.reservationId).not.toBe(hold.reservationId);
+    expect(await createArhHold(a.token, next)).toEqual(reopened);
+    expect(await getArhReservation(a.token, { requestId: a.input.requestId })).toEqual(reopened);
+    expect(await getArhReservation(a.token, { reservationId: hold.reservationId })).toEqual(released);
+    expect(await releaseArhHold(a.token, release)).toEqual(released);
+    await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(confirmArhHold(a.token, { ...release, revision: 6, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(rebookArhHold(a.token, { ...next, reservationId: hold.reservationId, revision: 6, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(createArhHold(a.token, { ...next, commandId: randomUUID(), revision: 6 }))
+      .rejects.toMatchObject({ code: "reservation_exists" });
+
+    expect(await prisma.arhReservation.count({ where: { companyId: a.companyId, requestId: hold.requestId } })).toBe(2);
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId, stage: "CANCELLED" } })).toBe(2);
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId, stage: "NEW" } })).toBe(2);
+
+    // Database invariant, independently of the service's schedule lock.
+    await expect(prisma.arhReservation.create({ data: {
+      companyId: a.companyId, connectionId: a.connectionId, requestId: hold.requestId,
+      commandId: randomUUID(), requestRevision: 7, payloadHash: "a".repeat(64),
+      routeSnapshot: a.input.route, operationsSnapshot: a.input.availability.operations,
+    } })).rejects.toThrow();
+
+    const latestRelease = await releaseArhHold(a.token, {
+      ...release, reservationId: reopened.reservationId, revision: 6, commandId: randomUUID(),
+    });
+    expect(await getArhReservation(a.token, { requestId: hold.requestId })).toEqual(latestRelease);
+    await expect(createArhHold(a.token, { ...next, revision: 6, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "stale_revision" });
+    expect(await createArhHold(a.token, { ...next, revision: 7, commandId: randomUUID() }))
+      .toMatchObject({ state: "HELD", revision: 7 });
+  });
+
+  it("serializes concurrent new cycles and prevents another hold after confirmation", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    await releaseArhHold(a.token, transition(a, hold.reservationId));
+    const next = { ...a.input, revision: 5, commandId: randomUUID() };
+    const results = await Promise.allSettled([
+      createArhHold(a.token, next),
+      createArhHold(a.token, { ...next, commandId: randomUUID() }),
+    ]);
+    const successes = results.filter(r => r.status === "fulfilled");
+    expect(successes).toHaveLength(1);
+    expect(results.filter(r => r.status === "rejected")[0]).toMatchObject({ reason: { code: "reservation_exists" } });
+    const latest = await getArhReservation(a.token, { requestId: hold.requestId });
+    const confirmed = await confirmArhHold(a.token, {
+      ...transition(a, latest.reservationId), revision: 6, commandId: randomUUID(),
+    });
+    expect(confirmed).toMatchObject({ state: "CONFIRMED", revision: 6 });
+    await expect(createArhHold(a.token, { ...next, revision: 7, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "reservation_exists" });
+    expect(await prisma.arhReservation.count({ where: { companyId: a.companyId } })).toBe(2);
   });
 
   it("rejects foreign identity, stale revision, initial command reuse and revoked access; blocks desktop enrollment", async () => {

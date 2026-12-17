@@ -1626,7 +1626,9 @@ model ArhReservation {
 
   @@unique([companyId, id])
   @@unique([companyId, connectionId, id])
-  @@unique([companyId, connectionId, requestId])
+  // The SQL migration also owns a partial unique index on active (HELD/CONFIRMED)
+  // cycles. Released history may coexist for the same request UUID.
+  @@unique([companyId, connectionId, requestId, requestRevision], map: "ArhReservation_request_revision_key")
   @@unique([companyId, connectionId, commandId])
 }
 

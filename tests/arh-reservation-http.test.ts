@@ -132,8 +132,18 @@ describe("gated reservation HTTP contract", () => {
     expect(await body(await release(post(a.token, { ...command, revision: 3 }, path), context(held.reservationId)), 409))
       .toEqual({ error: "idempotency_conflict" });
     expect(await body(await byId(get(a.token, "/" + held.reservationId), context(held.reservationId)), 200)).toEqual(released);
-    expect(await body(await create(post(a.token, next)), 200)).toMatchObject({ state: "HELD" });
+    expect(await body(await byRequest(get(a.token, "?requestId=" + held.requestId)), 200)).toEqual(released);
+    const reopen = { ...a.input, commandId: randomUUID(), revision: 3 };
+    expect(await body(await create(post(a.token, { ...reopen, revision: 2 })), 409)).toEqual({ error: "stale_revision" });
+    const second = await body(await create(post(a.token, reopen)), 200);
+    expect(second).toMatchObject({ requestId: held.requestId, state: "HELD", revision: 3 });
+    expect(second.reservationId).not.toBe(held.reservationId);
+    expect(await body(await byRequest(get(a.token, "?requestId=" + held.requestId)), 200)).toEqual(second);
+    expect(await body(await byId(get(a.token, "/" + held.reservationId), context(held.reservationId)), 200)).toEqual(released);
+    expect(await body(await release(post(a.token, command, path), context(held.reservationId)), 200)).toEqual(released);
+    expect(await body(await create(post(a.token, next)), 409)).toEqual({ error: "slot_conflict", operationId: "line-1" });
     expect(await prisma.appointment.count({ where: { stage: "CANCELLED" } })).toBe(1);
+    expect(await prisma.appointment.count({ where: { stage: "NEW" } })).toBe(1);
   });
 
   it("scopes every lookup and mutation to the authenticated connection and denies revoked credentials", async () => {
