@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
 import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/services/arh-connection";
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
-import { createArhHold } from "@/lib/services/arh-reservation";
+import { confirmArhHold, createArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment } from "@/lib/services/appointments";
 
 const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
@@ -170,5 +170,130 @@ describe("dormant atomic ARH hold foundation", () => {
     await expect(prisma.appointment.update({ where: { id: ordinary.id }, data: { stage: "CANCELLED" } })).resolves.toMatchObject({ stage: "CANCELLED" });
     await expect(prisma.appointment.delete({ where: { id: ordinary.id } })).resolves.toMatchObject({ id: ordinary.id });
     expect(await prisma.appointment.count({ where: { companyId: a.companyId } })).toBe(2);
+  });
+});
+
+function transition(a: Awaited<ReturnType<typeof fixture>>, reservationId: string) {
+  return {
+    connectionId: a.connectionId, requestId: a.input.requestId, reservationId,
+    commandId: randomUUID(), revision: a.input.revision + 1,
+  };
+}
+
+describe("dormant ARH hold lifecycle", () => {
+  it("confirms all existing slots in place and replays without allocating anything new", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const before = await prisma.appointment.findMany({ where: { companyId: a.companyId }, orderBy: { id: "asc" } });
+    // The label/stage alone must never authorize this mutation.
+    await expect(prisma.appointment.update({
+      where: { id: before[0].id }, data: { stage: "CONFIRMED", reason: "запись ARH" },
+    })).rejects.toThrow();
+    const command = transition(a, hold.reservationId);
+    const result = await confirmArhHold(a.token, command);
+    expect(result).toEqual({ ...hold, state: "CONFIRMED", revision: 4 });
+    expect(await confirmArhHold(a.token, command)).toEqual(result);
+    expect(await prisma.appointment.findMany({ where: { companyId: a.companyId }, orderBy: { id: "asc" } }))
+      .toEqual(before.map(appt => ({ ...appt, stage: "CONFIRMED", reason: "запись ARH" })));
+    expect(await prisma.arhReservationCommand.count()).toBe(1);
+    await expect(confirmArhHold(a.token, { ...command, revision: 5 })).rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(releaseArhHold(a.token, command)).rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(releaseArhHold(a.token, { ...command, revision: 5, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(prisma.appointment.update({
+      where: { id: before[0].id }, data: { stage: "CANCELLED" },
+    })).rejects.toThrow();
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.first.id, date: tomorrow, start: "09:15", end: "09:30", contactName: "Local client",
+    })).rejects.toThrow();
+  });
+
+  it("releases the complete hold, frees capacity, preserves history and cannot resurrect the hold", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const command = transition(a, hold.reservationId);
+    const result = await releaseArhHold(a.token, command);
+    expect(result).toEqual({ ...hold, state: "RELEASED", revision: 4 });
+    expect(await releaseArhHold(a.token, command)).toEqual(result);
+    const appointments = await prisma.appointment.findMany({ where: { companyId: a.companyId } });
+    expect(appointments).toHaveLength(2);
+    expect(appointments.every(appt => appt.stage === "CANCELLED" && appt.reason === "резерв ARH снят")).toBe(true);
+    expect(await prisma.arhReservationSegment.count()).toBe(2);
+    await expect(prisma.appointment.delete({ where: { id: appointments[0].id } })).rejects.toThrow();
+    const context = await authenticateArhToken(a.token);
+    const preview = await getArhAvailability(context!, a.token, availabilityInput.parse(a.input.availability));
+    expect(preview.routes[0].start).toBe(at("09:00"));
+    await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(createArhHold(a.token, { ...a.input, commandId: command.commandId, requestId: randomUUID() }))
+      .rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(confirmArhHold(a.token, { ...command, revision: 5, commandId: randomUUID() }))
+      .rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(createArhHold(a.token, { ...a.input, commandId: randomUUID(), requestId: randomUUID() }))
+      .resolves.toMatchObject({ state: "HELD" });
+  });
+
+  it("rejects foreign identity, stale revision, initial command reuse and offline/revoked access", async () => {
+    const a = await fixture(1), b = await fixture(2);
+    const hold = await createArhHold(a.token, a.input);
+    const command = transition(a, hold.reservationId);
+    await expect(confirmArhHold(b.token, command)).rejects.toMatchObject({ code: "unauthorized" });
+    await expect(releaseArhHold(b.token, { ...command, connectionId: b.connectionId }))
+      .rejects.toMatchObject({ code: "reservation_not_found" });
+    await expect(confirmArhHold(a.token, { ...command, reservationId: "unknown" }))
+      .rejects.toMatchObject({ code: "reservation_not_found" });
+    await expect(confirmArhHold(a.token, { ...command, revision: a.input.revision }))
+      .rejects.toMatchObject({ code: "stale_revision" });
+    await expect(confirmArhHold(a.token, { ...command, commandId: a.input.commandId }))
+      .rejects.toMatchObject({ code: "idempotency_conflict" });
+    await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId: "test-device", leaseUntil: new Date(Date.now() + 60_000) } });
+    await expect(releaseArhHold(a.token, command)).rejects.toMatchObject({ code: "station_unavailable" });
+    await prisma.offlineDesktopSync.delete({ where: { companyId: a.companyId } });
+    await prisma.arhConnection.update({ where: { companyId: a.companyId }, data: { active: false, revokedAt: new Date() } });
+    await expect(confirmArhHold(a.token, command)).rejects.toMatchObject({ code: "unauthorized" });
+    expect(await prisma.arhReservationCommand.count()).toBe(0);
+    expect(await prisma.arhReservation.findUniqueOrThrow({ where: { id: hold.reservationId } })).toMatchObject({ state: "HELD", requestRevision: 3 });
+  });
+
+  it("serializes competing confirm/release commands and identical replays", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const command = transition(a, hold.reservationId);
+    const results = await Promise.allSettled([
+      confirmArhHold(a.token, command),
+      releaseArhHold(a.token, { ...command, commandId: randomUUID() }),
+    ]);
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(r => r.status === "rejected")[0]).toMatchObject({ reason: { code: "stale_revision" } });
+    const row = await prisma.arhReservation.findUniqueOrThrow({ where: { id: hold.reservationId } });
+    const expectedStage = row.state === "CONFIRMED" ? "CONFIRMED" : "CANCELLED";
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId, stage: expectedStage } })).toBe(2);
+    expect(await prisma.arhReservationCommand.count()).toBe(1);
+
+    const b = await fixture(2);
+    const other = await createArhHold(b.token, b.input);
+    const replay = transition(b, other.reservationId);
+    const confirmed = await Promise.all([confirmArhHold(b.token, replay), confirmArhHold(b.token, replay)]);
+    expect(confirmed[0]).toEqual(confirmed[1]);
+    expect(await prisma.arhReservationCommand.count()).toBe(2);
+  });
+
+  it("rejects a disabled post or legacy overlap on confirmation without any partial transition", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const command = transition(a, hold.reservationId);
+    await prisma.workplace.update({ where: { id: a.second.id }, data: { active: false } });
+    await expect(confirmArhHold(a.token, command)).rejects.toMatchObject({ code: "no_capable_post" });
+    await prisma.workplace.update({ where: { id: a.second.id }, data: { active: true } });
+    // A legacy insert can still bypass the service-level scheduling lock.
+    const overlap = await prisma.appointment.create({ data: {
+      companyId: a.companyId, workplaceId: a.second.id, startAt: new Date(at("10:00")), endAt: new Date(at("11:00")),
+    } });
+    await expect(confirmArhHold(a.token, command)).rejects.toMatchObject({ code: "slot_conflict", operationId: "line-2" });
+    expect(await prisma.arhReservationCommand.count()).toBe(0);
+    expect(await prisma.arhReservation.findUniqueOrThrow({ where: { id: hold.reservationId } })).toMatchObject({ state: "HELD", requestRevision: 3 });
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId, stage: "NEW", reason: "зарезервировано ARH" } })).toBe(2);
+    await prisma.appointment.delete({ where: { id: overlap.id } });
+    await expect(confirmArhHold(a.token, command)).resolves.toMatchObject({ state: "CONFIRMED" });
   });
 });
