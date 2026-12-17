@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
 import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/services/arh-connection";
@@ -150,7 +150,8 @@ describe("dormant atomic ARH hold foundation", () => {
     await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "station_unavailable" });
     await prisma.offlineDesktopSync.delete({ where: { companyId: a.companyId } });
     await prisma.offlineReserve.create({ data: { companyId: a.companyId, masterMembershipId: a.master.id, phase: "ONLINE" } });
-    await prisma.offlineWorkstation.create({ data: { companyId: a.companyId, name: "PC", pairedAt: new Date() } });
+    const publicKey = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+    await prisma.offlineWorkstation.create({ data: { companyId: a.companyId, name: "PC", pairedAt: new Date(), publicKey } });
     await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "station_unavailable" });
     await prisma.arhConnection.update({ where: { companyId: b.companyId }, data: { active: false, revokedAt: new Date() } });
     await expect(createArhHold(b.token, b.input)).rejects.toMatchObject({ code: "unauthorized" });
