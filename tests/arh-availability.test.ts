@@ -123,7 +123,7 @@ describe("authenticated read-only ARH availability", () => {
   it("fails closed during expired lease, pending detach and offline phases", async () => {
     const a = await fixture(1);
     await prisma.offlineDesktopSync.create({ data: { companyId: a.companyId, deviceId: "test-device", leaseUntil: new Date(Date.now() - 60000) } });
-    let response = await call(a);
+    const response = await call(a);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "station_unavailable" });
     await prisma.offlineDesktopSync.update({ where: { companyId: a.companyId }, data: { leaseUntil: new Date(Date.now() + 60000), shutdownId: randomUUID(), detachRequestedAt: new Date() } });
