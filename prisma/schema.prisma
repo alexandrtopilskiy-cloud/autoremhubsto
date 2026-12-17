@@ -1619,6 +1619,7 @@ model ArhReservation {
   payloadHash     String              @db.VarChar(64)
   state           ArhReservationState @default(HELD)
   routeSnapshot   Json
+  operationsSnapshot Json?
   createdAt       DateTime            @default(now())
   segments        ArhReservationSegment[]
   commands        ArhReservationCommand[]
@@ -1651,6 +1652,8 @@ model ArhReservationCommand {
   reservation    ArhReservation      @relation(fields: [companyId, connectionId, reservationId], references: [companyId, connectionId, id], onDelete: Restrict)
   revision       Int
   target         ArhReservationState
+  routeBefore    Json?
+  routeAfter     Json?
   payloadHash    String              @db.VarChar(64)
   createdAt      DateTime            @default(now())
 

@@ -32,6 +32,8 @@ export const holdInput = z.object({
   route: routeSchema,
 }).strict();
 
+export const rebookInput = holdInput.extend({ reservationId: id }).strict();
+
 type HoldInput = z.infer<typeof holdInput>;
 type Route = z.infer<typeof routeSchema>;
 type Tx = Prisma.TransactionClient;
@@ -158,8 +160,8 @@ async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<t
       desktopSync: { select: { companyId: true } },
     },
   });
-  // Cloud-only foundation. Until the reciprocal activation gate and replica
-  // protocol are implemented, even a paired but inactive PC is not eligible.
+  // Reciprocal offline gate exists, but replicas are not yet compatible.
+  // Even a paired but inactive PC is not eligible.
   if ((company.offlineReserve && company.offlineReserve.phase !== "ONLINE") ||
       company.offlineReserve?.workstation || company.desktopSync) {
     throw new ReservationError("station_unavailable");
@@ -167,11 +169,56 @@ async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<t
   return company;
 }
 
+/** Validates the full route under schedule lock; only a verified existing
+ * hold may supply its own linked appointments as capacity exclusions. */
+async function validatePlacement(
+  tx: Tx, companyId: string, company: { utcOffset: number; dayStart: number; dayEnd: number },
+  input: HoldInput, ownAppointmentIds: string[] = [],
+) {
+  const ops = input.availability.operations;
+  const identities = [...new Map(ops.map(op => [
+    JSON.stringify([op.groupCode, op.groupName]), { remoteGroupCode: op.groupCode, remoteGroupName: op.groupName },
+  ])).values()];
+  const workIds = [...new Set(ops.map(op => op.workTypeId))];
+  const overrides = await tx.arhWorkMapping.findMany({ where: { companyId, remoteWorkTypeId: { in: workIds } } });
+  const mappings = await tx.arhWorkGroupMapping.findMany({ where: { companyId, OR: identities } });
+  const groups = new Map(ops.map(op => [
+    op.operationId, resolveArhWorkGroup({ id: op.workTypeId, groupCode: op.groupCode, groupName: op.groupName }, overrides, mappings),
+  ]));
+  const postIds = [...new Set(input.route.segments.map(segment => segment.workplaceId))].sort();
+  // Also fence post deactivation/deletion, which does not currently use
+  // the scheduling lock everywhere.
+  const posts = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Workplace" WHERE "companyId" = ${companyId}
+      AND active AND id IN (${Prisma.join(postIds)}) ORDER BY id FOR SHARE
+  `;
+  const availablePosts = new Set(posts.map(post => post.id));
+  const capabilities = await tx.workplaceCapability.findMany({
+    where: { companyId, workplaceId: { in: postIds } },
+    select: { workplaceId: true, workGroupId: true },
+  });
+  checkRoute(input, company, Date.now());
+  for (const segment of input.route.segments) {
+    const group = groups.get(segment.operationId);
+    if (!group) throw new ReservationError("missing_mapping", segment.operationId);
+    if (!availablePosts.has(segment.workplaceId) || !capabilities.some(cap =>
+      cap.workplaceId === segment.workplaceId && cap.workGroupId === group)) {
+      throw new ReservationError("no_capable_post", segment.operationId);
+    }
+    try {
+      await checkBookingSlot(tx, companyId, segment.workplaceId, new Date(segment.start), new Date(segment.end), undefined, ownAppointmentIds);
+    } catch (error) {
+      if (error instanceof UserError) throw new ReservationError("slot_conflict", segment.operationId);
+      throw error;
+    }
+  }
+}
+
 /**
  * Dormant service (not wired to any HTTP route, UI or workflow).
  * Creates an entire hold or nothing; only one initial hold for a given ARH
- * request. Confirmation and release use the explicit lifecycle commands below; rebooking remains separate.
- * Activation requires guarding all legacy writers and offline enrollment.
+ * request. Confirm, release and rebook use explicit lifecycle commands below.
+ * Activation still requires guarding legacy writers and supporting reconciliation.
  */
 export async function createArhHold(token: string, raw: unknown) {
   if (isLocalRuntime()) throw new ReservationError("station_unavailable");
@@ -197,8 +244,10 @@ export async function createArhHold(token: string, raw: unknown) {
     });
     if (previous) {
       if (previous.payloadHash !== payloadHash) throw new ReservationError("idempotency_conflict");
-      // An old hold command cannot resurrect or masquerade as an active hold.
-      if (previous.state !== "HELD") throw new ReservationError("reservation_state_conflict");
+      // An old hold command must not masquerade as a newly moved active hold.
+      if (previous.state !== "HELD" || await tx.arhReservationCommand.findFirst({
+        where: { companyId, reservationId: previous.id }, select: { commandId: true },
+      })) throw new ReservationError("reservation_state_conflict");
       return reservationResult(previous);
     }
     if (await tx.arhReservation.findUnique({
@@ -206,50 +255,17 @@ export async function createArhHold(token: string, raw: unknown) {
       select: { id: true },
     })) throw new ReservationError("reservation_exists");
 
-    const ops = input.availability.operations;
-    const identities = [...new Map(ops.map(op => [
-      JSON.stringify([op.groupCode, op.groupName]), { remoteGroupCode: op.groupCode, remoteGroupName: op.groupName },
-    ])).values()];
-    const workIds = [...new Set(ops.map(op => op.workTypeId))];
-    const overrides = await tx.arhWorkMapping.findMany({ where: { companyId, remoteWorkTypeId: { in: workIds } } });
-    const mappings = await tx.arhWorkGroupMapping.findMany({ where: { companyId, OR: identities } });
-    const groups = new Map(ops.map(op => [
-      op.operationId, resolveArhWorkGroup({ id: op.workTypeId, groupCode: op.groupCode, groupName: op.groupName }, overrides, mappings),
-    ]));
-    const postIds = [...new Set(input.route.segments.map(segment => segment.workplaceId))].sort();
-    // Also fence post deactivation/deletion, which does not currently use
-    // the scheduling lock everywhere.
-    const posts = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "Workplace" WHERE "companyId" = ${companyId}
-        AND active AND id IN (${Prisma.join(postIds)}) ORDER BY id FOR SHARE
-    `;
-    const availablePosts = new Set(posts.map(post => post.id));
-    const capabilities = await tx.workplaceCapability.findMany({
-      where: { companyId, workplaceId: { in: postIds } },
-      select: { workplaceId: true, workGroupId: true },
-    });
-    checkRoute(input, company, Date.now());
-    for (const segment of input.route.segments) {
-      const group = groups.get(segment.operationId);
-      if (!group) throw new ReservationError("missing_mapping", segment.operationId);
-      if (!availablePosts.has(segment.workplaceId) || !capabilities.some(cap =>
-        cap.workplaceId === segment.workplaceId && cap.workGroupId === group)) {
-        throw new ReservationError("no_capable_post", segment.operationId);
-      }
-      try {
-        await checkBookingSlot(tx, companyId, segment.workplaceId, new Date(segment.start), new Date(segment.end));
-      } catch (error) {
-        if (error instanceof UserError) throw new ReservationError("slot_conflict", segment.operationId);
-        throw error;
-      }
-    }
+    await validatePlacement(tx, companyId, company, input);
 
     // All checks completed before the first write. The same schedule lock
     // remains held until every appointment and metadata row commits.
     if (Date.parse(input.route.start) < Date.now()) throw new ReservationError("invalid_route");
     const route = normalizedRoute(input.route);
     const hold = await tx.arhReservation.create({
-      data: { ...key, requestId: input.requestId, requestRevision: input.revision, payloadHash, routeSnapshot: route },
+      data: {
+        ...key, requestId: input.requestId, requestRevision: input.revision, payloadHash,
+        routeSnapshot: route, operationsSnapshot: input.availability.operations,
+      },
       select: { id: true },
     });
     for (const [ordinal, segment] of route.segments.entries()) {
@@ -359,4 +375,99 @@ export function confirmArhHold(token: string, raw: unknown) {
 
 export function releaseArhHold(token: string, raw: unknown) {
   return transitionArhHold(token, raw, "RELEASED");
+}
+
+/**
+ * Atomic relocation of a preliminary hold: no changes to work identity,
+ * durations, dependency order or linked appointment IDs. A failed placement
+ * keeps the previous route occupied and leaves no journal entry.
+ */
+export async function rebookArhHold(token: string, raw: unknown) {
+  if (isLocalRuntime()) throw new ReservationError("station_unavailable");
+  const context = await authenticateArhToken(token);
+  if (!context) throw new ReservationError("unauthorized");
+  const parsed = rebookInput.safeParse(raw);
+  if (!parsed.success) throw new ReservationError("invalid_request");
+  const input = parsed.data;
+  if (input.availability.connectionId !== context.connectionId) throw new ReservationError("unauthorized");
+  const serialized = JSON.stringify(input);
+  if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) throw new ReservationError("payload_too_large");
+  const payloadHash = createHash("sha256").update("rebook\n" + serialized).digest("hex");
+  const { companyId, connectionId } = context;
+  const key = { companyId, connectionId, commandId: input.commandId };
+
+  return prisma.$transaction(async tx => {
+    const company = await ensureAuthority(tx, context, token);
+    if (await tx.arhReservation.findUnique({
+      where: { companyId_connectionId_commandId: key }, select: { id: true },
+    })) throw new ReservationError("idempotency_conflict");
+    const previous = await tx.arhReservationCommand.findUnique({
+      where: { companyId_connectionId_commandId: key },
+      include: { reservation: { include: withSegments } },
+    });
+    if (previous) {
+      if (previous.target !== "HELD" || previous.payloadHash !== payloadHash) throw new ReservationError("idempotency_conflict");
+      if (previous.reservation.state !== "HELD" || previous.reservation.requestRevision !== input.revision) {
+        throw new ReservationError("reservation_state_conflict");
+      }
+      const result = reservationResult(previous.reservation);
+      const recorded = routeSchema.safeParse(previous.routeAfter);
+      if (!recorded.success || JSON.stringify(recorded.data) !== JSON.stringify(result.route)) {
+        throw new ReservationError("reservation_inconsistent");
+      }
+      return result;
+    }
+
+    const row = await tx.arhReservation.findUnique({
+      where: { companyId_connectionId_requestId: { companyId, connectionId, requestId: input.requestId } },
+      include: withSegments,
+    });
+    if (!row || row.id !== input.reservationId) throw new ReservationError("reservation_not_found");
+    if (input.revision <= row.requestRevision) throw new ReservationError("stale_revision");
+    if (row.state !== "HELD") throw new ReservationError("reservation_state_conflict");
+    const current = reservationResult(row);
+
+    // Reparse stored JSONB via the canonical schema (object property order in
+    // PostgreSQL JSONB is not guaranteed). Older rows without this snapshot can
+    // still confirm/release, but must not be relocated with guessed identities.
+    const original = availabilityInput.safeParse({ ...input.availability, operations: row.operationsSnapshot });
+    if (!original.success) throw new ReservationError("operation_snapshot_unavailable");
+    if (JSON.stringify(original.data.operations) !== JSON.stringify(input.availability.operations) ||
+        current.route.segments.length !== input.route.segments.length ||
+        current.route.segments.some((segment, i) => {
+          const proposed = input.route.segments[i];
+          return segment.operationId !== proposed.operationId || segment.durationMinutes !== proposed.durationMinutes ||
+            segment.reservedMinutes !== proposed.reservedMinutes;
+        })) throw new ReservationError("operation_set_changed");
+
+    const route = normalizedRoute(input.route);
+    // Compare canonical parsed route objects to avoid JSONB key-order differences.
+    if (JSON.stringify(routeSchema.parse(route)) === JSON.stringify(current.route)) {
+      throw new ReservationError("route_unchanged");
+    }
+    await validatePlacement(tx, companyId, company, input, row.segments.map(segment => segment.appointmentId));
+    if (Date.parse(route.start) < Date.now()) throw new ReservationError("invalid_route");
+    await tx.arhReservationCommand.create({
+      data: {
+        ...key, reservationId: row.id, revision: input.revision, target: "HELD", payloadHash,
+        routeBefore: current.route, routeAfter: route,
+      },
+    });
+    await tx.arhReservation.update({
+      where: { id: row.id }, data: { requestRevision: input.revision, routeSnapshot: route },
+    });
+    // The trigger checks exact old/new coordinates from the matching journal
+    // entry. Skip unchanged segments; never detach or recreate an appointment.
+    for (const [i, segment] of route.segments.entries()) {
+      const old = current.route.segments[i];
+      if (old.workplaceId === segment.workplaceId && old.start === segment.start && old.end === segment.end) continue;
+      const linked = row.segments[i];
+      await tx.appointment.update({
+        where: { id: linked.appointmentId, companyId },
+        data: { workplaceId: segment.workplaceId, startAt: new Date(segment.start), endAt: new Date(segment.end) },
+      });
+    }
+    const result = await tx.arhReservation.findUniqueOrThrow({ where: { id: row.id }, include: withSegments });
+    return reservationResult(result);
+  });
 }

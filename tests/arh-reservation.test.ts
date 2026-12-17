@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
 import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/services/arh-connection";
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
-import { confirmArhHold, createArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
+import { confirmArhHold, createArhHold, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment } from "@/lib/services/appointments";
 import { issueWorkstationCode, setOfflineMaster, revokeWorkstation } from "@/lib/services/offline-reserve";
 import { desktopFormat, readReplica, replicaFormat } from "@/lib/services/offline-replica";
@@ -361,5 +361,144 @@ describe("reciprocal ARH / offline enrollment fence", () => {
     const reservations = await prisma.arhReservation.count({ where: { companyId: a.companyId } });
     expect(workstations + reservations).toBe(1);
     expect(await prisma.appointment.count({ where: { companyId: a.companyId } })).toBe(reservations * 2);
+  });
+});
+
+
+function rebooking(a: Awaited<ReturnType<typeof fixture>>, reservationId: string) {
+  const input = structuredClone(a.input);
+  return {
+    ...input, reservationId, commandId: randomUUID(), revision: input.revision + 1,
+    route: {
+      start: at("09:15"), end: at("10:45"),
+      segments: [
+        { ...input.route.segments[0], workplaceId: a.second.id, start: at("09:15"), end: at("10:00") },
+        { ...input.route.segments[1], start: at("10:00"), end: at("10:45") },
+      ],
+    },
+  };
+}
+
+describe("dormant atomic relocation of an ARH hold", () => {
+  it("moves overlapping own slots to another post in place, preserves journal and frees only the old capacity", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const before = await prisma.arhReservationSegment.findMany({
+      where: { companyId: a.companyId }, orderBy: { ordinal: "asc" },
+    });
+    const input = rebooking(a, hold.reservationId);
+    await prisma.workplaceCapability.create({ data: { companyId: a.companyId, workplaceId: a.second.id, workGroupId: a.one.id } });
+    // Before the command exists, even an exact proposed move is forbidden.
+    await expect(prisma.appointment.update({
+      where: { id: before[0].appointmentId }, data: {
+        workplaceId: a.second.id, startAt: new Date(at("09:15")), endAt: new Date(at("10:00")),
+      },
+    })).rejects.toThrow();
+    const moved = await rebookArhHold(a.token, input);
+    expect(moved).toEqual({ ...hold, revision: 4, route: input.route });
+    expect(await rebookArhHold(a.token, input)).toEqual(moved);
+    expect(await prisma.arhReservationSegment.findMany({ where: { companyId: a.companyId }, orderBy: { ordinal: "asc" } })).toEqual(before);
+    expect(await prisma.appointment.count({ where: { companyId: a.companyId } })).toBe(2);
+    const receipt = await prisma.arhReservationCommand.findFirstOrThrow({ where: { reservationId: hold.reservationId } });
+    expect(receipt).toMatchObject({ target: "HELD", revision: 4, routeBefore: hold.route, routeAfter: moved.route });
+    await expect(createArhHold(a.token, a.input)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+    await expect(rebookArhHold(a.token, { ...input, revision: 5 })).rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(prisma.appointment.update({ where: { id: before[0].appointmentId }, data: { workplaceId: a.first.id } })).rejects.toThrow();
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.first.id, date: tomorrow, start: "09:15", end: "09:30", contactName: "Local client",
+    })).resolves.toBeTruthy();
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.second.id, date: tomorrow, start: "09:15", end: "09:30", contactName: "Local client",
+    })).rejects.toThrow();
+    const confirmed = await confirmArhHold(a.token, { ...transition(a, hold.reservationId), revision: 5 });
+    expect(confirmed).toEqual({ ...moved, revision: 5, state: "CONFIRMED" });
+    await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+  });
+
+  it("leaves all original appointments and revision intact when the last proposed slot conflicts", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const input = rebooking(a, hold.reservationId);
+    await prisma.workplaceCapability.create({ data: { companyId: a.companyId, workplaceId: a.second.id, workGroupId: a.one.id } });
+    const obstacle = await prisma.appointment.create({ data: {
+      companyId: a.companyId, workplaceId: a.second.id, startAt: new Date(at("10:30")), endAt: new Date(at("11:00")),
+    } });
+    await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "slot_conflict", operationId: "line-2" });
+    expect(await createArhHold(a.token, a.input)).toEqual(hold);
+    expect(await prisma.arhReservationCommand.count()).toBe(0);
+    expect(await prisma.appointment.count()).toBe(3);
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.first.id, date: tomorrow, start: "09:15", end: "09:30", contactName: "Local client",
+    })).rejects.toThrow();
+    await prisma.appointment.delete({ where: { id: obstacle.id } });
+    await expect(rebookArhHold(a.token, input)).resolves.toMatchObject({ state: "HELD", route: input.route, revision: 4 });
+  });
+
+  it("rejects foreign tenants, stale revision, changed identities or durations, unchanged route and missing capability", async () => {
+    const a = await fixture(1), b = await fixture(2);
+    const hold = await createArhHold(a.token, a.input);
+    const input = rebooking(a, hold.reservationId);
+    await expect(rebookArhHold(b.token, input)).rejects.toMatchObject({ code: "unauthorized" });
+    await expect(rebookArhHold(b.token, { ...input, availability: { ...input.availability, connectionId: b.connectionId } }))
+      .rejects.toMatchObject({ code: "reservation_not_found" });
+    await expect(rebookArhHold(a.token, { ...input, revision: 3 })).rejects.toMatchObject({ code: "stale_revision" });
+    await expect(rebookArhHold(a.token, { ...input, commandId: a.input.commandId })).rejects.toMatchObject({ code: "idempotency_conflict" });
+    let changed = structuredClone(input);
+    changed.availability.operations[0].workTypeId = "9999";
+    await expect(rebookArhHold(a.token, changed)).rejects.toMatchObject({ code: "operation_set_changed" });
+    changed = structuredClone(input);
+    changed.availability.operations[0].durationMinutes = 30;
+    await expect(rebookArhHold(a.token, changed)).rejects.toMatchObject({ code: "operation_set_changed" });
+    await expect(rebookArhHold(a.token, { ...input, route: a.input.route })).rejects.toMatchObject({ code: "route_unchanged" });
+    await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "no_capable_post", operationId: "line-1" });
+    expect(await createArhHold(a.token, a.input)).toEqual(hold);
+    expect(await prisma.arhReservationCommand.count()).toBe(0);
+    const released = await releaseArhHold(a.token, transition(a, hold.reservationId));
+    expect(released.state).toBe("RELEASED");
+    await expect(rebookArhHold(a.token, { ...input, revision: 5 })).rejects.toMatchObject({ code: "reservation_state_conflict" });
+  });
+
+  it("serializes relocation vs confirmation; later revisions can relocate again without rewriting history", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    const input = rebooking(a, hold.reservationId);
+    await prisma.workplaceCapability.create({ data: { companyId: a.companyId, workplaceId: a.second.id, workGroupId: a.one.id } });
+    const results = await Promise.allSettled([
+      rebookArhHold(a.token, input),
+      confirmArhHold(a.token, transition(a, hold.reservationId)),
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")[0]).toMatchObject({ reason: { code: "stale_revision" } });
+    expect(await prisma.arhReservationCommand.count()).toBe(1);
+
+    const b = await fixture(2);
+    const other = await createArhHold(b.token, b.input);
+    const first = rebooking(b, other.reservationId);
+    await prisma.workplaceCapability.create({ data: { companyId: b.companyId, workplaceId: b.second.id, workGroupId: b.one.id } });
+    const replay = await Promise.all([rebookArhHold(b.token, first), rebookArhHold(b.token, first)]);
+    expect(replay[0]).toEqual(replay[1]);
+    // Keep the new first slot, move only the second.
+    const second = structuredClone(first);
+    second.commandId = randomUUID();
+    second.revision = 5;
+    second.route.segments[1].start = at("10:15");
+    second.route.segments[1].end = at("11:00");
+    second.route.end = at("11:00");
+    await expect(rebookArhHold(b.token, second)).resolves.toMatchObject({ revision: 5, route: second.route });
+    const journal = await prisma.arhReservationCommand.findMany({ where: { reservationId: other.reservationId }, orderBy: { revision: "asc" } });
+    expect(journal.map(command => ({ routeBefore: command.routeBefore, routeAfter: command.routeAfter }))).toEqual([
+      { routeBefore: other.route, routeAfter: first.route },
+      { routeBefore: first.route, routeAfter: second.route },
+    ]);
+    await expect(rebookArhHold(b.token, first)).rejects.toMatchObject({ code: "reservation_state_conflict" });
+  });
+
+  it("fails closed for historical holds without operation identity snapshots but permits release", async () => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    await prisma.$executeRaw`UPDATE "ArhReservation" SET "operationsSnapshot" = NULL WHERE id = ${hold.reservationId}`;
+    const input = rebooking(a, hold.reservationId);
+    await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "operation_snapshot_unavailable" });
+    await expect(releaseArhHold(a.token, transition(a, hold.reservationId))).resolves.toMatchObject({ state: "RELEASED" });
   });
 });
