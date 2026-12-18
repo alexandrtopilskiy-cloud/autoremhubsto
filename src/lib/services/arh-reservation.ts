@@ -7,23 +7,12 @@ import { UserError } from "../errors";
 import { authenticateArhToken, hashArhToken } from "./arh-connection";
 import { availabilityInput } from "./arh-availability";
 import { resolveArhWorkGroup } from "./arh-schedule-mapping";
-import { companyWorkWindows, MAX_PLANNING_OPERATIONS } from "./arh-schedule-planner";
+import { companyWorkWindows } from "./arh-schedule-planner";
+import { routeSchema, withSegments, reservationResult, ReservationError, HOLD_LABEL, CONFIRMED_LABEL, RELEASED_LABEL } from "./arh-reservation-receipt";
 import { checkBookingSlot, lockSchedule } from "./order-booking";
+export { ReservationError } from "./arh-reservation-receipt";
 
 const id = z.string().min(1).max(128);
-const segmentSchema = z.object({
-  operationId: id,
-  workplaceId: id,
-  start: z.iso.datetime(),
-  end: z.iso.datetime(),
-  durationMinutes: z.number().int().min(1).max(1440),
-  reservedMinutes: z.number().int().min(1).max(1440),
-}).strict();
-const routeSchema = z.object({
-  start: z.iso.datetime(),
-  end: z.iso.datetime(),
-  segments: z.array(segmentSchema).min(1).max(MAX_PLANNING_OPERATIONS),
-}).strict();
 export const holdInput = z.object({
   requestId: z.string().uuid(),
   commandId: z.string().uuid(),
@@ -37,9 +26,6 @@ export const rebookInput = holdInput.extend({ reservationId: id }).strict();
 type HoldInput = z.infer<typeof holdInput>;
 type Route = z.infer<typeof routeSchema>;
 type Tx = Prisma.TransactionClient;
-const HOLD_LABEL = "зарезервировано ARH";
-const CONFIRMED_LABEL = "запись ARH";
-const RELEASED_LABEL = "резерв ARH снят";
 type TransitionTarget = "CONFIRMED" | "RELEASED";
 
 export const reservationTransitionInput = z.object({
@@ -52,13 +38,6 @@ export const reservationTransitionInput = z.object({
 const MINUTE = 60_000;
 const GRID = 15 * MINUTE;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
-
-export class ReservationError extends Error {
-  constructor(public readonly code: string, public readonly operationId?: string) {
-    super(code);
-    this.name = "ReservationError";
-  }
-}
 
 function normalizedRoute(route: Route): Route {
   return {
@@ -104,36 +83,6 @@ function checkRoute(input: HoldInput, company: { utcOffset: number; dayStart: nu
     seen.add(segment.operationId);
   }
   if (previousEnd !== Date.parse(route.end)) throw new ReservationError("invalid_route");
-}
-
-const withSegments = {
-  segments: { orderBy: { ordinal: "asc" as const }, include: { appointment: true } },
-} satisfies Prisma.ArhReservationInclude;
-type StoredHold = Prisma.ArhReservationGetPayload<{ include: typeof withSegments }>;
-
-function reservationResult(row: StoredHold) {
-  const parsed = routeSchema.safeParse(row.routeSnapshot);
-  if (!parsed.success || row.segments.length !== parsed.data.segments.length) {
-    throw new ReservationError("reservation_inconsistent");
-  }
-  const stage = row.state === "HELD" ? "NEW" : row.state === "CONFIRMED" ? "CONFIRMED" : "CANCELLED";
-  const reason = row.state === "HELD" ? HOLD_LABEL : row.state === "CONFIRMED" ? CONFIRMED_LABEL : RELEASED_LABEL;
-  for (const [i, segment] of parsed.data.segments.entries()) {
-    const linked = row.segments[i];
-    const appt = linked.appointment;
-    if (linked.ordinal !== i || linked.operationId !== segment.operationId ||
-        appt.companyId !== row.companyId || appt.workplaceId !== segment.workplaceId ||
-        appt.startAt.toISOString() !== segment.start || appt.endAt.toISOString() !== segment.end ||
-        appt.stage !== stage || appt.reason !== reason || appt.orderId !== null ||
-        appt.clientId !== null || appt.vehicleId !== null || appt.contactName !== null || appt.contactPhone !== null) {
-      throw new ReservationError("reservation_inconsistent");
-    }
-  }
-  return {
-    version: 1 as const, reservationId: row.id, connectionId: row.connectionId,
-    requestId: row.requestId, revision: row.requestRevision, state: row.state,
-    route: parsed.data,
-  };
 }
 
 async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<typeof authenticateArhToken>>>, token: string) {
