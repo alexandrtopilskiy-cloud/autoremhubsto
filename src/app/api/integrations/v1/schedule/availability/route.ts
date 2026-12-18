@@ -1,7 +1,7 @@
 import { isLocalRuntime } from "@/lib/local-runtime";
 import { limitArhRequest } from "@/lib/services/arh-rate-limit";
 import { authenticateArhToken } from "@/lib/services/arh-connection";
-import { availabilityInput, availabilityFailure, AvailabilityError, getArhAvailability } from "@/lib/services/arh-availability";
+import { availabilityPreviewInput, availabilityFailure, AvailabilityError, getArhAvailability } from "@/lib/services/arh-availability";
 
 export const runtime = "nodejs";
 
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const token = (request.headers.get("authorization") ?? "").match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
     const context = token ? await authenticateArhToken(token) : null;
     if (!token || !context) return json({ error: "unauthorized" }, 401);
-    const input = availabilityInput.safeParse(await readJson(request));
+    const input = availabilityPreviewInput.safeParse(await readJson(request));
     if (!input.success) return json({ error: "invalid_request" }, 400);
     return json(await getArhAvailability(context, token, input.data));
   } catch (error) {

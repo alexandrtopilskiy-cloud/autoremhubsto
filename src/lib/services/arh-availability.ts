@@ -4,6 +4,7 @@ import { isLocalRuntime } from "../local-runtime";
 import { hashArhToken, type authenticateArhToken } from "./arh-connection";
 import { lockSchedule } from "./order-booking";
 import { remoteGroupKey, resolveArhWorkGroup } from "./arh-schedule-mapping";
+import { reservationResult, ReservationError, withSegments } from "./arh-reservation-receipt";
 import {
   companyWorkWindows, planArhRoutes, PlanningError,
   MAX_PLANNING_DAYS, MAX_PLANNING_OPERATIONS, MAX_PLANNING_OPTIONS, MAX_PLANNING_POSTS,
@@ -44,7 +45,18 @@ export const availabilityInput = z.object({
   }
 });
 
+// Replacement is an advisory-only parameter. Mutations continue to parse
+// the strict base schema and independently verify the old reservation.
+export const availabilityPreviewInput = availabilityInput.safeExtend({
+  replacement: z.object({
+    requestId: z.string().uuid(),
+    reservationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    revision: z.number().int().min(0).max(2147483647),
+  }).strict().optional(),
+});
+
 export type AvailabilityInput = z.infer<typeof availabilityInput>;
+type AvailabilityPreviewInput = z.infer<typeof availabilityPreviewInput>;
 type AuthenticatedConnection = NonNullable<Awaited<ReturnType<typeof authenticateArhToken>>>;
 
 export class AvailabilityError extends Error {
@@ -61,11 +73,18 @@ const MAX_BUSY_INTERVALS = 20_000;
  * The result is a proposal only; a future reservation must revalidate it.
  */
 export async function getArhAvailability(
-  context: AuthenticatedConnection, token: string, input: AvailabilityInput,
+  context: AuthenticatedConnection, token: string, input: AvailabilityPreviewInput,
 ) {
   if (isLocalRuntime()) throw new AvailabilityError(404, "not_available");
   if (context.connectionId !== input.connectionId) throw new AvailabilityError(401, "unauthorized");
   const { companyId } = context;
+  const { replacement, ...baseInput } = input;
+  // Never look up a client-supplied appointment ID or exempt another
+  // request/connection, a confirmed reservation or a released cycle.
+  const replacementWhere = replacement ? {
+    companyId, connectionId: context.connectionId, requestId: replacement.requestId,
+    id: replacement.reservationId, requestRevision: replacement.revision, state: "HELD" as const,
+  } : null;
   const snapshot = await prisma.$transaction(async tx => {
     await lockSchedule(tx, companyId);
     // Revalidate after waiting for the schedule lock; no stale/revoked
@@ -84,7 +103,7 @@ export async function getArhAvailability(
       where: { id: companyId },
       select: {
         dayStart: true, dayEnd: true, utcOffset: true, platformBlockedAt: true,
-        offlineReserve: { select: { phase: true } },
+        offlineReserve: { select: { phase: true, workstation: { select: { companyId: true } } } },
         desktopSync: { select: { leaseUntil: true, localMode: true, shutdownId: true, detachRequestedAt: true } },
       },
     });
@@ -93,11 +112,41 @@ export async function getArhAvailability(
     const desktop = company.desktopSync;
     if ((company.offlineReserve && company.offlineReserve.phase !== "ONLINE") ||
         desktop?.localMode != null || desktop?.detachRequestedAt != null ||
-        (desktop?.leaseUntil && (desktop.leaseUntil.getTime() <= now || desktop.shutdownId))) {
+        (desktop?.leaseUntil && (desktop.leaseUntil.getTime() <= now || desktop.shutdownId)) ||
+        (replacement && (desktop || company.offlineReserve?.workstation))) {
       throw new AvailabilityError(409, "station_unavailable");
     }
     const horizon = { start: Math.max(Date.parse(input.from), now), end: Date.parse(input.to) };
     if (horizon.end <= horizon.start) throw new AvailabilityError(400, "invalid_horizon");
+
+    let priorRoute: ReturnType<typeof reservationResult>["route"] | null = null;
+    let ownAppointmentIds: string[] = [];
+    if (replacementWhere) {
+      const row = await tx.arhReservation.findFirst({ where: replacementWhere, include: withSegments });
+      if (!row) throw new AvailabilityError(409, "replacement_unavailable");
+      try {
+        priorRoute = reservationResult(row).route;
+      } catch (error) {
+        if (error instanceof ReservationError) throw new AvailabilityError(409, error.code);
+        throw error;
+      }
+      const original = availabilityInput.safeParse({ ...baseInput, operations: row.operationsSnapshot });
+      if (!original.success) throw new AvailabilityError(409, "operation_snapshot_unavailable");
+      if (JSON.stringify(original.data.operations) !== JSON.stringify(input.operations) ||
+          priorRoute.segments.length !== input.operations.length ||
+          new Set(priorRoute.segments.map(segment => segment.operationId)).size !== input.operations.length ||
+          priorRoute.segments.some(segment => !input.operations.some(op =>
+            op.operationId === segment.operationId && op.durationMinutes === segment.durationMinutes &&
+            Math.ceil(op.durationMinutes / 15) * 15 === segment.reservedMinutes))) {
+        throw new AvailabilityError(409, "operation_set_changed");
+      }
+      const orderedIds = new Map(priorRoute.segments.map((segment, index) => [segment.operationId, index]));
+      if (input.operations.some(op => op.dependsOn.some(dep =>
+        !orderedIds.has(dep) || orderedIds.get(dep)! >= orderedIds.get(op.operationId)!))) {
+        throw new AvailabilityError(409, "reservation_inconsistent");
+      }
+      ownAppointmentIds = row.segments.map(segment => segment.appointmentId);
+    }
 
     const workIds = [...new Set(input.operations.map(op => op.workTypeId))];
     const identities = [...new Map(input.operations.map(op => [remoteGroupKey(op), {
@@ -117,6 +166,13 @@ export async function getArhAvailability(
       durationMinutes: op.durationMinutes,
       dependsOn: op.dependsOn,
     }));
+    // The existing rebook contract preserves exact segment order even for
+    // independent operations. Stable topological ordering follows the
+    // original route if we feed it in that order.
+    if (priorRoute) {
+      const order = new Map(priorRoute.segments.map((segment, index) => [segment.operationId, index]));
+      operations.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    }
     const groupIds = [...new Set(operations.flatMap(op => op.workGroupId ? [op.workGroupId] : []))];
     const workplaces = await tx.workplace.findMany({
       where: { companyId, active: true, capabilities: { some: { workGroupId: { in: groupIds } } } },
@@ -134,6 +190,7 @@ export async function getArhAvailability(
     const appointments = await tx.appointment.findMany({
       where: {
         companyId, workplaceId: { in: workplaces.map(post => post.id) },
+        ...(ownAppointmentIds.length ? { id: { notIn: ownAppointmentIds } } : {}),
         stage: { not: "CANCELLED" },
         startAt: { lt: new Date(horizon.end) },
         endAt: { gt: new Date(horizon.start) },
@@ -154,9 +211,26 @@ export async function getArhAvailability(
       workGroupIds: post.capabilities.map(capability => capability.workGroupId),
       working, busy: busy.get(post.id) ?? [],
     }));
-    return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now };
+    return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now, priorRoute };
   });
-  const routes = planArhRoutes({ ...snapshot, limit: input.limit });
+  const routes = planArhRoutes({
+    ...snapshot, limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
+  }).map(route => ({
+    start: new Date(route.start).toISOString(), end: new Date(route.end).toISOString(),
+    segments: route.segments.map(segment => ({
+      ...segment, start: new Date(segment.start).toISOString(), end: new Date(segment.end).toISOString(),
+    })),
+  })).filter(route => {
+    const prior = snapshot.priorRoute;
+    // Route comparison by explicit fields, independent of JSON property order.
+    return prior === null || prior.start !== route.start || prior.end !== route.end ||
+      prior.segments.some((segment, i) => {
+        const proposed = route.segments[i];
+        return segment.operationId !== proposed.operationId || segment.workplaceId !== proposed.workplaceId ||
+          segment.start !== proposed.start || segment.end !== proposed.end ||
+          segment.durationMinutes !== proposed.durationMinutes || segment.reservedMinutes !== proposed.reservedMinutes;
+      });
+  }).slice(0, input.limit);
   // An expired lease or revocation occurring while computing makes this
   // advisory response unusable. Recheck connection/online state before return.
   const current = await prisma.arhConnection.findFirst({
@@ -166,7 +240,7 @@ export async function getArhAvailability(
       company: { platformBlockedAt: null },
     },
     select: { company: { select: {
-      offlineReserve: { select: { phase: true } },
+      offlineReserve: { select: { phase: true, workstation: { select: { companyId: true } } } },
       desktopSync: { select: { leaseUntil: true, localMode: true, shutdownId: true, detachRequestedAt: true } },
     } } },
   });
@@ -174,21 +248,22 @@ export async function getArhAvailability(
   const desktop = current.company.desktopSync;
   if ((current.company.offlineReserve && current.company.offlineReserve.phase !== "ONLINE") ||
       desktop?.localMode != null || desktop?.detachRequestedAt != null ||
-      (desktop?.leaseUntil && (desktop.leaseUntil.getTime() <= Date.now() || desktop.shutdownId))) {
+      (desktop?.leaseUntil && (desktop.leaseUntil.getTime() <= Date.now() || desktop.shutdownId)) ||
+      (replacement && (desktop || current.company.offlineReserve?.workstation))) {
     throw new AvailabilityError(409, "station_unavailable");
   }
+  // A concurrent rebook/confirm/release invalidates an advisory response
+  // which was computed with the prior hold's exclusions.
+  if (replacementWhere && !await prisma.arhReservation.findFirst({
+    where: replacementWhere, select: { id: true },
+  })) throw new AvailabilityError(409, "replacement_unavailable");
   return {
     version: 1 as const,
     connectionId: context.connectionId,
     generatedAt: new Date(snapshot.generatedAt).toISOString(),
     utcOffset: snapshot.utcOffset,
     advisory: true as const,
-    routes: routes.map(route => ({
-      start: new Date(route.start).toISOString(), end: new Date(route.end).toISOString(),
-      segments: route.segments.map(segment => ({
-        ...segment, start: new Date(segment.start).toISOString(), end: new Date(segment.end).toISOString(),
-      })),
-    })),
+    routes,
   };
 }
 
