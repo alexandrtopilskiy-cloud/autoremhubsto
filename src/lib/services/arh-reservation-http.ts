@@ -1,3 +1,6 @@
+import { applyArhProduction, ProductionError } from "./arh-production";
+import { productionInput } from "./arh-production-contract";
+import { UserError } from "../errors";
 import { isLocalRuntime } from "../local-runtime";
 import { authenticateArhToken } from "./arh-connection";
 import { limitArhRequest } from "./arh-rate-limit";
@@ -119,5 +122,24 @@ export async function reservationStatus(request: Request, selector: unknown) {
     return json(await getArhReservation(token, selector));
   } catch (error) {
     return failure(error);
+  }
+}
+
+export async function productionMutation(request: Request, reservationId: string) {
+  if (isLocalRuntime()) return json({error:"not_available"},404);
+  const limited = limitArhRequest("reservationWrite");
+  if (limited) return limited;
+  try {
+    const token = tokenFrom(request);
+    if (!token || !await authenticateArhToken(token)) return json({error:"unauthorized"},401);
+    if (process.env.STO_ARH_PRODUCTION_WRITES !== "1") return json({error:"production_disabled"},503);
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(reservationId) || new URL(request.url).search) return json({error:"invalid_request"},400);
+    const parsed = productionInput.safeParse(await readJson(request));
+    if (!parsed.success) return json({error:"invalid_request"},400);
+    return json(await applyArhProduction(token,reservationId,parsed.data));
+  } catch (e) {
+    if (e instanceof ProductionError) return json({error:e.code}, e.code === "unauthorized" ? 401 : e.code === "production_disabled" ? 503 : 409);
+    if (e instanceof UserError) return json({error:"order_validation_failed"},409);
+    return failure(e);
   }
 }
