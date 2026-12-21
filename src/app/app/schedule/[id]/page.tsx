@@ -36,6 +36,7 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
       <PageTitle>Запись {details?.requestNumber ?? "ARH"}</PageTitle>
       <Card>
         <p className="font-semibold">{arh.state === "HELD" ? arhHoldStage.label : arh.state === "CONFIRMED" ? "Подтверждена" : "Резерв снят"}</p>
+        <p className="mt-2 text-sm text-slate-600">Запись управляется АвтоРемХаб. Изменение времени, поста и статуса доступно только в ARH.</p>
         <dl className="grid gap-2 sm:grid-cols-2 mt-3">
           <dt>Клиент</dt><dd>{ARH_CLIENT}</dd>
           <dt>Автомобиль</dt><dd>{details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate, details.vehicle.vin].filter(Boolean).join(" · ") : "Данные ещё не переданы ARH"}</dd>

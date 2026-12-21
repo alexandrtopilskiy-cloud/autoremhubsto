@@ -7,7 +7,7 @@ import { NotFoundError, UserError } from "../errors";
 import { isDateStr, isTimeStr, localDate, localMinutes, localToUtc } from "../time";
 import { ownClient, ownAssignedEmployee, ownVehicle } from "../tenant";
 import { createOrder, lockEditableOrder } from "./orders";
-import { checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
+import { assertLocalAppointment, checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
 import { ARH_CLIENT, ARH_HELD, parseReservationDetails } from "./arh-reservation-details";
 import { groupArhIntervals } from "./arh-schedule-display";
 
@@ -136,8 +136,10 @@ export async function updateAppointment(companyId: string, id: string, input: un
   const d = appointmentSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const existing = await ownAppointment(tx, companyId, id);
+    await assertLocalAppointment(tx, companyId, id);
     const order = existing.orderId ? await lockEditableOrder(tx, companyId, existing.orderId) : null;
     await lockSchedule(tx, companyId);
+    await assertLocalAppointment(tx, companyId, id);
     const data = order ? { ...d, clientId: order.clientId, vehicleId: order.vehicleId } : d;
     const t = await checkAppointment(tx, companyId, data, id, existing.masterId);
     return tx.appointment.update({ where: { id }, data: { ...toData(data), ...t } });
@@ -147,8 +149,10 @@ export async function updateAppointment(companyId: string, id: string, input: un
 export async function setAppointmentStage(companyId: string, id: string, stage: AppointmentStage) {
   return prisma.$transaction(async (tx) => {
     const existing = await ownAppointment(tx, companyId, id);
+    await assertLocalAppointment(tx, companyId, id);
     if (existing.orderId) await lockEditableOrder(tx, companyId, existing.orderId);
     await lockSchedule(tx, companyId);
+    await assertLocalAppointment(tx, companyId, id);
     const a = await ownAppointment(tx, companyId, id);
     if (stage !== "CANCELLED" && a.stage === "CANCELLED") {
       await checkBookingSlot(tx, companyId, a.workplaceId, a.startAt, a.endAt, id);
@@ -185,12 +189,14 @@ export async function rescheduleAppointment(companyId: string, id: string, input
   const data = rescheduleSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     const existing = await ownAppointment(tx, companyId, id);
+    await assertLocalAppointment(tx, companyId, id);
     if (copy && !existing.orderId) throw new UserError("Копировать можно только запись заказ-наряда");
     if (existing.orderId) {
       if (!canEditOrders) throw new UserError("Недостаточно прав для изменения записи заказ-наряда");
       await lockEditableOrder(tx, companyId, existing.orderId);
     }
     await lockSchedule(tx, companyId);
+    await assertLocalAppointment(tx, companyId, id);
     const current = await ownAppointment(tx, companyId, id);
     if (current.orderId !== existing.orderId || current.workplaceId !== data.previous.workplaceId ||
       current.startAt.toISOString() !== data.previous.startAt || current.endAt.toISOString() !== data.previous.endAt) {
@@ -314,7 +320,7 @@ export function dayLoad(
  */
 export async function createOrderFromAppointment(companyId: string, id: string) {
   const a = await ownAppointment(prisma, companyId, id);
-  if (await prisma.arhReservationSegment.findFirst({ where: { companyId, appointmentId: id } })) throw new UserError("Заказ-наряд по заявке ARH создаётся в рамках её согласованного процесса.");
+  await assertLocalAppointment(prisma, companyId, id);
   if (a.orderId) return prisma.workOrder.findUniqueOrThrow({ where: { id: a.orderId } });
   if (a.stage === "CANCELLED") throw new UserError("По отменённой записи заказ-наряд не создаётся");
   let clientId = a.clientId;

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { groupArhIntervals } from "../src/lib/services/arh-schedule-display";
 const item = (ordinal: number, post: string, start: number, end: number, reservation = "r") => ({

@@ -146,7 +146,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                     )}
                     <div className="flex flex-col gap-0.5">
                       {list.slice(0, SHOWN).map((a) => (
-                        <Link key={a.id} href={`/app/schedule/${a.id}`} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
+                        <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? "Управление записью только в ARH" : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
                           {localTime(a.startAt, tz)} {who(a)}
                         </Link>
                       ))}
@@ -188,7 +188,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                         <td key={d} className="border-b border-l p-1">
                           <div className="flex flex-col gap-1">
                             {list.map((a) => (
-                              <Link key={a.id} href={`/app/schedule/${a.id}`} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
+                              <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? "Управление записью только в ARH" : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
                                 {localTime(a.startAt, tz)} {who(a)}
                               </Link>
                             ))}
@@ -252,10 +252,12 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                         <Link
                           key={a.id}
                           href={`/app/schedule/${a.id}`}
+                          data-arh-managed={a.arhReservationId ? "true" : undefined}
                           data-movable-appointment={editable ? a.id : undefined}
                           data-can-copy-appointment={editable && a.order && can(s.perms, "schedule", "CREATE") ? "true" : undefined}
                           data-workplace={a.workplaceId} data-start={a.startAt.valueOf()} data-end={a.endAt.valueOf()}
-                          draggable={editable ? false : undefined}
+                          draggable={false}
+                          title={a.arhReservationId ? "Управление записью только в ARH" : undefined}
                           className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${displayedAppointmentStage(a).color} ${editable ? "touch-none cursor-grab select-none active:cursor-grabbing" : ""}`}
                           style={{ top: (top / SLOT) * ROW_PX + 1, height: Math.max(18, ((bottom - top) / SLOT) * ROW_PX - 2) }}
                         >
