@@ -617,6 +617,7 @@ model WorkOrder {
   partsRequests   PartsRequest[]
   inspection      Inspection?
   equipmentOrder  EquipmentOrder?
+  arhProduction   ArhProduction?
 
   @@unique([companyId, id])
   @@unique([companyId, numberPrefix, number])
@@ -636,9 +637,10 @@ model WorkOrderWork {
   workId          String?
   work            Work?     @relation(fields: [workId], references: [id])
   name            String
-  normHours       Decimal   @default(1) @db.Decimal(8, 2)
-  unitNormHours   Decimal?  @db.Decimal(8, 2)
-  multiplicity    Decimal?  @db.Decimal(8, 2)
+  normHours       Decimal   @default(1) @db.Decimal(15, 6)
+  unitNormHours   Decimal?  @db.Decimal(12, 3)
+  multiplicity    Decimal?  @db.Decimal(12, 3)
+  actualMinutes   Int?
   price           Int // цена за 1 нормочас или за работу целиком, коп.
   discount        Int       @default(0) // %
   discountSum     Int? // скидка суммой, коп.; если задана — вместо процента (документы из АвтоДилера с дробным % и коэффициентом)
@@ -1624,6 +1626,7 @@ model ArhReservation {
   createdAt       DateTime            @default(now())
   segments        ArhReservationSegment[]
   commands        ArhReservationCommand[]
+  production      ArhProduction?
 
   @@unique([companyId, id])
   @@unique([companyId, connectionId, id])
@@ -1661,5 +1664,34 @@ model ArhReservationCommand {
   createdAt      DateTime            @default(now())
 
   @@id([companyId, connectionId, commandId])
+  @@unique([companyId, reservationId, revision])
+}
+
+ // ARH production is a projection; immutable reservation segments remain unchanged.
+model ArhProduction {
+  companyId String
+  reservationId String
+  reservation ArhReservation @relation(fields: [companyId, reservationId], references: [companyId, id], onDelete: Restrict)
+  stage Int
+  revision Int
+  snapshot Json
+  localData Json
+  localRevision Int @default(0)
+  orderId String?
+  order WorkOrder? @relation(fields: [companyId, orderId], references: [companyId, id], onDelete: Restrict)
+  receipts ArhProductionReceipt[]
+  @@id([companyId, reservationId])
+  @@unique([companyId, orderId])
+}
+
+model ArhProductionReceipt {
+  companyId String
+  reservationId String
+  production ArhProduction @relation(fields: [companyId, reservationId], references: [companyId, reservationId], onDelete: Restrict)
+  commandId String @db.Uuid
+  revision Int
+  payloadHash String @db.VarChar(64)
+  receipt Json
+  @@id([companyId, reservationId, commandId])
   @@unique([companyId, reservationId, revision])
 }
