@@ -7,6 +7,7 @@ const DAY = 24 * 60 * MINUTE;
 const GRID_MINUTES = 15;
 const GRID = GRID_MINUTES * MINUTE;
 export const MAX_PLANNING_DAYS = 31;
+export const MAX_OPERATION_MINUTES = MAX_PLANNING_DAYS * 1440;
 export const MAX_PLANNING_OPERATIONS = 50;
 export const MAX_PLANNING_POSTS = 200;
 export const MAX_PLANNING_OPTIONS = 20;
@@ -41,6 +42,7 @@ export type PlanSegment = {
   end: number;
   durationMinutes: number;
   reservedMinutes: number;
+  workIntervals?: Interval[];
 };
 
 export type PlannedRoute = {
@@ -55,6 +57,7 @@ export type PlanningInput = {
   operations: readonly PlanningOperation[];
   posts: readonly PlanningPost[];
   limit: number;
+  allowOvernight?: boolean;
 };
 
 export type PlanningErrorCode =
@@ -171,7 +174,7 @@ function orderedOperations(operations: readonly PlanningOperation[]): ReadyOpera
       throw new PlanningError("MISSING_MAPPING", "Не настроено соответствие группы работ", operation.id);
     }
     const duration = operation.durationMinutes;
-    if (duration == null || !Number.isInteger(duration) || duration <= 0 || duration > 1440) {
+    if (duration == null || !Number.isInteger(duration) || duration <= 0 || duration > MAX_OPERATION_MINUTES) {
       throw new PlanningError("MISSING_DURATION", "Укажите допустимую длительность работы в минутах", operation.id);
     }
     ready.push({ ...operation, durationMinutes: duration, workGroupId: operation.workGroupId });
@@ -194,7 +197,7 @@ function orderedOperations(operations: readonly PlanningOperation[]): ReadyOpera
   return result;
 }
 
-type PreparedPost = { id: string; free: Interval[] };
+type PreparedPost = { id: string; free: Interval[]; working: Interval[]; busy: Interval[] };
 
 function roundStart(instant: number, utcOffset: number) {
   const shift = utcOffset * MINUTE;
@@ -217,17 +220,51 @@ function firstSlot(free: readonly Interval[], after: number, length: number, utc
   return null;
 }
 
-function earliestSegment(operation: ReadyOperation, posts: readonly PreparedPost[], after: number, utcOffset: number): PlanSegment | null {
+/** Consume grid-aligned working time without releasing the physical post. */
+export function consumeWorkWindows(working: readonly Interval[], start: number, length: number, utcOffset: number): Interval[] | null {
+  const slices: Interval[] = [];
+  let remaining = length;
+  for (const window of working) {
+    if (window.end <= start) continue;
+    const from = roundStart(Math.max(start, window.start), utcOffset);
+    if (!slices.length && from !== start) return null;
+    const capacity = Math.floor((window.end - from) / GRID) * GRID;
+    if (capacity <= 0) continue;
+    const used = Math.min(remaining, capacity);
+    const last = slices.at(-1);
+    if (last && last.end === from) last.end = from + used;
+    else slices.push({ start: from, end: from + used });
+    remaining -= used;
+    if (!remaining) return slices;
+  }
+  return null;
+}
+
+function firstOvernightSlot(post: PreparedPost, after: number, length: number, utcOffset: number): (Interval & { workIntervals?: Interval[] }) | null {
+  for (const free of post.free) {
+    const start = roundStart(Math.max(after, free.start), utcOffset);
+    if (start >= free.end) continue;
+    const slices = consumeWorkWindows(post.working, start, length, utcOffset);
+    if (!slices) continue;
+    const end = slices[slices.length - 1].end;
+    // The vehicle stays on the post even during closed hours.
+    if (post.busy.some(b => b.start < end && b.end > start)) continue;
+    return { start, end, ...(slices.length > 1 ? { workIntervals: slices } : {}) };
+  }
+  return null;
+}
+
+function earliestSegment(operation: ReadyOperation, posts: readonly PreparedPost[], after: number, utcOffset: number, allowOvernight: boolean): PlanSegment | null {
   // Reserve whole calendar grid cells and never round the elapsed estimate down.
   const reservedMinutes = Math.ceil(operation.durationMinutes / GRID_MINUTES) * GRID_MINUTES;
   const length = reservedMinutes * MINUTE;
   let best: PlanSegment | null = null;
   for (const post of posts) {
-    const slot = firstSlot(post.free, after, length, utcOffset);
+    const slot = allowOvernight ? firstOvernightSlot(post, after, length, utcOffset) : firstSlot(post.free, after, length, utcOffset);
     // Posts are already sorted by position then id; keep that tie-break.
     if (!slot || (best && slot.start >= best.start)) continue;
     best = {
-      operationId: operation.id, workplaceId: post.id, start: slot.start, end: slot.end,
+      operationId: operation.id, workplaceId: post.id, ...slot,
       durationMinutes: operation.durationMinutes, reservedMinutes,
     };
   }
@@ -239,7 +276,8 @@ function earliestSegment(operation: ReadyOperation, posts: readonly PreparedPost
  * For a fixed topological order, independent post assignment and a sequential
  * vehicle, the earliest feasible placement of each segment dominates a later
  * placement. Gaps (including closed nights) are allowed between operations;
- * an individual operation cannot be split across a gap. This does not optimize
+ * with allowOvernight, an individual operation may span closed hours while
+ * retaining the same post continuously. This does not optimize
  * all permutations of independent operations or model mechanic availability.
  */
 export function planArhRoutes(input: PlanningInput): PlannedRoute[] {
@@ -262,7 +300,8 @@ export function planArhRoutes(input: PlanningInput): PlannedRoute[] {
   const active = posts.filter(post => post.active).sort((a, b) =>
     a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const post of active) {
-    const prepared = { id: post.id, free: freeWorkIntervals(horizon, post.working, post.busy) };
+    const prepared = { id: post.id, free: freeWorkIntervals(horizon, post.working, post.busy),
+      working: mergedIntervals(horizon, post.working), busy: mergedIntervals(horizon, post.busy) };
     for (const group of new Set(post.workGroupIds)) {
       const eligible = capabilities.get(group) ?? [];
       eligible.push(prepared);
@@ -280,7 +319,7 @@ export function planArhRoutes(input: PlanningInput): PlannedRoute[] {
     let cursor = search;
     const segments: PlanSegment[] = [];
     for (const operation of ordered) {
-      const slot = earliestSegment(operation, capabilities.get(operation.workGroupId)!, cursor, utcOffset);
+      const slot = earliestSegment(operation, capabilities.get(operation.workGroupId)!, cursor, utcOffset, input.allowOvernight === true);
       // Later starting routes cannot finish sooner under this fixed order.
       if (!slot) return routes;
       segments.push(slot);
