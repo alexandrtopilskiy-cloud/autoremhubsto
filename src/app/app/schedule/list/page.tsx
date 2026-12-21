@@ -7,7 +7,7 @@ import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
 import { orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
-import { APPOINTMENT_STAGES, arhHoldStage, displayedAppointmentStage, listScheduleAppointments, listWorkplaces } from "@/lib/services/appointments";
+import { APPOINTMENT_STAGES, arhHoldStage, arhReadyStage, displayedAppointmentStage, listScheduleAppointments, listWorkplaces } from "@/lib/services/appointments";
 import { getCompany } from "@/lib/services/settings";
 import { addDays, dateLabel, isDateStr, localDate, localTime, localToUtc, todayLocal } from "@/lib/time";
 import { ScheduleTabs } from "../tabs";
@@ -26,7 +26,7 @@ export default async function AppointmentListPage({
   const tz = company.utcOffset;
   const from = isDateStr(sp.from) ? sp.from : todayLocal(tz);
   const to = isDateStr(sp.to) ? sp.to : addDays(from, 6);
-  const stage = sp.stage === "ARH_HELD" ? "ARH_HELD" : APPOINTMENT_STAGES.some((x) => x.value === sp.stage) ? (sp.stage as AppointmentStage) : undefined;
+  const stage = sp.stage === "ARH_HELD" || sp.stage === "ARH_READY" ? sp.stage : APPOINTMENT_STAGES.some((x) => x.value === sp.stage) ? (sp.stage as AppointmentStage) : undefined;
   const [workplaces, rows] = await Promise.all([
     listWorkplaces(s.companyId, { all: true }),
     listScheduleAppointments(s.companyId, localToUtc(from, "00:00", tz), localToUtc(addDays(to, 1), "00:00", tz), {
@@ -77,7 +77,7 @@ export default async function AppointmentListPage({
               <Field label="Этап">
                 <Select name="stage" defaultValue={stage ?? ""}>
                   <option value="">Все</option>
-                  {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: "ARH_HELD" }].map((x) => (
+                  {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: "ARH_HELD" }, { ...arhReadyStage, value: "ARH_READY" }].map((x) => (
                     <option key={x.value} value={x.value}>
                       {x.label}
                     </option>

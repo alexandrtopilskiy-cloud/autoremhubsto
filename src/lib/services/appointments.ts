@@ -9,6 +9,7 @@ import { ownClient, ownAssignedEmployee, ownVehicle } from "../tenant";
 import { createOrder, lockEditableOrder } from "./orders";
 import { assertLocalAppointment, checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
 import { ARH_CLIENT, ARH_HELD, parseReservationDetails } from "./arh-reservation-details";
+import { productionDisplayStage, productionSnapshot, localProductionInput } from "./arh-production-contract";
 import { groupArhIntervals } from "./arh-schedule-display";
 
 type Tx = Prisma.TransactionClient;
@@ -244,41 +245,44 @@ export function listAppointments(companyId: string, from: Date, to: Date, f: { w
 }
 
 export const arhHoldStage = { label: ARH_HELD, color: "bg-orange-200 border-orange-600 text-orange-950" };
-export function displayedAppointmentStage(a: { stage: AppointmentStage; arhReservationId?: string | null }) {
+export const arhReadyStage = { label: "Готова к выдаче", color: "bg-violet-100 border-violet-500 text-violet-900" };
+export function displayedAppointmentStage(a: { stage: AppointmentStage; arhReservationId?: string | null; productionStage?: number | null }) {
+  if (a.productionStage === 6) return arhReadyStage;
   return a.arhReservationId && a.stage === "NEW" ? arhHoldStage : appointmentStage(a.stage);
 }
-export async function listScheduleAppointments(companyId: string, from: Date, to: Date, f: { workplaceId?: string; stage?: AppointmentStage | "ARH_HELD" } = {}) {
+export async function listScheduleAppointments(companyId: string, from: Date, to: Date, f: { workplaceId?: string; stage?: AppointmentStage | "ARH_HELD" | "ARH_READY" } = {}) {
   const rows = await prisma.appointment.findMany({
     where: { companyId, startAt: { lt: to }, endAt: { gt: from },
       ...(f.workplaceId ? { workplaceId: f.workplaceId } : {}),
-      ...(f.stage === "ARH_HELD" ? { stage: "NEW" as const, arhReservationSegment: { isNot: null } }
-        : f.stage === "NEW" ? { stage: "NEW" as const, arhReservationSegment: { is: null } }
-        : f.stage ? { stage: f.stage } : {}),
     },
     include: { workplace: true, client: true, vehicle: true, master: true,
       order: { select: { id: true, number: true, numberPrefix: true, status: true } },
-      arhReservationSegment: { include: { reservation: { select: { id: true, detailsSnapshot: true } } } } },
+      arhReservationSegment: { include: { reservation: { select: { id: true, detailsSnapshot: true, production: { select: { stage: true, snapshot: true, order: { select: { id: true, number: true, numberPrefix: true, status: true } } } } } } } } },
     orderBy: { startAt: "asc" },
   });
   return groupArhIntervals(rows.map(a => {
     const link = a.arhReservationSegment;
     const details = parseReservationDetails(link?.reservation.detailsSnapshot);
-    return { ...a, arhReservationId: link?.reservationId ?? null, ordinal: link?.ordinal ?? null,
+    const production = link?.reservation.production;
+    const snapshot = productionSnapshot.safeParse(production?.snapshot);
+    return { ...a, stage: production ? productionDisplayStage(production.stage) : a.stage, productionStage: production?.stage ?? null, order: production?.order ?? a.order, arhReservationId: link?.reservationId ?? null, ordinal: link?.ordinal ?? null,
       arhClient: link ? ARH_CLIENT : null, arhVehicle: details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate].filter(Boolean).join(" ") : null,
       reason: link ? details?.requestNumber ?? null : a.reason,
-      amount: link ? link.ordinal === 0 ? details?.amount ?? 0 : 0 : a.amount,
+      amount: link ? link.ordinal === 0 ? (snapshot.success ? snapshot.data.amount : details?.amount ?? 0) : 0 : a.amount,
     };
-  }));
+  }).filter(a => !f.stage || (f.stage === "ARH_HELD" ? !!a.arhReservationId && a.stage === "NEW" : f.stage === "ARH_READY" ? a.productionStage === 6 : a.stage === f.stage && a.productionStage !== 6 && (f.stage !== "NEW" || !a.arhReservationId))));
 }
 export async function getArhAppointmentView(companyId: string, appointmentId: string) {
   const link = await prisma.arhReservationSegment.findFirst({
     where: { companyId, appointmentId }, include: { reservation: { include: {
       segments: { orderBy: { ordinal: "asc" }, include: { appointment: { include: { workplace: true } } } },
+      production: { include: { order: { select: { id: true, number: true, numberPrefix: true } } } },
     } } },
   });
   if (!link) return null;
   const details = parseReservationDetails(link.reservation.detailsSnapshot);
-  return { details, state: link.reservation.state, operations: link.reservation.segments.map(segment => ({
+  const production = link.reservation.production;
+  return { details, state: link.reservation.state, production: production ? { ...production, snapshot: productionSnapshot.parse(production.snapshot), localData: localProductionInput.parse(production.localData) } : null, operations: link.reservation.segments.map(segment => ({
     ...segment.appointment, operationId: segment.operationId,
     work: details?.works.find(w => w.operationId === segment.operationId),
   })) };

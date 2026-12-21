@@ -91,7 +91,7 @@ function checkRoute(input: HoldInput, company: { utcOffset: number; dayStart: nu
   if (previousEnd !== Date.parse(route.end)) throw new ReservationError("invalid_route");
 }
 
-async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<typeof authenticateArhToken>>>, token: string) {
+export async function ensureAuthority(tx: Tx, context: NonNullable<Awaited<ReturnType<typeof authenticateArhToken>>>, token: string) {
   const { companyId } = context;
   await lockSchedule(tx, companyId);
   // Serialize against station/connection changes in addition to the schedule
