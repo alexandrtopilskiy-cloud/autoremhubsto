@@ -8,6 +8,8 @@ import { isDateStr, isTimeStr, localDate, localMinutes, localToUtc } from "../ti
 import { ownClient, ownAssignedEmployee, ownVehicle } from "../tenant";
 import { createOrder, lockEditableOrder } from "./orders";
 import { checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
+import { ARH_CLIENT, ARH_HELD, parseReservationDetails } from "./arh-reservation-details";
+import { groupArhIntervals } from "./arh-schedule-display";
 
 type Tx = Prisma.TransactionClient;
 
@@ -235,6 +237,47 @@ export function listAppointments(companyId: string, from: Date, to: Date, f: { w
   });
 }
 
+export const arhHoldStage = { label: ARH_HELD, color: "bg-amber-100 border-amber-500 text-amber-900" };
+export function displayedAppointmentStage(a: { stage: AppointmentStage; arhReservationId?: string | null }) {
+  return a.arhReservationId && a.stage === "NEW" ? arhHoldStage : appointmentStage(a.stage);
+}
+export async function listScheduleAppointments(companyId: string, from: Date, to: Date, f: { workplaceId?: string; stage?: AppointmentStage | "ARH_HELD" } = {}) {
+  const rows = await prisma.appointment.findMany({
+    where: { companyId, startAt: { lt: to }, endAt: { gt: from },
+      ...(f.workplaceId ? { workplaceId: f.workplaceId } : {}),
+      ...(f.stage === "ARH_HELD" ? { stage: "NEW" as const, arhReservationSegment: { isNot: null } }
+        : f.stage === "NEW" ? { stage: "NEW" as const, arhReservationSegment: { is: null } }
+        : f.stage ? { stage: f.stage } : {}),
+    },
+    include: { workplace: true, client: true, vehicle: true, master: true,
+      order: { select: { id: true, number: true, numberPrefix: true, status: true } },
+      arhReservationSegment: { include: { reservation: { select: { id: true, detailsSnapshot: true } } } } },
+    orderBy: { startAt: "asc" },
+  });
+  return groupArhIntervals(rows.map(a => {
+    const link = a.arhReservationSegment;
+    const details = parseReservationDetails(link?.reservation.detailsSnapshot);
+    return { ...a, arhReservationId: link?.reservationId ?? null, ordinal: link?.ordinal ?? null,
+      arhClient: link ? ARH_CLIENT : null, arhVehicle: details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate].filter(Boolean).join(" ") : null,
+      reason: link ? details?.requestNumber ?? "ARH" : a.reason,
+      amount: link ? link.ordinal === 0 ? details?.amount ?? 0 : 0 : a.amount,
+    };
+  }));
+}
+export async function getArhAppointmentView(companyId: string, appointmentId: string) {
+  const link = await prisma.arhReservationSegment.findFirst({
+    where: { companyId, appointmentId }, include: { reservation: { include: {
+      segments: { orderBy: { ordinal: "asc" }, include: { appointment: { include: { workplace: true } } } },
+    } } },
+  });
+  if (!link) return null;
+  const details = parseReservationDetails(link.reservation.detailsSnapshot);
+  return { details, state: link.reservation.state, operations: link.reservation.segments.map(segment => ({
+    ...segment.appointment, operationId: segment.operationId,
+    work: details?.works.find(w => w.operationId === segment.operationId),
+  })) };
+}
+
 /** Загрузка поста за день, % от рабочего времени СТО. Отказы не считаются. */
 export function workplaceLoad(
   appointments: { workplaceId: string; startAt: Date; endAt: Date; stage: AppointmentStage }[],
@@ -271,6 +314,7 @@ export function dayLoad(
  */
 export async function createOrderFromAppointment(companyId: string, id: string) {
   const a = await ownAppointment(prisma, companyId, id);
+  if (await prisma.arhReservationSegment.findFirst({ where: { companyId, appointmentId: id } })) throw new UserError("Заказ-наряд по заявке ARH создаётся в рамках её согласованного процесса.");
   if (a.orderId) return prisma.workOrder.findUniqueOrThrow({ where: { id: a.orderId } });
   if (a.stage === "CANCELLED") throw new UserError("По отменённой записи заказ-наряд не создаётся");
   let clientId = a.clientId;

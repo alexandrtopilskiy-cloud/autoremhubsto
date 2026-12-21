@@ -1620,6 +1620,7 @@ model ArhReservation {
   state           ArhReservationState @default(HELD)
   routeSnapshot   Json
   operationsSnapshot Json?
+  detailsSnapshot Json?
   createdAt       DateTime            @default(now())
   segments        ArhReservationSegment[]
   commands        ArhReservationCommand[]

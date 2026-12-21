@@ -7,7 +7,7 @@ import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { previewHref, previewId } from "@/lib/list-query";
 import { orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub } from "@/lib/money";
-import { APPOINTMENT_STAGES, appointmentStage, listAppointments, listWorkplaces } from "@/lib/services/appointments";
+import { APPOINTMENT_STAGES, arhHoldStage, displayedAppointmentStage, listScheduleAppointments, listWorkplaces } from "@/lib/services/appointments";
 import { getCompany } from "@/lib/services/settings";
 import { addDays, dateLabel, isDateStr, localDate, localTime, localToUtc, todayLocal } from "@/lib/time";
 import { ScheduleTabs } from "../tabs";
@@ -26,10 +26,10 @@ export default async function AppointmentListPage({
   const tz = company.utcOffset;
   const from = isDateStr(sp.from) ? sp.from : todayLocal(tz);
   const to = isDateStr(sp.to) ? sp.to : addDays(from, 6);
-  const stage = APPOINTMENT_STAGES.some((x) => x.value === sp.stage) ? (sp.stage as AppointmentStage) : undefined;
+  const stage = sp.stage === "ARH_HELD" ? "ARH_HELD" : APPOINTMENT_STAGES.some((x) => x.value === sp.stage) ? (sp.stage as AppointmentStage) : undefined;
   const [workplaces, rows] = await Promise.all([
     listWorkplaces(s.companyId, { all: true }),
-    listAppointments(s.companyId, localToUtc(from, "00:00", tz), localToUtc(addDays(to, 1), "00:00", tz), {
+    listScheduleAppointments(s.companyId, localToUtc(from, "00:00", tz), localToUtc(addDays(to, 1), "00:00", tz), {
       stage,
       workplaceId: sp.post || undefined,
     }),
@@ -47,10 +47,10 @@ export default async function AppointmentListPage({
           sel ? (
             <>
               <PreviewTitle title={when(sel)} sub={sel.workplace.name} href={`/app/schedule/${sel.id}`} open="Открыть запись" />
-              <PreviewRow label="Этап">{appointmentStage(sel.stage).label}</PreviewRow>
-              <PreviewRow label="Клиент">{sel.client?.name ?? sel.contactName}</PreviewRow>
+              <PreviewRow label="Этап">{displayedAppointmentStage(sel).label}</PreviewRow>
+              <PreviewRow label="Клиент">{sel.arhClient ?? sel.client?.name ?? sel.contactName}</PreviewRow>
               <PreviewRow label="Телефон">{sel.client?.phone ?? sel.contactPhone}</PreviewRow>
-              <PreviewRow label="Автомобиль">{sel.vehicle ? vehicleTitle(sel.vehicle) : null}</PreviewRow>
+              <PreviewRow label="Автомобиль">{sel.arhVehicle ?? (sel.vehicle ? vehicleTitle(sel.vehicle) : null)}</PreviewRow>
               <PreviewRow label="Причина">{sel.reason}</PreviewRow>
               <PreviewRow label="Сумма">{sel.amount ? formatRub(sel.amount) : null}</PreviewRow>
               <PreviewRow label="Заказ-наряд">
@@ -77,7 +77,7 @@ export default async function AppointmentListPage({
               <Field label="Этап">
                 <Select name="stage" defaultValue={stage ?? ""}>
                   <option value="">Все</option>
-                  {APPOINTMENT_STAGES.map((x) => (
+                  {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: "ARH_HELD" }].map((x) => (
                     <option key={x.value} value={x.value}>
                       {x.label}
                     </option>
@@ -120,12 +120,12 @@ export default async function AppointmentListPage({
                       </td>
                       <td className={td}>{a.workplace.name}</td>
                       <td className={td}>
-                        {a.client?.name ?? a.contactName} <span className="text-slate-500">{a.client?.phone ?? a.contactPhone}</span>
+                        {a.arhClient ?? a.client?.name ?? a.contactName} <span className="text-slate-500">{a.client?.phone ?? a.contactPhone}</span>
                       </td>
-                      <td className={td}>{a.vehicle ? vehicleTitle(a.vehicle) : ""}</td>
+                      <td className={td}>{a.arhVehicle ?? (a.vehicle ? vehicleTitle(a.vehicle) : "")}</td>
                       <td className={td}>{a.reason}</td>
                       <td className={td}>
-                        <span className={`rounded border px-1.5 py-0.5 text-xs ${appointmentStage(a.stage).color}`}>{appointmentStage(a.stage).label}</span>
+                        <span className={`rounded border px-1.5 py-0.5 text-xs ${displayedAppointmentStage(a).color}`}>{displayedAppointmentStage(a).label}</span>
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>{a.amount ? formatRub(a.amount) : ""}</td>
                       <td className={td}>
