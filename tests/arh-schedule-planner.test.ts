@@ -153,3 +153,30 @@ it("на детерминированных наборах интервалов 
     }
   }
 });
+
+it("holds the same post continuously for seven working days, including nights", () => {
+  const h = { start: utc("2026-12-17T07:00:00Z"), end: utc("2026-12-25T17:00:00Z") };
+  const working = companyWorkWindows(h, 180, 600, 1200);
+  const input = { horizon: h, utcOffset: 180, operations: [op("long", "repair", 4200)],
+    posts: [post("p", "repair", [], { working })], limit: 1 };
+  assert.deepEqual(planArhRoutes(input), []);
+  const [route] = planArhRoutes({ ...input, allowOvernight: true });
+  assert.equal(route.segments.length, 1);
+  assert.equal(route.segments[0].workplaceId, "p");
+  assert.equal(route.segments[0].reservedMinutes, 4200);
+  assert.deepEqual(route.segments[0].workIntervals, working.slice(0, 7));
+  assert.equal(route.end, working[6].end);
+});
+
+it("does not reserve across another vehicle, even during a closed night", () => {
+  const h = { start: utc("2026-12-17T16:00:00Z"), end: utc("2026-12-20T17:00:00Z") };
+  const working = companyWorkWindows(h, 180, 600, 1200);
+  const busy = [{ start: utc("2026-12-17T22:00:00Z"), end: utc("2026-12-17T23:00:00Z") }];
+  const input = { horizon: h, utcOffset: 180, operations: [op("long", "repair", 120)],
+    posts: [post("p", "repair", busy, { working })], limit: 1, allowOvernight: true };
+  assert.equal(planArhRoutes(input)[0].start, working[1].start);
+  const [route] = planArhRoutes({ ...input, posts: [post("p", "repair", [], { working })] });
+  assert.equal(route.start, h.start);
+  assert.equal(route.segments[0].workIntervals?.length, 2);
+  assert.equal(route.end, working[1].start + 60 * minute);
+});

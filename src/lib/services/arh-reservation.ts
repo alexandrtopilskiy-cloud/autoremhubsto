@@ -7,7 +7,7 @@ import { UserError } from "../errors";
 import { authenticateArhToken, hashArhToken } from "./arh-connection";
 import { availabilityInput } from "./arh-availability";
 import { resolveArhWorkGroup } from "./arh-schedule-mapping";
-import { companyWorkWindows } from "./arh-schedule-planner";
+import { companyWorkWindows, consumeWorkWindows } from "./arh-schedule-planner";
 import { routeSchema, withSegments, reservationResult, ReservationError, HOLD_LABEL, CONFIRMED_LABEL, RELEASED_LABEL } from "./arh-reservation-receipt";
 import { checkBookingSlot, lockSchedule } from "./order-booking";
 import { reservationDetailsInput, resolveReservationDetails } from "./arh-reservation-details";
@@ -48,6 +48,7 @@ function normalizedRoute(route: Route): Route {
     end: new Date(route.end).toISOString(),
     segments: route.segments.map(segment => ({
       ...segment, start: new Date(segment.start).toISOString(), end: new Date(segment.end).toISOString(),
+      ...(segment.workIntervals ? { workIntervals: segment.workIntervals.map(w => ({ start: new Date(w.start).toISOString(), end: new Date(w.end).toISOString() })) } : {}),
     })),
   };
 }
@@ -74,12 +75,14 @@ function checkRoute(input: HoldInput, company: { utcOffset: number; dayStart: nu
     }
     const start = Date.parse(segment.start), end = Date.parse(segment.end);
     const reserved = Math.ceil(op.durationMinutes / 15) * 15;
+    const slices = consumeWorkWindows(working, start, reserved * MINUTE, company.utcOffset);
+    const actual = segment.workIntervals?.map(w => ({ start: Date.parse(w.start), end: Date.parse(w.end) }));
     if (segment.durationMinutes !== op.durationMinutes || segment.reservedMinutes !== reserved ||
         !Number.isFinite(start) || !Number.isFinite(end) ||
         (index === 0 ? start !== previousEnd : start < previousEnd) ||
         (start + company.utcOffset * MINUTE) % GRID !== 0 ||
-        end - start !== reserved * MINUTE ||
-        !working.some(window => start >= window.start && end <= window.end)) {
+        start < horizon.start || end > horizon.end || !slices || slices.at(-1)?.end !== end ||
+        (slices.length === 1 ? actual !== undefined : JSON.stringify(actual) !== JSON.stringify(slices))) {
       throw new ReservationError("invalid_route", segment.operationId);
     }
     previousEnd = end;
