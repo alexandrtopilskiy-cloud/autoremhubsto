@@ -150,7 +150,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                     <div className="flex flex-col gap-0.5">
                       {list.slice(0, SHOWN).map((a) => (
                         <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? reservationTitle(a) : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
-                          {localTime(a.startAt, tz)} {who(a)}
+                          {localTime(a.arhReservationId && a.startAt < workday(d).start ? workday(d).start : a.startAt, tz)} {who(a)}
                           {a.arhReservationId && <span className="block truncate">{reservationCaption(a)}</span>}
                         </Link>
                       ))}
@@ -193,7 +193,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                           <div className="flex flex-col gap-1">
                             {list.map((a) => (
                               <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? reservationTitle(a) : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
-                                {localTime(a.startAt, tz)} {who(a)}
+                                {localTime(a.arhReservationId && a.startAt < workday(d).start ? workday(d).start : a.startAt, tz)} {who(a)}
                                 {a.arhReservationId && <span className="block truncate">{reservationCaption(a)}</span>}
                               </Link>
                             ))}
@@ -271,7 +271,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                           {editable && a.endAt <= day.end && <span aria-hidden data-resize="end" title="Изменить время окончания"
                             className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize hover:bg-black/15" />}
                           {a.arhReservationId ? <>
-                            <span className="block truncate"><b>{localTime(a.startAt, tz)}–{localTime(a.endAt, tz)}</b>{" "}{who(a)}</span>
+                            <span className="block truncate"><b>{localTime(new Date(Math.max(a.startAt.valueOf(), day.start.valueOf())), tz)}–{localTime(new Date(Math.min(a.endAt.valueOf(), day.end.valueOf())), tz)}</b>{" "}{who(a)}</span>
                             <span className="block truncate text-[11px]">{reservationCaption(a)}</span>
                           </> : <>
                             <b>{localTime(a.startAt, tz)}–{localTime(a.endAt, tz)}</b>{" "}{who(a)}
