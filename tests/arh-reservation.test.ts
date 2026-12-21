@@ -606,3 +606,36 @@ describe("dormant atomic relocation of an ARH hold", () => {
     await expect(releaseArhHold(a.token, transition(a, hold.reservationId))).resolves.toMatchObject({ state: "RELEASED" });
   });
 });
+
+it("keeps a seven-day ARH operation on one post across nights and confirms the same booking", async () => {
+  const a = await fixture(1);
+  await prisma.company.update({ where: { id: a.companyId }, data: { dayStart: 600, dayEnd: 1200 } });
+  const date = (i: number, hour: number) => new Date(Date.parse(at("00:00")) + i * 86_400_000 + hour * 3_600_000).toISOString();
+  const workIntervals = Array.from({ length: 7 }, (_, i) => ({ start: date(i, 10), end: date(i, 20) }));
+  const start = workIntervals[0].start, end = workIntervals[6].end;
+  const input = {
+    ...a.input,
+    availability: { ...a.input.availability, from: start, to: end,
+      operations: [{ ...a.input.availability.operations[0], durationMinutes: 4200 }] },
+    route: { start, end, segments: [{ ...a.input.route.segments[0], start, end,
+      durationMinutes: 4200, reservedMinutes: 4200, workIntervals }] },
+  };
+  const altered = structuredClone(input);
+  altered.route.segments[0].workIntervals[1].start = date(1, 11);
+  await expect(createArhHold(a.token, altered)).rejects.toMatchObject({ code: "invalid_route" });
+  const overlap = await prisma.appointment.create({ data: {
+    companyId: a.companyId, workplaceId: a.first.id, startAt: new Date(date(2, 22)), endAt: new Date(date(2, 23)),
+  } });
+  await expect(createArhHold(a.token, input)).rejects.toMatchObject({ code: "slot_conflict" });
+  await prisma.appointment.delete({ where: { id: overlap.id } });
+  const hold = await createArhHold(a.token, input);
+  expect(hold.route).toEqual(input.route);
+  const rows = await prisma.appointment.findMany({ where: { companyId: a.companyId } });
+  expect(rows).toHaveLength(1);
+  expect(rows[0].startAt.toISOString()).toBe(start);
+  expect(rows[0].endAt.toISOString()).toBe(end);
+  const confirmed = await confirmArhHold(a.token, { requestId: input.requestId, reservationId: hold.reservationId,
+    connectionId: a.connectionId, commandId: randomUUID(), revision: 4 });
+  expect(confirmed.state).toBe("CONFIRMED");
+  expect(confirmed.route).toEqual(input.route);
+});
