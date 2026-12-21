@@ -16,6 +16,7 @@ import {
   updateAppointment,
   updateWorkplace,
 } from "@/lib/services/appointments";
+import { saveArhProductionLocal } from "@/lib/services/arh-production";
 import { guarded } from "@/lib/guard";
 import { assertCan, can } from "@/lib/permissions";
 import { readBookingFields } from "@/lib/services/order-booking";
@@ -116,4 +117,18 @@ export async function rescheduleAppointmentAction(id: string, input: unknown, co
     revalidatePath("/app/schedule/[id]", "page");
   }
   return result;
+}
+
+export async function saveArhProductionAction(id: string, revision: number, localRevision: number, _: FormState, fd: FormData) {
+  return guarded("schedule", "EDIT", `/app/schedule/${id}`, async companyId => {
+    const works = [...fd.keys()].filter(k => k.startsWith("executor:")).map(k => {
+      const operationId = k.slice(9);
+      const time = String(fd.get("minutes:" + operationId) ?? "").trim();
+      return { operationId, executorId: String(fd.get(k) ?? "") || null, actualMinutes: time === "" ? null : Number(time) };
+    });
+    const parts = [...fd.keys()].filter(k => k.startsWith("product:") && fd.get(k)).map(k => ({
+      lineId:k.slice(8), productId:String(fd.get(k)),
+    }));
+    await saveArhProductionLocal(companyId,id,revision,localRevision,{ managerId:String(fd.get("managerId") ?? "") || null, works, parts });
+  });
 }
