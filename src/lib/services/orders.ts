@@ -227,6 +227,7 @@ export async function getOrder(companyId: string, orderId: string) {
       vehicle: true,
       organization: true,
       manager: true,
+      arhProduction: { select: { reservationId: true, stage: true, reservation: { select: { segments: { select: { appointmentId: true }, take: 1 } } } } },
       appointments: { include: { workplace: true }, orderBy: [{ startAt: "asc" }, { id: "asc" }] },
       works: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { executor: true, manager: true, work: { include: { group: true } } } },
       items: { orderBy: [{ position: "asc" }, { id: "asc" }], include: { manager: true, product: { include: { group: true } } } },
@@ -280,6 +281,7 @@ export async function addPayment(companyId: string, orderId: string, input: unkn
   const data = paymentSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await ownOrder(tx, companyId, orderId);
+    if (await tx.arhProduction.findFirst({ where: { companyId, orderId } })) throw new UserError("Оплата по заявке АвтоРемХаб управляется ARH");
     if (data.amount < 0) {
       const paid = await tx.payment.aggregate({ where: { orderId }, _sum: { amount: true } });
       if ((paid._sum.amount ?? 0) + data.amount < 0) throw new UserError("Возврат больше оплаченной суммы");
@@ -303,7 +305,10 @@ export async function setStage(companyId: string, orderId: string, stage: OrderS
 
 /** Провести: документ закрывается и становится нередактируемым. */
 export async function postOrder(companyId: string, orderId: string) {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(tx => postOrderInTransaction(tx, companyId, orderId));
+}
+
+export async function postOrderInTransaction(tx: Tx, companyId: string, orderId: string, closedAt = new Date()) {
     await lockEditableOrder(tx, companyId, orderId);
     const [works, items] = await Promise.all([
       tx.workOrderWork.findMany({ where: { orderId }, select: { name: true, executorId: true, managerId: true } }),
@@ -326,18 +331,17 @@ export async function postOrder(companyId: string, orderId: string) {
     for (const item of items) {
       if (kind.get(item.managerId ?? "") !== "MANAGER") throw new UserError(`Укажите действующего менеджера для запчасти «${item.name}»`);
     }
-    const closedAt = new Date();
     await writeOffOrder(tx, companyId, orderId, closedAt);
     return tx.workOrder.update({
       where: { id: orderId },
       data: { status: "POSTED", stage: "CLOSED", closedAt },
     });
-  });
 }
 
 export async function unpostOrder(companyId: string, orderId: string) {
   return prisma.$transaction(async (tx) => {
     const o = await ownOrder(tx, companyId, orderId);
+    if (await tx.arhProduction.findFirst({ where: { companyId, orderId } })) throw new UserError("Заказ-наряд управляется АвтоРемХаб");
     if (o.status !== "POSTED") return o;
     await returnOrderToStock(tx, companyId, orderId);
     return tx.workOrder.update({
