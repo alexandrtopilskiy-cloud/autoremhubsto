@@ -49,7 +49,7 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
           <th className="text-left">Работа</th><th>Норма, ч</th><th>Количество</th><th>Пост</th><th>Время</th>
         </tr></thead><tbody>{arh.operations.map(op => <tr key={op.operationId} className="border-t">
           <td>{op.work?.name ?? "Наименование ещё не передано"}</td><td>{op.work?.normHours ?? "—"}</td><td>{op.work?.quantity ?? "—"}</td>
-          <td>{op.workplace.name}</td><td>{dateLabel(localDate(op.startAt, tz))} {localTime(op.startAt, tz)}–{localTime(op.endAt, tz)}</td>
+          <td>{op.workplace.name}</td><td>{dateLabel(localDate(op.startAt, tz))} {localTime(op.startAt, tz)}–{localDate(op.endAt, tz) !== localDate(op.startAt, tz) && `${dateLabel(localDate(op.endAt, tz))} `}{localTime(op.endAt, tz)}</td>
         </tr>)}</tbody></table></div>
       </Card>
       <Link href={`/app/schedule?date=${localDate(a.startAt, tz)}`} className="text-sm text-blue-600">← К календарю</Link>
