@@ -7,7 +7,7 @@ import { remoteGroupKey, resolveArhWorkGroup } from "./arh-schedule-mapping";
 import { reservationResult, ReservationError, withSegments } from "./arh-reservation-receipt";
 import {
   companyWorkWindows, planArhRoutes, PlanningError,
-  MAX_PLANNING_DAYS, MAX_PLANNING_OPERATIONS, MAX_PLANNING_OPTIONS, MAX_PLANNING_POSTS,
+  MAX_OPERATION_MINUTES, MAX_PLANNING_DAYS, MAX_PLANNING_OPERATIONS, MAX_PLANNING_OPTIONS, MAX_PLANNING_POSTS,
 } from "./arh-schedule-planner";
 
 const id = z.string().min(1).max(128);
@@ -16,7 +16,7 @@ const operationSchema = z.object({
   workTypeId: z.string().regex(/^[1-9][0-9]{0,18}$/),
   groupCode: z.string().regex(/^[A-Z]{2}$/),
   groupName: z.string().min(1).max(255).refine(name => name.trim().length > 0),
-  durationMinutes: z.number().int().min(1).max(1440),
+  durationMinutes: z.number().int().min(1).max(MAX_OPERATION_MINUTES),
   dependsOn: z.array(id).max(MAX_PLANNING_OPERATIONS),
 }).strict();
 
@@ -214,11 +214,12 @@ export async function getArhAvailability(
     return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now, priorRoute };
   });
   const routes = planArhRoutes({
-    ...snapshot, limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
+    ...snapshot, allowOvernight: process.env.STO_ARH_OVERNIGHT_PLANNING === "1", limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
   }).map(route => ({
     start: new Date(route.start).toISOString(), end: new Date(route.end).toISOString(),
-    segments: route.segments.map(segment => ({
+    segments: route.segments.map(({ workIntervals, ...segment }) => ({
       ...segment, start: new Date(segment.start).toISOString(), end: new Date(segment.end).toISOString(),
+      ...(workIntervals ? { workIntervals: workIntervals.map(w => ({ start: new Date(w.start).toISOString(), end: new Date(w.end).toISOString() })) } : {}),
     })),
   })).filter(route => {
     const prior = snapshot.priorRoute;
@@ -228,7 +229,8 @@ export async function getArhAvailability(
         const proposed = route.segments[i];
         return segment.operationId !== proposed.operationId || segment.workplaceId !== proposed.workplaceId ||
           segment.start !== proposed.start || segment.end !== proposed.end ||
-          segment.durationMinutes !== proposed.durationMinutes || segment.reservedMinutes !== proposed.reservedMinutes;
+          segment.durationMinutes !== proposed.durationMinutes || segment.reservedMinutes !== proposed.reservedMinutes ||
+          JSON.stringify(segment.workIntervals) !== JSON.stringify(proposed.workIntervals);
       });
   }).slice(0, input.limit);
   // An expired lease or revocation occurring while computing makes this
