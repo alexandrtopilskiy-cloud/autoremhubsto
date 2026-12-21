@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { vehicleTitle } from "@/lib/format";
-import { APPOINTMENT_STAGES, appointmentStage, dayLoad, listAppointments, listWorkplaces, workplaceLoad } from "@/lib/services/appointments";
+import { APPOINTMENT_STAGES, arhHoldStage, displayedAppointmentStage, dayLoad, listScheduleAppointments, listWorkplaces, workplaceLoad } from "@/lib/services/appointments";
 import { getCompany } from "@/lib/services/settings";
 import {
   addDays,
@@ -26,9 +26,9 @@ import { CalendarDrag } from "./calendar-drag";
 const SLOT = 30; // минут в строке сетки
 const ROW_PX = 40;
 
-type Appt = Awaited<ReturnType<typeof listAppointments>>[number];
+type Appt = Awaited<ReturnType<typeof listScheduleAppointments>>[number];
 
-const who = (a: Appt) => a.client?.name ?? a.contactName ?? a.contactPhone ?? "Без клиента";
+const who = (a: Appt) => a.arhClient ?? a.client?.name ?? a.contactName ?? a.contactPhone ?? "Без клиента";
 const SHOWN = 3; // записей в клетке месяца, остальные — «ещё N»
 
 export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ date?: string; view?: string; wp?: string }> }) {
@@ -46,7 +46,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   // в месяце можно смотреть один пост
   const wp = view === "month" ? allPlaces.find((w) => w.id === sp.wp) : undefined;
   const workplaces = wp ? [wp] : allPlaces;
-  const appts = await listAppointments(s.companyId, localToUtc(from, "00:00", tz), localToUtc(addDays(from, days), "00:00", tz), {
+  const appts = await listScheduleAppointments(s.companyId, localToUtc(from, "00:00", tz), localToUtc(addDays(from, days), "00:00", tz), {
     workplaceId: wp?.id,
   });
   const workMinutes = company.dayEnd - company.dayStart;
@@ -82,7 +82,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           </span>
         </div>
         <div className="ml-auto flex flex-wrap gap-1 text-xs">
-          {APPOINTMENT_STAGES.map((x) => (
+          {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: 'ARH_HELD' }].map((x) => (
             <span key={x.value} className={`rounded border px-1.5 py-0.5 ${x.color}`}>
               {x.label}
             </span>
@@ -146,7 +146,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                     )}
                     <div className="flex flex-col gap-0.5">
                       {list.slice(0, SHOWN).map((a) => (
-                        <Link key={a.id} href={`/app/schedule/${a.id}`} className={`block truncate rounded border px-1 py-0.5 ${appointmentStage(a.stage).color}`}>
+                        <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? "Управление записью только в ARH" : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
                           {localTime(a.startAt, tz)} {who(a)}
                         </Link>
                       ))}
@@ -188,7 +188,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                         <td key={d} className="border-b border-l p-1">
                           <div className="flex flex-col gap-1">
                             {list.map((a) => (
-                              <Link key={a.id} href={`/app/schedule/${a.id}`} className={`block truncate rounded border px-1 py-0.5 ${appointmentStage(a.stage).color}`}>
+                              <Link key={a.id} href={`/app/schedule/${a.id}`} draggable={a.arhReservationId ? false : undefined} title={a.arhReservationId ? "Управление записью только в ARH" : undefined} className={`block truncate rounded border px-1 py-0.5 ${displayedAppointmentStage(a).color}`}>
                                 {localTime(a.startAt, tz)} {who(a)}
                               </Link>
                             ))}
@@ -246,17 +246,19 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                       const top = Math.max(0, (a.startAt.valueOf() - day.start.valueOf()) / 60_000);
                       const bottom = Math.min(workMinutes, (a.endAt.valueOf() - day.start.valueOf()) / 60_000);
                       if (bottom <= 0 || top >= workMinutes) return null;
-                      const editable = !s.cloudReadOnly && can(s.perms, "schedule", "EDIT") && a.stage !== "DONE" &&
+                      const editable = !a.arhReservationId && !s.cloudReadOnly && can(s.perms, "schedule", "EDIT") && a.stage !== "DONE" &&
                         (!a.order || a.order.status !== "POSTED" && can(s.perms, "orders", "EDIT"));
                       return (
                         <Link
                           key={a.id}
                           href={`/app/schedule/${a.id}`}
+                          data-arh-managed={a.arhReservationId ? "true" : undefined}
                           data-movable-appointment={editable ? a.id : undefined}
                           data-can-copy-appointment={editable && a.order && can(s.perms, "schedule", "CREATE") ? "true" : undefined}
                           data-workplace={a.workplaceId} data-start={a.startAt.valueOf()} data-end={a.endAt.valueOf()}
-                          draggable={editable ? false : undefined}
-                          className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${appointmentStage(a.stage).color} ${editable ? "touch-none cursor-grab select-none active:cursor-grabbing" : ""}`}
+                          draggable={false}
+                          title={a.arhReservationId ? "Управление записью только в ARH" : undefined}
+                          className={`absolute inset-x-1 overflow-hidden rounded border-l-4 px-1.5 py-0.5 text-xs shadow-sm ${displayedAppointmentStage(a).color} ${editable ? "touch-none cursor-grab select-none active:cursor-grabbing" : ""}`}
                           style={{ top: (top / SLOT) * ROW_PX + 1, height: Math.max(18, ((bottom - top) / SLOT) * ROW_PX - 2) }}
                         >
                           {editable && a.startAt >= day.start && <span aria-hidden data-resize="start" title="Изменить время начала"
@@ -267,7 +269,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                             {localTime(a.startAt, tz)}–{localTime(a.endAt, tz)}
                           </b>{" "}
                           {who(a)}
-                          {a.vehicle && <span className="block truncate">{vehicleTitle(a.vehicle)}</span>}
+                          {(a.arhVehicle || a.vehicle) && <span className="block truncate">{a.arhVehicle ?? (a.vehicle ? vehicleTitle(a.vehicle) : "")}</span>}
+                          {a.arhReservationId && <span className="block truncate">{displayedAppointmentStage(a).label}</span>}
                           {a.reason && <span className="block truncate opacity-80">{a.reason}</span>}
                         </Link>
                       );

@@ -10,6 +10,7 @@ import { resolveArhWorkGroup } from "./arh-schedule-mapping";
 import { companyWorkWindows } from "./arh-schedule-planner";
 import { routeSchema, withSegments, reservationResult, ReservationError, HOLD_LABEL, CONFIRMED_LABEL, RELEASED_LABEL } from "./arh-reservation-receipt";
 import { checkBookingSlot, lockSchedule } from "./order-booking";
+import { reservationDetailsInput, resolveReservationDetails } from "./arh-reservation-details";
 export { ReservationError } from "./arh-reservation-receipt";
 
 const id = z.string().min(1).max(128);
@@ -19,6 +20,7 @@ export const holdInput = z.object({
   revision: z.number().int().min(0).max(2147483647),
   availability: availabilityInput,
   route: routeSchema,
+  details: reservationDetailsInput.optional(),
 }).strict();
 
 export const rebookInput = holdInput.extend({ reservationId: id }).strict();
@@ -34,6 +36,7 @@ export const reservationTransitionInput = z.object({
   requestId: z.string().uuid(),
   commandId: z.string().uuid(),
   revision: z.number().int().min(0).max(2147483647),
+  details: reservationDetailsInput.optional(),
 }).strict();
 const MINUTE = 60_000;
 const GRID = 15 * MINUTE;
@@ -218,10 +221,12 @@ export async function createArhHold(token: string, raw: unknown) {
     // remains held until every appointment and metadata row commits.
     if (Date.parse(input.route.start) < Date.now()) throw new ReservationError("invalid_route");
     const route = normalizedRoute(input.route);
+    const details = input.details ? await resolveReservationDetails(tx, companyId, input.details, route.segments.map(s => s.operationId)) : undefined;
     const hold = await tx.arhReservation.create({
       data: {
         ...key, requestId: input.requestId, requestRevision: input.revision, payloadHash,
         routeSnapshot: route, operationsSnapshot: input.availability.operations,
+        ...(details ? { detailsSnapshot: details } : {}),
       },
       select: { id: true },
     });
@@ -253,7 +258,7 @@ async function transitionArhHold(token: string, raw: unknown, target: Transition
   const context = await authenticateArhToken(token);
   if (!context) throw new ReservationError("unauthorized");
   const parsed = reservationTransitionInput.safeParse(raw);
-  if (!parsed.success) throw new ReservationError("invalid_request");
+  if (!parsed.success || (target === "RELEASED" && parsed.data.details)) throw new ReservationError("invalid_request");
   const input = parsed.data;
   if (input.connectionId !== context.connectionId) throw new ReservationError("unauthorized");
   const { companyId, connectionId } = context;
@@ -310,8 +315,9 @@ async function transitionArhHold(token: string, raw: unknown, target: Transition
     await tx.arhReservationCommand.create({
       data: { ...key, reservationId: row.id, revision: input.revision, target, payloadHash },
     });
+    const details = target === "CONFIRMED" && input.details ? await resolveReservationDetails(tx, companyId, input.details, current.route.segments.map(s => s.operationId)) : undefined;
     await tx.arhReservation.update({
-      where: { id: row.id }, data: { state: target, requestRevision: input.revision },
+      where: { id: row.id }, data: { state: target, requestRevision: input.revision, ...(details ? { detailsSnapshot: details } : {}) },
     });
     // The trigger permits exactly this stage/label transition when matching
     // durable command and reservation state exist. No deletion, detachment or
@@ -414,8 +420,9 @@ export async function rebookArhHold(token: string, raw: unknown) {
         routeBefore: current.route, routeAfter: route,
       },
     });
+    const details = input.details ? await resolveReservationDetails(tx, companyId, input.details, route.segments.map(s => s.operationId)) : undefined;
     await tx.arhReservation.update({
-      where: { id: row.id }, data: { requestRevision: input.revision, routeSnapshot: route },
+      where: { id: row.id }, data: { requestRevision: input.revision, routeSnapshot: route, ...(details ? { detailsSnapshot: details } : {}) },
     });
     // The trigger checks exact old/new coordinates from the matching journal
     // entry. Skip unchanged segments; never detach or recreate an appointment.

@@ -67,6 +67,7 @@ function failure(error: unknown) {
       case "stale_revision":
       case "operation_snapshot_unavailable":
       case "operation_set_changed":
+      case "details_conflict":
       case "route_unchanged": status = 409; break;
       default: return json({ error: "reservation_unavailable" }, 503);
     }

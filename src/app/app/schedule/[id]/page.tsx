@@ -5,7 +5,9 @@ import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
 import { orderNo } from "@/lib/format";
-import { APPOINTMENT_STAGES, getAppointment, listWorkplaces } from "@/lib/services/appointments";
+import { formatRub } from "@/lib/money";
+import { ARH_CLIENT } from "@/lib/services/arh-reservation-details";
+import { APPOINTMENT_STAGES, getAppointment, getArhAppointmentView, listWorkplaces, arhHoldStage } from "@/lib/services/appointments";
 import { listClients } from "@/lib/services/clients";
 import { listEmployees } from "@/lib/services/employees";
 import { getCompany } from "@/lib/services/settings";
@@ -25,6 +27,34 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
+  const arh = await getArhAppointmentView(s.companyId, id);
+  if (arh) {
+    const company = await getCompany(s.companyId);
+    const tz = company.utcOffset;
+    const details = arh.details;
+    return <div className="flex flex-col gap-4">
+      <PageTitle>Запись {details?.requestNumber ?? "ARH"}</PageTitle>
+      <Card>
+        <p className="font-semibold">{arh.state === "HELD" ? arhHoldStage.label : arh.state === "CONFIRMED" ? "Подтверждена" : "Резерв снят"}</p>
+        <p className="mt-2 text-sm text-slate-600">Запись управляется АвтоРемХаб. Изменение времени, поста и статуса доступно только в ARH.</p>
+        <dl className="grid gap-2 sm:grid-cols-2 mt-3">
+          <dt>Клиент</dt><dd>{ARH_CLIENT}</dd>
+          <dt>Автомобиль</dt><dd>{details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate, details.vehicle.vin].filter(Boolean).join(" · ") : "Данные ещё не переданы ARH"}</dd>
+          <dt>Причина обращения</dt><dd>{details?.requestNumber ?? "Номер ещё не передан ARH"}</dd>
+          <dt>Сумма к оплате СТО</dt><dd>{details ? formatRub(details.amount) : "—"}</dd>
+        </dl>
+      </Card>
+      <Card title="Работы">
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>
+          <th className="text-left">Работа</th><th>Норма, ч</th><th>Количество</th><th>Пост</th><th>Время</th>
+        </tr></thead><tbody>{arh.operations.map(op => <tr key={op.operationId} className="border-t">
+          <td>{op.work?.name ?? "Наименование ещё не передано"}</td><td>{op.work?.normHours ?? "—"}</td><td>{op.work?.quantity ?? "—"}</td>
+          <td>{op.workplace.name}</td><td>{dateLabel(localDate(op.startAt, tz))} {localTime(op.startAt, tz)}–{localTime(op.endAt, tz)}</td>
+        </tr>)}</tbody></table></div>
+      </Card>
+      <Link href={`/app/schedule?date=${localDate(a.startAt, tz)}`} className="text-sm text-blue-600">← К календарю</Link>
+    </div>;
+  }
   const [company, workplaces, clients, employees] = await Promise.all([
     getCompany(s.companyId),
     listWorkplaces(s.companyId, { all: true }),

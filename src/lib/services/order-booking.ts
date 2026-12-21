@@ -1,5 +1,5 @@
 import type { Prisma, WorkOrder } from "@prisma/client";
-import { NotFoundError, UserError } from "../errors";
+import { ARH_MANAGED_APPOINTMENT, NotFoundError, UserError } from "../errors";
 import { addDays, isDateStr, isTimeStr, localDate, localToUtc, minutesToTime } from "../time";
 
 type Tx = Prisma.TransactionClient;
@@ -18,6 +18,13 @@ function localDateTime(value: string, offset: number, allowMidnight = false) {
   const utc = localToUtc(date, midnight ? "00:00" : time, offset);
   if (localDate(utc, offset) !== date) throw new UserError("Проверьте дату и время записи");
   return midnight ? localToUtc(addDays(date, 1), "00:00", offset) : utc;
+}
+
+/** Check the durable link, never the displayed label or stage. */
+export async function assertLocalAppointment(tx: Tx, companyId: string, appointmentId: string) {
+  if (await tx.arhReservationSegment.findFirst({ where: { companyId, appointmentId }, select: { appointmentId: true } })) {
+    throw new UserError(ARH_MANAGED_APPOINTMENT);
+  }
 }
 
 /** Serialize availability checks and writes in the same transaction. */
@@ -49,6 +56,7 @@ export async function saveOrderBooking(
 ) {
   const { id: orderId, companyId, clientId, vehicleId } = order;
   await lockSchedule(tx, companyId);
+  if (appointmentId) await assertLocalAppointment(tx, companyId, appointmentId);
   const existing = appointmentId
     ? await tx.appointment.findFirst({ where: { id: appointmentId, companyId, orderId, stage: { not: "CANCELLED" } } })
     : null;

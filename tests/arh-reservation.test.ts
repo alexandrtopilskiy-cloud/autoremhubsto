@@ -5,7 +5,9 @@ import { registerCompany } from "@/lib/services/accounts";
 import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/services/arh-connection";
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
 import { confirmArhHold, createArhHold, getArhReservation, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
-import { createAppointment } from "@/lib/services/appointments";
+import { createAppointment, createOrderFromAppointment, rescheduleAppointment, setAppointmentStage, updateAppointment } from "@/lib/services/appointments";
+import { ARH_MANAGED_APPOINTMENT } from "@/lib/errors";
+import { run } from "@/lib/actions";
 import { issueWorkstationCode, setOfflineMaster, revokeWorkstation } from "@/lib/services/offline-reserve";
 import { desktopFormat, readReplica, replicaFormat } from "@/lib/services/offline-replica";
 import { ARH_REPLICA_UNSUPPORTED } from "@/lib/services/arh-offline-fence";
@@ -182,6 +184,38 @@ function transition(a: Awaited<ReturnType<typeof fixture>>, reservationId: strin
     commandId: randomUUID(), revision: a.input.revision + 1,
   };
 }
+
+describe("ARH calendar entries are read-only for local users", () => {
+  it.each(["HELD", "CONFIRMED", "RELEASED"] as const)("rejects local move, resize, copy, form edit and status changes in %s", async state => {
+    const a = await fixture(1);
+    const hold = await createArhHold(a.token, a.input);
+    if (state === "CONFIRMED") await confirmArhHold(a.token, transition(a, hold.reservationId));
+    if (state === "RELEASED") await releaseArhHold(a.token, transition(a, hold.reservationId));
+    const before = await prisma.appointment.findMany({ where: { companyId: a.companyId }, orderBy: { id: "asc" } });
+    // The database fence remains an independent last resort; even a
+    // mutation bypassing the service is translated to a user-facing error.
+    expect(await run(() => prisma.appointment.update({
+      where: { id: before[0].id }, data: { endAt: new Date(before[0].endAt.valueOf() + 60_000) },
+    }))).toEqual({ error: ARH_MANAGED_APPOINTMENT });
+    for (const appointment of before) {
+      const previous = { workplaceId: appointment.workplaceId, startAt: appointment.startAt.toISOString(), endAt: appointment.endAt.toISOString() };
+      const move = { workplaceId: a.second.id, startAt: at("10:30"), endAt: at("11:15"), previous };
+      const resize = { ...previous, endAt: new Date(appointment.endAt.valueOf() + 15 * 60_000).toISOString(), previous };
+      for (const change of [
+        () => rescheduleAppointment(a.companyId, appointment.id, move, true),
+        () => rescheduleAppointment(a.companyId, appointment.id, resize, true),
+        () => rescheduleAppointment(a.companyId, appointment.id, move, true, true),
+        () => updateAppointment(a.companyId, appointment.id, { workplaceId: a.second.id, date: tomorrow, start: "10:30", end: "11:15", contactName: "Local" }),
+        () => setAppointmentStage(a.companyId, appointment.id, "CANCELLED"),
+        () => createOrderFromAppointment(a.companyId, appointment.id),
+      ]) {
+        expect(await run(change)).toEqual({ error: ARH_MANAGED_APPOINTMENT });
+      }
+    }
+    expect(await prisma.appointment.findMany({ where: { companyId: a.companyId }, orderBy: { id: "asc" } })).toEqual(before);
+    expect(await getArhReservation(a.token, { reservationId: hold.reservationId })).toMatchObject({ state });
+  });
+});
 
 describe("dormant ARH hold lifecycle", () => {
   it("confirms all existing slots in place and replays without allocating anything new", async () => {
