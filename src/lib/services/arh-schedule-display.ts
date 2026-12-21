@@ -21,3 +21,11 @@ export function groupArhIntervals<T extends { id: string; workplaceId: string; s
   }
   return result;
 }
+
+/** Calendar caption only: the client is already in the first line.
+ * Old holds have no request number until ARH supplies the snapshot. */
+export function arhCalendarCaption(stage: string, requestNumber: string | null, stageLabel: string): string {
+  const label = stage === "NEW" ? "Зарезервировано" : stageLabel;
+  const number = requestNumber?.trim();
+  return number && number !== "ARH" ? `${label} ${number}` : label;
+}

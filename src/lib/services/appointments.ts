@@ -243,7 +243,7 @@ export function listAppointments(companyId: string, from: Date, to: Date, f: { w
   });
 }
 
-export const arhHoldStage = { label: ARH_HELD, color: "bg-amber-100 border-amber-500 text-amber-900" };
+export const arhHoldStage = { label: ARH_HELD, color: "bg-orange-200 border-orange-600 text-orange-950" };
 export function displayedAppointmentStage(a: { stage: AppointmentStage; arhReservationId?: string | null }) {
   return a.arhReservationId && a.stage === "NEW" ? arhHoldStage : appointmentStage(a.stage);
 }
@@ -265,7 +265,7 @@ export async function listScheduleAppointments(companyId: string, from: Date, to
     const details = parseReservationDetails(link?.reservation.detailsSnapshot);
     return { ...a, arhReservationId: link?.reservationId ?? null, ordinal: link?.ordinal ?? null,
       arhClient: link ? ARH_CLIENT : null, arhVehicle: details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate].filter(Boolean).join(" ") : null,
-      reason: link ? details?.requestNumber ?? "ARH" : a.reason,
+      reason: link ? details?.requestNumber ?? null : a.reason,
       amount: link ? link.ordinal === 0 ? details?.amount ?? 0 : 0 : a.amount,
     };
   }));
