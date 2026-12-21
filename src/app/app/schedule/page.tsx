@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Card, PageTitle } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { vehicleTitle } from "@/lib/format";
-import { APPOINTMENT_STAGES, arhHoldStage, displayedAppointmentStage, dayLoad, listScheduleAppointments, listWorkplaces, workplaceLoad } from "@/lib/services/appointments";
+import { APPOINTMENT_STAGES, arhHoldStage, arhReadyStage, displayedAppointmentStage, dayLoad, listScheduleAppointments, listWorkplaces, workplaceLoad } from "@/lib/services/appointments";
 import { getCompany } from "@/lib/services/settings";
 import {
   addDays,
@@ -85,7 +85,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           </span>
         </div>
         <div className="ml-auto flex flex-wrap gap-1 text-xs">
-          {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: 'ARH_HELD' }].map((x) => (
+          {[...APPOINTMENT_STAGES, { ...arhHoldStage, value: 'ARH_HELD' }, { ...arhReadyStage, value: 'ARH_READY' }].map((x) => (
             <span key={x.value} className={`rounded border px-1.5 py-0.5 ${x.color}`}>
               {x.label}
             </span>

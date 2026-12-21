@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { registerCompany } from "@/lib/services/accounts";
@@ -6,6 +6,9 @@ import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/serv
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
 import { confirmArhHold, createArhHold, getArhReservation, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment, createOrderFromAppointment, rescheduleAppointment, setAppointmentStage, updateAppointment } from "@/lib/services/appointments";
+import { applyArhProduction, saveArhProductionLocal } from "@/lib/services/arh-production";
+import { unpostOrder, addPayment } from "@/lib/services/orders";
+import { listScheduleAppointments, displayedAppointmentStage } from "@/lib/services/appointments";
 import { ARH_MANAGED_APPOINTMENT } from "@/lib/errors";
 import { run } from "@/lib/actions";
 import { issueWorkstationCode, setOfflineMaster, revokeWorkstation } from "@/lib/services/offline-reserve";
@@ -604,5 +607,58 @@ describe("dormant atomic relocation of an ARH hold", () => {
     const input = rebooking(a, hold.reservationId);
     await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "operation_snapshot_unavailable" });
     await expect(releaseArhHold(a.token, transition(a, hold.reservationId))).resolves.toMatchObject({ state: "RELEASED" });
+  });
+});
+
+describe("ARH production lifecycle", () => {
+  it("posts once on issue, with mechanic time and only STO stock movements", async () => {
+    vi.stubEnv("STO_ARH_PRODUCTION_WRITES","1");
+    try {
+      const a = await fixture(1);
+      const ids = [randomUUID(),randomUUID()];
+      a.input.availability.operations.forEach((op,i) => { op.operationId = ids[i]; op.dependsOn = i ? [ids[0]] : []; });
+      a.input.route.segments.forEach((segment,i) => { segment.operationId = ids[i]; });
+      const works = ids.map(operationId => ({ operationId, name:"Работа", normHours:"0.5", quantity:"1" }));
+      const details = { requestNumber:"ZR-TEST", amount:15000, vehicle:{id:randomUUID(), make:"Toyota",model:"Camry",vin:"TESTVIN",plate:"TEST",year:2020},works };
+      const held = await createArhHold(a.token,{...a.input,details});
+      const confirmed = await confirmArhHold(a.token,{...transition(a,held.reservationId),details});
+      const reservationId = confirmed.reservationId;
+      const manager = await prisma.employee.create({data:{companyId:a.companyId,kind:"MANAGER",name:"Manager"}});
+      const executor = await prisma.employee.create({data:{companyId:a.companyId,kind:"EXECUTOR",name:"Executor"}});
+      const product = await prisma.product.create({data:{companyId:a.companyId,name:"STO part",unit:"шт"}});
+      const parts = [
+        {lineId:randomUUID(),name:"STO part",article:"ART",brand:"",unit:"шт",quantity:"1",price:5000,amount:5000,fromManager:false},
+        {lineId:randomUUID(),name:"UK part",article:"UK",brand:"",unit:"шт",quantity:"1",price:9000,amount:0,fromManager:true},
+      ];
+      const snapshot = { requestNumber:details.requestNumber, partsFromManager:true, amount:15000, acceptedAt:new Date().toISOString(), mileage:10000,
+        works:works.map(w=>({...w,hourlyRate:10000,amount:5000})),parts };
+      const command = (stage:number,revision:number) => ({connectionId:a.connectionId, requestId:a.input.requestId, commandId:randomUUID(), stage,revision,occurredAt:new Date().toISOString(),snapshot});
+      const stage5 = command(5,5), stage6 = command(6,6), stage7 = command(7,7);
+      await applyArhProduction(a.token,reservationId,stage5);
+      await applyArhProduction(a.token,reservationId,stage6);
+      expect(await prisma.workOrder.count({where:{companyId:a.companyId}})).toBe(0);
+      const rows = await listScheduleAppointments(a.companyId,new Date(at("09:00")),new Date(at("12:00")));
+      expect(rows.every(row=>displayedAppointmentStage(row).label==="Готова к выдаче")).toBe(true);
+      await expect(applyArhProduction(a.token,reservationId,stage7)).rejects.toMatchObject({code:"manager_required"});
+      const segment = await prisma.arhReservationSegment.findFirstOrThrow({where:{companyId:a.companyId,reservationId}});
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,6,0,{managerId:manager.id,
+        works:ids.map(operationId=>({operationId,executorId:executor.id,actualMinutes:30})),
+        parts:[{lineId:parts[0].lineId,productId:product.id}]});
+      const receipt = await applyArhProduction(a.token,reservationId,stage7);
+      expect(receipt).toMatchObject({stage:7,revision:7,orderId:expect.any(String)});
+      expect(await applyArhProduction(a.token,reservationId,stage7)).toEqual(receipt);
+      expect(await applyArhProduction(a.token,reservationId,stage6)).toMatchObject({stage:6});
+      await expect(applyArhProduction(a.token,reservationId,{...stage7,snapshot:{...snapshot,mileage:1}})).rejects.toMatchObject({code:"idempotency_conflict"});
+      await expect(applyArhProduction(a.token,reservationId,command(6,8))).rejects.toMatchObject({code:"invalid_transition"});
+      const order = await prisma.workOrder.findFirstOrThrow({where:{companyId:a.companyId},include:{works:true,items:true}});
+      expect(order).toMatchObject({stage:"CLOSED",status:"POSTED"});
+      expect(order.works.map(w=>w.actualMinutes)).toEqual([30,30]);
+      expect(order.items.find(p=>p.name==="UK part")).toMatchObject({productId:null,price:0});
+      expect(await prisma.stockMove.count({where:{companyId:a.companyId,docId:order.id,kind:"ORDER"}})).toBe(1);
+      expect(await prisma.workOrder.count({where:{companyId:a.companyId}})).toBe(1);
+      await expect(unpostOrder(a.companyId,order.id)).rejects.toThrow("АвтоРемХаб");
+      await expect(addPayment(a.companyId,order.id,{amount:100,method:"CASH"})).rejects.toThrow("ARH");
+      expect(await getArhReservation(a.token,{reservationId})).toMatchObject({state:"CONFIRMED"});
+    } finally { vi.unstubAllEnvs(); }
   });
 });

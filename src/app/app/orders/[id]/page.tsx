@@ -92,7 +92,7 @@ export default async function OrderPage({
   const posted = o.status === "POSTED";
   const now = Date.now();
   const linesEditable = !posted && !s.cloudReadOnly && can(s.perms, "orders", "EDIT");
-  const canPost = !s.cloudReadOnly && can(s.perms, "orders", "FULL");
+  const canPost = !o.arhProduction && !s.cloudReadOnly && can(s.perms, "orders", "FULL");
   const bookingEditable = linesEditable && can(s.perms, "schedule", "EDIT");
   const bookingCreatable = linesEditable && can(s.perms, "schedule", "CREATE");
   const appointments = o.appointments.filter(({ stage }) => stage !== "CANCELLED");
@@ -333,6 +333,7 @@ export default async function OrderPage({
                   ["Фиксированная цена по справочнику", work?.price ? formatRub(work.price) : null],
                   ["Процент исполнителя", (line.executorPercent ?? work?.executorPercent) == null ? null : `${line.executorPercent ?? work?.executorPercent}%`],
                   ["Нормочасы с учётом кратности", `${formatQty(qty)} ч.`],
+                  ["Фактическое время", line.actualMinutes === null ? null : `${line.actualMinutes} мин`],
                   ["Стоимость со скидкой", formatRub(lineTotal({ qty, price, discount, discountSum }))],
                 ],
               };
@@ -374,6 +375,7 @@ export default async function OrderPage({
       {tab === "payment" && (
         <>
           <Card title="Оплаты">
+            {o.arhProduction && <p className="text-sm text-slate-600">Оплата по заявке АвтоРемХаб управляется ARH.</p>}
             <div className="mb-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
               <div>
                 Итого: <b>{formatRub(t.total)}</b>
@@ -398,7 +400,7 @@ export default async function OrderPage({
                 ))}
               </ul>
             )}
-            {cashier && (
+            {cashier && !o.arhProduction && (
             <ActionForm key={t.due} action={addPaymentAction.bind(null, o.id)} reset className="flex flex-wrap items-end gap-3">
               <Field label="Сумма, ₽">
                 <Input name="amount" inputMode="decimal" defaultValue={t.due > 0 ? money(t.due) : ""} className="w-32" required />
