@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { MAX_PLANNING_OPERATIONS } from "./arh-schedule-planner";
+import { MAX_PLANNING_OPERATIONS, MAX_OPERATION_MINUTES, MAX_PLANNING_DAYS } from "./arh-schedule-planner";
 
 const id = z.string().min(1).max(128);
 const segmentSchema = z.object({
@@ -8,8 +8,9 @@ const segmentSchema = z.object({
   workplaceId: id,
   start: z.iso.datetime(),
   end: z.iso.datetime(),
-  durationMinutes: z.number().int().min(1).max(1440),
-  reservedMinutes: z.number().int().min(1).max(1440),
+  durationMinutes: z.number().int().min(1).max(MAX_OPERATION_MINUTES),
+  reservedMinutes: z.number().int().min(1).max(MAX_OPERATION_MINUTES),
+  workIntervals: z.array(z.object({ start: z.iso.datetime(), end: z.iso.datetime() }).strict()).min(2).max(MAX_PLANNING_DAYS + 1).optional(),
 }).strict();
 export const routeSchema = z.object({
   start: z.iso.datetime(),
