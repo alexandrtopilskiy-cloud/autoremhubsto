@@ -36,11 +36,13 @@ async function validateLocal(tx: Tx, companyId: string, snapshot: ProductionSnap
   })) fail("invalid_part_mapping");
 }
 
-async function makeOrder(tx: Tx, companyId: string, reservation: { detailsSnapshot: unknown }, snapshot: ProductionSnapshot, local: LocalProduction, issuedAt: Date) {
+async function prepareOrder(tx: Tx, companyId: string, reservation: { detailsSnapshot: unknown }, snapshot: ProductionSnapshot, local: LocalProduction, issuedAt: Date) {
   const details = parseReservationDetails(reservation.detailsSnapshot);
   if (!details || details.requestNumber !== snapshot.requestNumber) return fail("missing_vehicle_details");
   if (!local.managerId) return fail("manager_required");
-  if (!snapshot.acceptedAt || new Date(snapshot.acceptedAt) > issuedAt) return fail("invalid_acceptance_time");
+  if (!snapshot.acceptedAt) return fail("invalid_acceptance_time");
+  const acceptedAt = new Date(snapshot.acceptedAt);
+  if (acceptedAt > issuedAt) return fail("invalid_acceptance_time");
   await validateLocal(tx, companyId, snapshot, local);
   if (!snapshot.works.length || snapshot.works.some(w => w.amount === null || w.hourlyRate === null ||
       Number(w.normHours) <= 0 || Number(w.quantity) <= 0)) return fail("invalid_work_amount");
@@ -73,16 +75,46 @@ async function makeOrder(tx: Tx, companyId: string, reservation: { detailsSnapsh
       unit:p.unit || null, qty:p.quantity, price, discountSum, managerId:local.managerId,
       note:p.fromManager ? "ЗЧ от УК · без списания склада СТО" : "ЗЧ СТО · АвтоРемХаб" });
   }
+  return { details, workLines, partLines, managerId: local.managerId, acceptedAt };
+}
+
+async function makeOrder(tx: Tx, companyId: string, reservation: { detailsSnapshot: unknown }, snapshot: ProductionSnapshot, local: LocalProduction, issuedAt: Date) {
+  const { details, workLines, partLines, managerId, acceptedAt } = await prepareOrder(tx, companyId, reservation, snapshot, local, issuedAt);
   const order = await createOrderInTransaction(tx, companyId, {
-    clientId: details.clientId, vehicleId: details.vehicleId, reason: snapshot.requestNumber, managerId: local.managerId,
+    clientId: details.clientId, vehicleId: details.vehicleId, reason: snapshot.requestNumber, managerId,
     ...(snapshot.mileage !== null ? { mileage: snapshot.mileage } : {}),
   });
-  await tx.workOrder.update({ where: { id: order.id }, data: { acceptedAt: new Date(snapshot.acceptedAt) } });
+  await tx.workOrder.update({ where: { id: order.id }, data: { acceptedAt } });
   await tx.workOrderWork.createMany({ data: workLines.map(w => ({ ...w, orderId: order.id })) });
   if (partLines.length) await tx.workOrderItem.createMany({ data: partLines.map(p => ({ ...p, orderId: order.id })) });
   // This is the ordinary posting path, including stock movements, in the same transaction.
   await postOrderInTransaction(tx, companyId, order.id, issuedAt);
   return order.id;
+}
+
+/** Validate the exact latest acknowledged snapshot without creating an order or writing stock. */
+export async function checkArhProductionReadiness(token: string, reservationId: string, raw: unknown) {
+  if (isLocalRuntime() || process.env.STO_ARH_PRODUCTION_WRITES !== "1") return fail("production_disabled");
+  const input = productionInput.parse(raw);
+  if (input.stage !== 5 && input.stage !== 6) return fail("invalid_transition");
+  const context = await authenticateArhToken(token);
+  if (!context || context.connectionId !== input.connectionId) return fail("unauthorized");
+  const companyId = context.companyId;
+  return prisma.$transaction(async tx => {
+    await ensureAuthority(tx, context, token);
+    const reservation = await tx.arhReservation.findFirst({ where: { companyId, id: reservationId, connectionId: input.connectionId, requestId: input.requestId } });
+    if (!reservation || reservation.state !== "CONFIRMED") return fail("confirmed_reservation_required");
+    const previous = await tx.arhProduction.findUnique({ where: { companyId_reservationId: { companyId, reservationId } } });
+    if (!previous || previous.stage !== input.stage || previous.revision !== input.revision ||
+        JSON.stringify(productionSnapshot.parse(previous.snapshot)) !== JSON.stringify(input.snapshot)) return fail("production_snapshot_stale");
+    const acknowledged = await tx.arhProductionReceipt.findUnique({ where: {
+      companyId_reservationId_commandId: { companyId, reservationId, commandId: input.commandId },
+    } });
+    if (!acknowledged || acknowledged.payloadHash !== createHash("sha256").update(JSON.stringify(input)).digest("hex")) return fail("production_snapshot_stale");
+    await prepareOrder(tx, companyId, reservation, input.snapshot, localProductionInput.parse(previous.localData), new Date());
+    return { version: 1, ready: true, connectionId: input.connectionId, requestId: input.requestId,
+      reservationId, commandId: input.commandId, revision: input.revision, stage: input.stage };
+  }, { timeout: 12000 });
 }
 
 export async function applyArhProduction(token: string, reservationId: string, raw: unknown) {

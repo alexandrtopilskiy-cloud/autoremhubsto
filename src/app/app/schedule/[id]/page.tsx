@@ -88,7 +88,13 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
           </fieldset>
           {editing && <Submit>Сохранить производственный учёт</Submit>}
         </ActionForm>
-        {production.stage === 6 && <p className="text-sm text-slate-600 mt-2">До выдачи укажите ответственного, механиков и фактическое время; сопоставьте запчасти СТО. Заказ-наряд формируется только после подтверждения выдачи в ARH.</p>}
+        {(production.stage === 5 || production.stage === 6) && <div className="text-sm mt-2">
+          {!production.localData.managerId || production.snapshot.works.some(w => !production.localData.works.some(l => l.operationId === w.operationId && l.executorId && l.actualMinutes !== null)) ||
+            production.snapshot.parts.some(p => !p.fromManager && !production.localData.parts.some(l => l.lineId === p.lineId)) ?
+            <p className="text-amber-800">Производственный учёт не заполнен. Назначьте ответственного менеджера, механиков, фактическое время каждой работы и сопоставьте запчасти СТО.</p> :
+            <p className="text-slate-600">Обязательные поля заполнены. ARH проверит данные при завершении ремонта и выдаче.</p>}
+          <p className="text-slate-600">Заказ-наряд формируется только после подтверждения выдачи в ARH.</p>
+        </div>}
       </Card>}
       <Link href={`/app/schedule?date=${localDate(a.startAt, tz)}`} className="text-sm text-blue-600">← К календарю</Link>
     </div>;

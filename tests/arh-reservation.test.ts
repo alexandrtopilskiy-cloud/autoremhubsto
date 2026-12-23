@@ -6,7 +6,7 @@ import { authenticateArhToken, generateArhToken, hashArhToken } from "@/lib/serv
 import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availability";
 import { confirmArhHold, createArhHold, getArhReservation, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment, createOrderFromAppointment, rescheduleAppointment, setAppointmentStage, updateAppointment } from "@/lib/services/appointments";
-import { applyArhProduction, saveArhProductionLocal } from "@/lib/services/arh-production";
+import { applyArhProduction, checkArhProductionReadiness, saveArhProductionLocal } from "@/lib/services/arh-production";
 import { unpostOrder, addPayment } from "@/lib/services/orders";
 import { listScheduleAppointments, displayedAppointmentStage } from "@/lib/services/appointments";
 import { ARH_MANAGED_APPOINTMENT } from "@/lib/errors";
@@ -668,13 +668,27 @@ describe("ARH production lifecycle", () => {
       const command = (stage:number,revision:number) => ({connectionId:a.connectionId, requestId:a.input.requestId, commandId:randomUUID(), stage,revision,occurredAt:new Date().toISOString(),snapshot});
       const stage5 = command(5,5), stage6 = command(6,6), stage7 = command(7,7);
       await applyArhProduction(a.token,reservationId,stage5);
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).rejects.toMatchObject({code:"manager_required"});
+      const segment = await prisma.arhReservationSegment.findFirstOrThrow({where:{companyId:a.companyId,reservationId}});
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,5,0,{managerId:manager.id,works:[],parts:[]});
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).rejects.toMatchObject({code:"mechanic_time_required"});
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,5,1,{managerId:manager.id,
+        works:ids.map(operationId=>({operationId,executorId:executor.id,actualMinutes:30})),parts:[]});
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).rejects.toMatchObject({code:"part_mapping_required"});
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,5,2,{managerId:manager.id,
+        works:ids.map(operationId=>({operationId,executorId:executor.id,actualMinutes:30})),
+        parts:[{lineId:parts[0].lineId,productId:product.id}]});
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).resolves.toMatchObject({ready:true,stage:5,revision:5});
+      await expect(checkArhProductionReadiness(a.token,reservationId,{...stage5,snapshot:{...snapshot,mileage:1}})).rejects.toMatchObject({code:"production_snapshot_stale"});
       await applyArhProduction(a.token,reservationId,stage6);
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage6)).resolves.toMatchObject({ready:true,stage:6,revision:6});
       expect(await prisma.workOrder.count({where:{companyId:a.companyId}})).toBe(0);
       const rows = await listScheduleAppointments(a.companyId,new Date(at("09:00")),new Date(at("12:00")));
       expect(rows.every(row=>displayedAppointmentStage(row).label==="Готова к выдаче")).toBe(true);
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,6,3,{managerId:null,works:[],parts:[]});
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage6)).rejects.toMatchObject({code:"manager_required"});
       await expect(applyArhProduction(a.token,reservationId,stage7)).rejects.toMatchObject({code:"manager_required"});
-      const segment = await prisma.arhReservationSegment.findFirstOrThrow({where:{companyId:a.companyId,reservationId}});
-      await saveArhProductionLocal(a.companyId,segment.appointmentId,6,0,{managerId:manager.id,
+      await saveArhProductionLocal(a.companyId,segment.appointmentId,6,4,{managerId:manager.id,
         works:ids.map(operationId=>({operationId,executorId:executor.id,actualMinutes:30})),
         parts:[{lineId:parts[0].lineId,productId:product.id}]});
       const receipt = await applyArhProduction(a.token,reservationId,stage7);
