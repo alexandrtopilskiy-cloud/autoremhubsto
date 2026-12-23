@@ -1,4 +1,4 @@
-import { applyArhProduction, ProductionError } from "./arh-production";
+import { applyArhProduction, checkArhProductionReadiness, ProductionError } from "./arh-production";
 import { productionInput } from "./arh-production-contract";
 import { UserError } from "../errors";
 import { isLocalRuntime } from "../local-runtime";
@@ -125,9 +125,9 @@ export async function reservationStatus(request: Request, selector: unknown) {
   }
 }
 
-export async function productionMutation(request: Request, reservationId: string) {
+export async function productionMutation(request: Request, reservationId: string, readiness = false) {
   if (isLocalRuntime()) return json({error:"not_available"},404);
-  const limited = limitArhRequest("reservationWrite");
+  const limited = limitArhRequest(readiness ? "reservationRead" : "reservationWrite");
   if (limited) return limited;
   try {
     const token = tokenFrom(request);
@@ -136,7 +136,7 @@ export async function productionMutation(request: Request, reservationId: string
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(reservationId) || new URL(request.url).search) return json({error:"invalid_request"},400);
     const parsed = productionInput.safeParse(await readJson(request));
     if (!parsed.success) return json({error:"invalid_request"},400);
-    return json(await applyArhProduction(token,reservationId,parsed.data));
+    return json(readiness ? await checkArhProductionReadiness(token,reservationId,parsed.data) : await applyArhProduction(token,reservationId,parsed.data));
   } catch (e) {
     if (e instanceof ProductionError) return json({error:e.code}, e.code === "unauthorized" ? 401 : e.code === "production_disabled" ? 503 : 409);
     if (e instanceof UserError) return json({error:"order_validation_failed"},409);
