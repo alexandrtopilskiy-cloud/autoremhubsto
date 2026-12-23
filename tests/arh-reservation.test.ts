@@ -391,6 +391,9 @@ describe("dormant ARH hold lifecycle", () => {
   it("rejects a disabled post or legacy overlap on confirmation without any partial transition", async () => {
     const a = await fixture(1);
     const hold = await createArhHold(a.token, a.input);
+    const heldRows = await listScheduleAppointments(a.companyId, new Date(at("09:00")), new Date(at("12:00")), { stage: "ARH_HELD" });
+    expect(heldRows.length).toBeGreaterThan(0);
+    expect(heldRows.every(row => displayedAppointmentStage(row).label === "Зарезервировано" && row.arhClient === "АвтоРемХаб")).toBe(true);
     const command = transition(a, hold.reservationId);
     await prisma.workplace.update({ where: { id: a.second.id }, data: { active: false } });
     await expect(confirmArhHold(a.token, command)).rejects.toMatchObject({ code: "no_capable_post" });
