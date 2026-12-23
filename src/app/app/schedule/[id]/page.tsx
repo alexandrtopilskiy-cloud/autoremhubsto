@@ -41,7 +41,7 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
     return <div className="flex flex-col gap-4">
       <PageTitle>Запись {details?.requestNumber ?? "ARH"}</PageTitle>
       <Card>
-        <p className="font-semibold">{arh.state === "HELD" ? arhHoldStage.label : arh.state === "CONFIRMED" ? production?.stage === 7 ? "Выполнена" : production?.stage === 6 ? "Готова к выдаче" : production?.stage === 5 ? "В работе" : "Подтверждена" : "Резерв снят"}</p>
+        <p className="font-semibold">{arh.state === "HELD" ? arhHoldStage.label : arh.state === "CONFIRMED" ? (production?.stage === 7 || production?.stage === 10) ? "Выполнена" : production?.stage === 6 ? "Готова к выдаче" : production?.stage === 5 ? "В работе" : "Подтверждена" : "Резерв снят"}</p>
         <p className="mt-2 text-sm text-slate-600">Запись управляется АвтоРемХаб. Изменение времени, поста и статуса доступно только в ARH.</p>
         <dl className="grid gap-2 sm:grid-cols-2 mt-3">
           <dt>Клиент</dt><dd>{ARH_CLIENT}</dd>
