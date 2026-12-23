@@ -7,7 +7,7 @@ import { availabilityInput, getArhAvailability } from "@/lib/services/arh-availa
 import { confirmArhHold, createArhHold, getArhReservation, rebookArhHold, releaseArhHold } from "@/lib/services/arh-reservation";
 import { createAppointment, createOrderFromAppointment, rescheduleAppointment, setAppointmentStage, updateAppointment } from "@/lib/services/appointments";
 import { applyArhProduction, checkArhProductionReadiness, saveArhProductionLocal } from "@/lib/services/arh-production";
-import { unpostOrder, addPayment } from "@/lib/services/orders";
+import { unpostOrder, addPayment, getOrder } from "@/lib/services/orders";
 import { listScheduleAppointments, displayedAppointmentStage } from "@/lib/services/appointments";
 import { ARH_MANAGED_APPOINTMENT } from "@/lib/errors";
 import { run } from "@/lib/actions";
@@ -708,6 +708,24 @@ describe("ARH production lifecycle", () => {
       expect(await prisma.workOrder.count({where:{companyId:a.companyId}})).toBe(1);
       await expect(unpostOrder(a.companyId,order.id)).rejects.toThrow("АвтоРемХаб");
       await expect(addPayment(a.companyId,order.id,{amount:100,method:"CASH"})).rejects.toThrow("ARH");
+      expect(await prisma.payment.count({where:{orderId:order.id}})).toBe(0);
+      const paidAt = "2026-12-01";
+      const payment = {orderId:order.id, invoiceNumber:"SCH-TEST/1", amount:15000, paidAt};
+      const stage10 = {...command(10,10),payment};
+      await expect(applyArhProduction(a.token,reservationId,{...stage10,payment:{...payment,amount:14999}})).rejects.toMatchObject({code:"payment_amount_mismatch"});
+      await expect(applyArhProduction(a.token,reservationId,{...stage10,payment:{...payment,orderId:"another-order"}})).rejects.toMatchObject({code:"payment_order_mismatch"});
+      const payments = await Promise.all([applyArhProduction(a.token,reservationId,stage10),applyArhProduction(a.token,reservationId,stage10)]);
+      expect(payments[0]).toMatchObject({stage:10,revision:10,orderId:order.id});
+      expect(payments[1]).toEqual(payments[0]);
+      await expect(applyArhProduction(a.token,reservationId,{...stage10,payment:{...payment,amount:16000}})).rejects.toMatchObject({code:"idempotency_conflict"});
+      await expect(applyArhProduction(a.token,reservationId,{...command(10,11),payment})).rejects.toMatchObject({code:"invalid_transition"});
+      const booked = await prisma.payment.findMany({where:{orderId:order.id}});
+      expect(booked).toHaveLength(1);
+      expect(booked[0]).toMatchObject({companyId:a.companyId,amount:15000,method:"BANK_TRANSFER",paidAt:new Date(paidAt+"T00:00:00.000Z")});
+      expect((await getOrder(a.companyId,order.id)).totals).toMatchObject({total:15000,paid:15000,due:0});
+      expect(await prisma.stockMove.count({where:{companyId:a.companyId,docId:order.id,kind:"ORDER"}})).toBe(1);
+      expect(await prisma.workOrder.count({where:{companyId:a.companyId}})).toBe(1);
+      expect((await listScheduleAppointments(a.companyId,new Date(at("09:00")),new Date(at("12:00")))).every(row=>row.stage==="DONE")).toBe(true);
       expect(await getArhReservation(a.token,{reservationId})).toMatchObject({state:"CONFIRMED"});
     } finally { vi.unstubAllEnvs(); }
   });

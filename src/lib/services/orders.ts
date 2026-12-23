@@ -282,16 +282,22 @@ export async function addPayment(companyId: string, orderId: string, input: unkn
   return prisma.$transaction(async (tx) => {
     await ownOrder(tx, companyId, orderId);
     if (await tx.arhProduction.findFirst({ where: { companyId, orderId } })) throw new UserError("Оплата по заявке АвтоРемХаб управляется ARH");
-    if (data.amount < 0) {
-      const paid = await tx.payment.aggregate({ where: { orderId }, _sum: { amount: true } });
-      if ((paid._sum.amount ?? 0) + data.amount < 0) throw new UserError("Возврат больше оплаченной суммы");
-    }
-    const cashboxId = data.cashboxId
-      ? (await tx.cashbox.findFirst({ where: { id: data.cashboxId, companyId } }))?.id
-      : (await defaultCashbox(tx, companyId, data.method))?.id;
-    if (data.cashboxId && !cashboxId) throw new UserError("Касса не найдена");
-    return tx.payment.create({ data: { ...data, cashboxId: cashboxId ?? null, orderId, companyId } });
+    return addPaymentInTransaction(tx, companyId, orderId, data);
   });
+}
+
+/** Shared accounting path; callers must enforce their respective authorization and idempotency. */
+export async function addPaymentInTransaction(tx: Tx, companyId: string, orderId: string, data: z.infer<typeof paymentSchema>, paidAt?: Date) {
+  await ownOrder(tx, companyId, orderId);
+  if (data.amount < 0) {
+    const paid = await tx.payment.aggregate({ where: { orderId }, _sum: { amount: true } });
+    if ((paid._sum.amount ?? 0) + data.amount < 0) throw new UserError("Возврат больше оплаченной суммы");
+  }
+  const cashboxId = data.cashboxId
+    ? (await tx.cashbox.findFirst({ where: { id: data.cashboxId, companyId } }))?.id
+    : (await defaultCashbox(tx, companyId, data.method))?.id;
+  if (data.cashboxId && !cashboxId) throw new UserError("Касса не найдена");
+  return tx.payment.create({ data: { ...data, cashboxId: cashboxId ?? null, orderId, companyId, ...(paidAt ? { paidAt } : {}) } });
 }
 
 export async function setStage(companyId: string, orderId: string, stage: OrderStage) {

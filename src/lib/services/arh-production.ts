@@ -7,7 +7,7 @@ import { authenticateArhToken } from "./arh-connection";
 import { ensureAuthority } from "./arh-reservation";
 import { parseReservationDetails } from "./arh-reservation-details";
 import { lockSchedule } from "./order-booking";
-import { createOrderInTransaction, postOrderInTransaction } from "./orders";
+import { addPaymentInTransaction, createOrderInTransaction, paymentSchema, postOrderInTransaction, totalsOf } from "./orders";
 import { activeEmployeeWhere } from "./employees";
 import { amountDiscount, emptyLocalProduction, localProductionInput, productionInput, productionSnapshot, validProductionTransition, type LocalProduction, type ProductionSnapshot } from "./arh-production-contract";
 
@@ -141,6 +141,27 @@ export async function applyArhProduction(token: string, reservationId: string, r
     if (input.revision < reservation.requestRevision || (previous && input.revision <= previous.revision)) return fail("stale_revision");
     if (!validProductionTransition(previous?.stage ?? null, input.stage)) return fail("invalid_transition");
     const local = localProductionInput.parse(previous?.localData ?? emptyLocalProduction);
+    // A payment is a separate accounting movement, not a new order or stock posting.
+    if (input.stage === 10) {
+      const payment = input.payment;
+      if (!previous?.orderId || !payment || previous.orderId !== payment.orderId) return fail("payment_order_mismatch");
+      if (JSON.stringify(productionSnapshot.parse(previous.snapshot)) !== JSON.stringify(input.snapshot)) return fail("production_snapshot_stale");
+      const order = await tx.workOrder.findFirst({ where: { companyId, id: previous.orderId, status: "POSTED" },
+        include: { works: true, items: true, payments: true } });
+      if (!order) return fail("payment_order_mismatch");
+      if (order.payments.length) return fail("payment_already_exists");
+      if (totalsOf(order).total !== input.snapshot.amount || payment.amount < input.snapshot.amount) return fail("payment_amount_mismatch");
+      const paidAt = new Date(`${payment.paidAt}T00:00:00.000Z`);
+      await addPaymentInTransaction(tx, companyId, order.id, paymentSchema.parse({
+        amount: payment.amount, method: "BANK_TRANSFER", comment: `АвтоРемХаб · счёт ${payment.invoiceNumber}`,
+      }), paidAt);
+      await tx.arhProduction.update({ where, data: { stage: 10, revision: input.revision } });
+      const receipt = { version: 1, connectionId: input.connectionId, requestId: input.requestId, reservationId,
+        commandId: input.commandId, revision: input.revision, stage: input.stage, orderId: order.id };
+      await tx.arhProductionReceipt.create({ data: { companyId, reservationId, commandId: input.commandId,
+        revision: input.revision, payloadHash: hash, receipt: json(receipt) } });
+      return receipt;
+    }
     // Keep assignments only while the matching line and its identity persist.
     const old = previous ? productionSnapshot.parse(previous.snapshot) : null;
     const next = input.snapshot;

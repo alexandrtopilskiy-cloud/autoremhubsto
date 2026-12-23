@@ -24,9 +24,10 @@ export const productionSnapshot = z.object({
 
 export const productionInput = z.object({
   connectionId: z.string().uuid(), requestId: z.string().uuid(), commandId: z.string().uuid(),
-  revision: z.number().int().min(0).max(2147483647), stage: z.union([z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
+  revision: z.number().int().min(0).max(2147483647), stage: z.union([z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(10)]),
   occurredAt: z.iso.datetime({ offset: true }), snapshot: productionSnapshot,
-}).strict();
+  payment: z.object({ orderId: id, invoiceNumber: id, amount: money.min(1), paidAt: z.iso.date() }).strict().optional(),
+}).strict().refine(input => (input.stage === 10) === (input.payment !== undefined), "Payment required only at stage 10");
 
 export const localProductionInput = z.object({
   managerId: id.nullable(),
@@ -43,11 +44,12 @@ export type LocalProduction = z.infer<typeof localProductionInput>;
  * Initial 5/6 supports a previously confirmed reservation at rollout. */
 export function validProductionTransition(previous: number | null, next: number) {
   if (previous === null) return next >= 4 && next <= 6;
+  if (next === 10) return previous === 7;
   return previous >= 4 && previous <= 6 && next >= 4 && next <= 7 && Math.abs(next - previous) <= 1;
 }
 
 export function productionDisplayStage(stage: number | null | undefined) {
-  return stage === 5 || stage === 6 ? "IN_WORK" as const : stage === 7 ? "DONE" as const : "CONFIRMED" as const;
+  return stage === 5 || stage === 6 ? "IN_WORK" as const : (stage === 7 || stage === 10) ? "DONE" as const : "CONFIRMED" as const;
 }
 
 /** Preserve financial amount exactly after standard line rounding. */
