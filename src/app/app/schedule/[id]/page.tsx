@@ -45,6 +45,7 @@ export default async function AppointmentPage({ params }: { params: Promise<{ id
         <p className="mt-2 text-sm text-slate-600">Запись управляется АвтоРемХаб. Изменение времени, поста и статуса доступно только в ARH.</p>
         <dl className="grid gap-2 sm:grid-cols-2 mt-3">
           <dt>Клиент</dt><dd>{ARH_CLIENT}</dd>
+          {arh.state === "HELD" && <><dt>Зарезервировал</dt><dd>{ARH_CLIENT}</dd></>}
           <dt>Автомобиль</dt><dd>{details ? [details.vehicle.make, details.vehicle.model, details.vehicle.plate, details.vehicle.vin].filter(Boolean).join(" · ") : "Данные ещё не переданы ARH"}</dd>
           <dt>Причина обращения</dt><dd>{details?.requestNumber ?? "Номер ещё не передан ARH"}</dd>
           <dt>Сумма к оплате СТО</dt><dd>{production ? formatRub(production.snapshot.amount) : details ? formatRub(details.amount) : "—"}</dd>

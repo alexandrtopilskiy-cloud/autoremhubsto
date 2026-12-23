@@ -8,7 +8,7 @@ import { isDateStr, isTimeStr, localDate, localMinutes, localToUtc } from "../ti
 import { ownClient, ownAssignedEmployee, ownVehicle } from "../tenant";
 import { createOrder, lockEditableOrder } from "./orders";
 import { assertLocalAppointment, checkBookingSlot, lockSchedule, saveOrderBooking, type BookingFields } from "./order-booking";
-import { ARH_CLIENT, ARH_HELD, parseReservationDetails } from "./arh-reservation-details";
+import { ARH_CLIENT, parseReservationDetails } from "./arh-reservation-details";
 import { productionDisplayStage, productionSnapshot, localProductionInput } from "./arh-production-contract";
 import { groupArhIntervals } from "./arh-schedule-display";
 
@@ -244,7 +244,7 @@ export function listAppointments(companyId: string, from: Date, to: Date, f: { w
   });
 }
 
-export const arhHoldStage = { label: ARH_HELD, color: "bg-orange-200 border-orange-600 text-orange-950" };
+export const arhHoldStage = { label: "Зарезервировано", color: "bg-orange-200 border-orange-600 text-orange-950" };
 export const arhReadyStage = { label: "Готова к выдаче", color: "bg-violet-100 border-violet-500 text-violet-900" };
 export function displayedAppointmentStage(a: { stage: AppointmentStage; arhReservationId?: string | null; productionStage?: number | null }) {
   if (a.productionStage === 6) return arhReadyStage;
