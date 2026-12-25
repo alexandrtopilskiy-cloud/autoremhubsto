@@ -29,6 +29,7 @@ export const availabilityInput = z.object({
   to: z.iso.datetime(),
   operations: z.array(operationSchema).min(1).max(MAX_PLANNING_OPERATIONS),
   limit: z.number().int().min(1).max(MAX_PLANNING_OPTIONS).default(10),
+  replacePlan: z.literal(true).optional(),
 }).strict().superRefine((data, ctx) => {
   const start = Date.parse(data.from), end = Date.parse(data.to);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
@@ -79,6 +80,7 @@ export async function getArhAvailability(
   if (context.connectionId !== input.connectionId) throw new AvailabilityError(401, "unauthorized");
   const { companyId } = context;
   const { replacement, ...baseInput } = input;
+  if (input.replacePlan && !replacement) throw new AvailabilityError(400, "invalid_request");
   // Never look up a client-supplied appointment ID or exempt another
   // request/connection, a confirmed reservation or a released cycle.
   const replacementWhere = replacement ? {
@@ -132,16 +134,19 @@ export async function getArhAvailability(
       }
       const original = availabilityInput.safeParse({ ...baseInput, operations: row.operationsSnapshot });
       if (!original.success) throw new AvailabilityError(409, "operation_snapshot_unavailable");
-      if (JSON.stringify(original.data.operations) !== JSON.stringify(input.operations) ||
-          priorRoute.segments.length !== input.operations.length ||
-          new Set(priorRoute.segments.map(segment => segment.operationId)).size !== input.operations.length ||
-          priorRoute.segments.some(segment => !input.operations.some(op =>
+      const previousOperations = original.data.operations;
+      if (priorRoute.segments.length !== previousOperations.length ||
+          new Set(priorRoute.segments.map(segment => segment.operationId)).size !== previousOperations.length ||
+          priorRoute.segments.some(segment => !previousOperations.some(op =>
             op.operationId === segment.operationId && op.durationMinutes === segment.durationMinutes &&
             Math.ceil(op.durationMinutes / 15) * 15 === segment.reservedMinutes))) {
+        throw new AvailabilityError(409, "reservation_inconsistent");
+      }
+      if (!input.replacePlan && JSON.stringify(previousOperations) !== JSON.stringify(input.operations)) {
         throw new AvailabilityError(409, "operation_set_changed");
       }
       const orderedIds = new Map(priorRoute.segments.map((segment, index) => [segment.operationId, index]));
-      if (input.operations.some(op => op.dependsOn.some(dep =>
+      if (previousOperations.some(op => op.dependsOn.some(dep =>
         !orderedIds.has(dep) || orderedIds.get(dep)! >= orderedIds.get(op.operationId)!))) {
         throw new AvailabilityError(409, "reservation_inconsistent");
       }
@@ -169,7 +174,7 @@ export async function getArhAvailability(
     // The existing rebook contract preserves exact segment order even for
     // independent operations. Stable topological ordering follows the
     // original route if we feed it in that order.
-    if (priorRoute) {
+    if (priorRoute && !input.replacePlan) {
       const order = new Map(priorRoute.segments.map((segment, index) => [segment.operationId, index]));
       operations.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
     }
@@ -214,7 +219,7 @@ export async function getArhAvailability(
     return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now, priorRoute };
   });
   const routes = planArhRoutes({
-    ...snapshot, allowOvernight: process.env.STO_ARH_OVERNIGHT_PLANNING === "1", limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
+    ...snapshot, preferSinglePost: input.replacePlan === true, allowOvernight: process.env.STO_ARH_OVERNIGHT_PLANNING === "1", limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
   }).map(route => ({
     start: new Date(route.start).toISOString(), end: new Date(route.end).toISOString(),
     segments: route.segments.map(({ workIntervals, ...segment }) => ({
@@ -224,7 +229,7 @@ export async function getArhAvailability(
   })).filter(route => {
     const prior = snapshot.priorRoute;
     // Route comparison by explicit fields, independent of JSON property order.
-    return prior === null || prior.start !== route.start || prior.end !== route.end ||
+    return input.replacePlan === true || prior === null || prior.segments.length !== route.segments.length || prior.start !== route.start || prior.end !== route.end ||
       prior.segments.some((segment, i) => {
         const proposed = route.segments[i];
         return segment.operationId !== proposed.operationId || segment.workplaceId !== proposed.workplaceId ||

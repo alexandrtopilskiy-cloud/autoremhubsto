@@ -730,3 +730,54 @@ describe("ARH production lifecycle", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 });
+
+describe("revised preliminary estimate", () => {
+  it("replaces a 2h hold with four 2h works on one free post, atomically", async () => {
+    const a = await fixture(1);
+    await prisma.company.update({ where: { id: a.companyId }, data: { dayStart: 600, dayEnd: 1200 } });
+    await prisma.workplaceCapability.create({ data: { companyId: a.companyId, workplaceId: a.second.id, workGroupId: a.one.id } });
+    const firstOperation = { ...a.input.availability.operations[0], durationMinutes: 120 };
+    const initial = {
+      ...a.input, availability: { ...a.input.availability, from: at("10:00"), to: at("20:00"), operations: [firstOperation] },
+      route: { start: at("10:00"), end: at("12:00"), segments: [{
+        operationId: firstOperation.operationId, workplaceId: a.first.id, start: at("10:00"), end: at("12:00"),
+        durationMinutes: 120, reservedMinutes: 120,
+      }] },
+    };
+    const hold = await createArhHold(a.token, initial);
+    const old = await prisma.arhReservationSegment.findFirstOrThrow({ where: { reservationId: hold.reservationId } });
+    const obstacle = await prisma.appointment.create({ data: {
+      companyId: a.companyId, workplaceId: a.first.id, startAt: new Date(at("15:00")), endAt: new Date(at("19:00")),
+    } });
+    const operations = Array.from({ length: 4 }, (_, i) => ({
+      ...firstOperation, operationId: "line-" + (i + 1), dependsOn: i ? ["line-" + i] : [],
+    }));
+    const availability = { ...initial.availability, operations, replacePlan: true as const };
+    const context = (await authenticateArhToken(a.token))!;
+    const preview = await getArhAvailability(context, a.token, {
+      ...availability, replacement: { requestId: hold.requestId, reservationId: hold.reservationId, revision: hold.revision },
+    });
+    const route = preview.routes[0];
+    expect(route).toMatchObject({ start: at("10:00"), end: at("18:00") });
+    expect(route.segments.map(s => s.workplaceId)).toEqual(Array(4).fill(a.second.id));
+    const input = { ...initial, reservationId: hold.reservationId, revision: 4, commandId: randomUUID(), availability, route };
+    const conflict = await prisma.appointment.create({ data: {
+      companyId: a.companyId, workplaceId: a.second.id, startAt: new Date(at("17:00")), endAt: new Date(at("18:00")),
+    } });
+    await expect(rebookArhHold(a.token, input)).rejects.toMatchObject({ code: "slot_conflict" });
+    expect(await getArhReservation(a.token, { reservationId: hold.reservationId })).toEqual(hold);
+    expect(await prisma.appointment.findUnique({ where: { id: old.appointmentId } })).not.toBeNull();
+    await prisma.appointment.delete({ where: { id: conflict.id } });
+    const moved = await rebookArhHold(a.token, input);
+    expect(moved).toEqual({ ...hold, revision: 4, route });
+    expect(await rebookArhHold(a.token, input)).toEqual(moved);
+    expect(await prisma.appointment.findUnique({ where: { id: old.appointmentId } })).toBeNull();
+    expect(await prisma.appointment.findUnique({ where: { id: obstacle.id } })).not.toBeNull();
+    expect(await prisma.arhReservationSegment.count({ where: { reservationId: hold.reservationId } })).toBe(4);
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.first.id, date: tomorrow, start: "10:00", end: "12:00", contactName: "Local client",
+    })).resolves.toBeTruthy();
+    await expect(confirmArhHold(a.token, { ...transition(a, hold.reservationId), revision: 5 }))
+      .resolves.toEqual({ ...moved, revision: 5, state: "CONFIRMED" });
+  });
+});

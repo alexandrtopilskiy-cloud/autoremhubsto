@@ -58,6 +58,7 @@ export type PlanningInput = {
   posts: readonly PlanningPost[];
   limit: number;
   allowOvernight?: boolean;
+  preferSinglePost?: boolean;
 };
 
 export type PlanningErrorCode =
@@ -312,6 +313,53 @@ export function planArhRoutes(input: PlanningInput): PlannedRoute[] {
     if (!capabilities.has(operation.workGroupId)) {
       throw new PlanningError("NO_CAPABLE_POST", "Нет активного поста для группы работ", operation.id);
     }
+  }
+  // A revised estimate must not scatter a vehicle between posts simply
+  // because the first operation fits the old post. If one post supports
+  // every operation, search for the full, continuously occupied block.
+  const common = input.preferSinglePost ? capabilities.get(ordered[0].workGroupId)!
+    .filter(post => ordered.every(op => capabilities.get(op.workGroupId)!.includes(post))) : [];
+  if (common.length) {
+    const total = ordered.reduce((sum, op) => sum + Math.ceil(op.durationMinutes / GRID_MINUTES) * GRID, 0);
+    const routes: PlannedRoute[] = [];
+    let search = horizon.start;
+    while (routes.length < limit) {
+      let best: PlannedRoute | null = null;
+      for (const post of common) {
+        let after = search;
+        while (after < horizon.end) {
+          const slot = input.allowOvernight
+            ? firstOvernightSlot(post, after, total, utcOffset)
+            : firstSlot(post.free, after, total, utcOffset);
+          if (!slot || (best && slot.start > best.start)) break;
+          let cursor = slot.start;
+          const segments: PlanSegment[] = [];
+          for (const op of ordered) {
+            const reservedMinutes = Math.ceil(op.durationMinutes / GRID_MINUTES) * GRID_MINUTES;
+            const slices = consumeWorkWindows(post.working, cursor, reservedMinutes * MINUTE, utcOffset);
+            // A night exactly between operations cannot be represented by
+            // this contract without leaving a gap in physical occupancy.
+            if (!slices || slices.at(-1)!.end > slot.end) break;
+            const end = slices.at(-1)!.end;
+            segments.push({ operationId: op.id, workplaceId: post.id, start: cursor, end,
+              durationMinutes: op.durationMinutes, reservedMinutes,
+              ...(slices.length > 1 ? { workIntervals: slices } : {}) });
+            cursor = end;
+          }
+          if (segments.length === ordered.length && cursor === slot.end) {
+            if (!best || slot.start < best.start || (slot.start === best.start && slot.end < best.end)) {
+              best = { start: slot.start, end: slot.end, segments };
+            }
+            break;
+          }
+          after = slot.start + GRID;
+        }
+      }
+      if (!best) break;
+      routes.push(best);
+      search = best.start + GRID;
+    }
+    return routes;
   }
   const routes: PlannedRoute[] = [];
   let search = horizon.start;

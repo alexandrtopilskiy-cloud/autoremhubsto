@@ -182,6 +182,7 @@ export async function createArhHold(token: string, raw: unknown) {
   const parsed = holdInput.safeParse(raw);
   if (!parsed.success) throw new ReservationError("invalid_request");
   const input = parsed.data;
+  if (input.availability.replacePlan) throw new ReservationError("invalid_request");
   if (input.availability.connectionId !== context.connectionId) throw new ReservationError("unauthorized");
   const serialized = JSON.stringify(input);
   if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) throw new ReservationError("payload_too_large");
@@ -402,17 +403,18 @@ export async function rebookArhHold(token: string, raw: unknown) {
     // still confirm/release, but must not be relocated with guessed identities.
     const original = availabilityInput.safeParse({ ...input.availability, operations: row.operationsSnapshot });
     if (!original.success) throw new ReservationError("operation_snapshot_unavailable");
-    if (JSON.stringify(original.data.operations) !== JSON.stringify(input.availability.operations) ||
+    const changedPlan = JSON.stringify(original.data.operations) !== JSON.stringify(input.availability.operations);
+    if (input.availability.replacePlan !== true && (changedPlan ||
         current.route.segments.length !== input.route.segments.length ||
         current.route.segments.some((segment, i) => {
           const proposed = input.route.segments[i];
           return segment.operationId !== proposed.operationId || segment.durationMinutes !== proposed.durationMinutes ||
             segment.reservedMinutes !== proposed.reservedMinutes;
-        })) throw new ReservationError("operation_set_changed");
+        }))) throw new ReservationError("operation_set_changed");
 
     const route = normalizedRoute(input.route);
     // Compare canonical parsed route objects to avoid JSONB key-order differences.
-    if (JSON.stringify(routeSchema.parse(route)) === JSON.stringify(current.route)) {
+    if (!input.availability.replacePlan && JSON.stringify(routeSchema.parse(route)) === JSON.stringify(current.route)) {
       throw new ReservationError("route_unchanged");
     }
     await validatePlacement(tx, companyId, company, input, row.segments.map(segment => segment.appointmentId));
@@ -425,8 +427,34 @@ export async function rebookArhHold(token: string, raw: unknown) {
     });
     const details = input.details ? await resolveReservationDetails(tx, companyId, input.details, route.segments.map(s => s.operationId)) : undefined;
     await tx.arhReservation.update({
-      where: { id: row.id }, data: { requestRevision: input.revision, routeSnapshot: route, ...(details ? { detailsSnapshot: details } : {}) },
+      where: { id: row.id }, data: { requestRevision: input.revision, routeSnapshot: route,
+        ...(input.availability.replacePlan ? { operationsSnapshot: input.availability.operations, detailsSnapshot: details ?? Prisma.DbNull }
+          : details ? { detailsSnapshot: details } : {}) },
     });
+    const replaceSegments = changedPlan || current.route.segments.some((segment, i) =>
+      segment.operationId !== route.segments[i]?.operationId);
+    if (replaceSegments) {
+      // Only verified pristine HELD appointments can reach this path.
+      // The exact previous route remains in the immutable command journal.
+      // Replace the technical links and appointments under the schedule
+      // lock in one transaction; a failed write restores all old capacity.
+      const ids = row.segments.map(segment => segment.appointmentId);
+      const unlinked = await tx.arhReservationSegment.deleteMany({ where: { companyId, reservationId: row.id } });
+      if (unlinked.count !== ids.length) throw new ReservationError("reservation_inconsistent");
+      const removed = await tx.appointment.deleteMany({ where: { companyId, id: { in: ids }, stage: "NEW", reason: HOLD_LABEL } });
+      if (removed.count !== ids.length) throw new ReservationError("reservation_inconsistent");
+      for (const [ordinal, segment] of route.segments.entries()) {
+        const appt = await tx.appointment.create({ data: {
+          companyId, workplaceId: segment.workplaceId, startAt: new Date(segment.start),
+          endAt: new Date(segment.end), stage: "NEW", reason: HOLD_LABEL,
+        }, select: { id: true } });
+        await tx.arhReservationSegment.create({ data: {
+          companyId, reservationId: row.id, operationId: segment.operationId, ordinal, appointmentId: appt.id,
+        } });
+      }
+      return reservationResult(await tx.arhReservation.findUniqueOrThrow({ where: { id: row.id }, include: withSegments }));
+    }
+    // Same-plan relocation retains the existing appointment IDs.
     // The trigger checks exact old/new coordinates from the matching journal
     // entry. Skip unchanged segments; never detach or recreate an appointment.
     for (const [i, segment] of route.segments.entries()) {
