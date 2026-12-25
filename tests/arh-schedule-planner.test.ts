@@ -180,3 +180,19 @@ it("does not reserve across another vehicle, even during a closed night", () => 
   assert.equal(route.segments[0].workIntervals?.length, 2);
   assert.equal(route.end, working[1].start + 60 * minute);
 });
+
+it("revised estimate prefers one post for the entire 8h job", () => {
+  const operations = [op("a", "repair", 120), op("b", "repair", 120, ["a"]),
+    op("c", "repair", 120, ["b"]), op("d", "repair", 120, ["c"])];
+  const routes = planArhRoutes({ horizon, utcOffset: 180, limit: 1, operations,
+    preferSinglePost: true, posts: [post("first", "repair", [interval(300, 540)]),
+      post("second", "repair", [], { position: 1 })] });
+  assert.equal(routes[0].start, at(0));
+  assert.equal(routes[0].end, at(480));
+  assert.deepEqual(routes[0].segments.map(s => s.workplaceId), Array(4).fill("second"));
+  const later = planArhRoutes({ horizon: { start: at(0), end: at(1980) }, utcOffset: 180, limit: 1, operations,
+    preferSinglePost: true, posts: [post("first", "repair", [interval(300, 540)], { working: [horizon, interval(1440, 1980)] }),
+      post("second", "repair", [interval(0, 360)], { working: [horizon, interval(1440, 1980)], position: 1 })] });
+  assert.equal(later[0].start, at(1440));
+  assert.equal(later[0].end, at(1920));
+});
