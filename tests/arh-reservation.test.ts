@@ -777,7 +777,29 @@ describe("revised preliminary estimate", () => {
     await expect(createAppointment(a.companyId, {
       workplaceId: a.first.id, date: tomorrow, start: "10:00", end: "12:00", contactName: "Local client",
     })).resolves.toBeTruthy();
-    await expect(confirmArhHold(a.token, { ...transition(a, hold.reservationId), revision: 5 }))
-      .resolves.toEqual({ ...moved, revision: 5, state: "CONFIRMED" });
+    // Remove three work lines rather than editing their normative hours.
+    // The replacement must release the surplus interval, not merely shorten its label.
+    const shortenedAvailability = { ...availability, operations: [operations[0]] };
+    const shorter = await getArhAvailability(context, a.token, {
+      ...shortenedAvailability, replacement: { requestId: hold.requestId, reservationId: hold.reservationId, revision: 4 },
+    });
+    const shortRoute = shorter.routes[0];
+    expect(shortRoute).toMatchObject({ start: at("10:00"), end: at("12:00") });
+    expect(shortRoute.segments).toHaveLength(1);
+    const previousAppointments = await prisma.arhReservationSegment.findMany({
+      where: { reservationId: hold.reservationId }, select: { appointmentId: true },
+    });
+    const shrunk = await rebookArhHold(a.token, {
+      ...input, revision: 5, commandId: randomUUID(), availability: shortenedAvailability, route: shortRoute,
+    });
+    expect(shrunk).toEqual({ ...moved, revision: 5, route: shortRoute });
+    expect(await prisma.appointment.count({ where: { id: { in: previousAppointments.map(row => row.appointmentId) } } })).toBe(0);
+    expect(await prisma.arhReservationSegment.count({ where: { reservationId: hold.reservationId } })).toBe(1);
+    await expect(createAppointment(a.companyId, {
+      workplaceId: a.second.id, date: tomorrow, start: "12:00", end: "18:00", contactName: "Local client",
+    })).resolves.toBeTruthy();
+    await expect(confirmArhHold(a.token, { ...transition(a, hold.reservationId), revision: 6 }))
+      .resolves.toEqual({ ...shrunk, revision: 6, state: "CONFIRMED" });
   });
 });
+

@@ -75,6 +75,9 @@ describe("authenticated read-only ARH availability", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const result = await response.json();
     expect(result).toMatchObject({ version: 1, connectionId: a.connectionId, advisory: true, utcOffset: 0 });
+    expect(result.capabilities).toMatchObject({ dayStart: 540, dayEnd: 720, truncated: false,
+      posts: expect.arrayContaining([{ id: a.post.id, name: a.post.name, groups: ["Кузов"] }]),
+    });
     expect(result.routes).toHaveLength(3);
     expect(result.routes[0]).toEqual({
       start: at("09:30"), end: at("10:15"),
@@ -287,3 +290,4 @@ describe("authenticated read-only ARH availability", () => {
     expect(await prisma.arhReservationCommand.count({ where: { companyId: a.companyId } })).toBe(0);
   });
 });
+

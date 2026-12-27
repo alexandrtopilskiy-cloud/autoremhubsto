@@ -216,7 +216,25 @@ export async function getArhAvailability(
       workGroupIds: post.capabilities.map(capability => capability.workGroupId),
       working, busy: busy.get(post.id) ?? [],
     }));
-    return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now, priorRoute };
+    // Public-to-the-paired-ARH catalog only; no customer or appointment data.
+    const catalog = await tx.workplace.findMany({
+      where: { companyId, active: true },
+      orderBy: [{ position: "asc" }, { id: "asc" }],
+      take: 51,
+      select: { id: true, name: true, capabilities: {
+        take: 31, orderBy: { workGroupId: "asc" },
+        select: { workGroup: { select: { name: true } } },
+      } },
+    });
+    const capabilities = {
+      dayStart: company.dayStart, dayEnd: company.dayEnd,
+      truncated: catalog.length > 50 || catalog.some(post => post.capabilities.length > 30),
+      posts: catalog.slice(0, 50).map(post => ({
+        id: post.id, name: post.name.slice(0, 128),
+        groups: post.capabilities.slice(0, 30).map(cap => cap.workGroup.name.slice(0, 128)).sort(),
+      })),
+    };
+    return { horizon, utcOffset: company.utcOffset, operations, posts, generatedAt: now, priorRoute, capabilities };
   });
   const routes = planArhRoutes({
     ...snapshot, preferSinglePost: input.replacePlan === true, allowOvernight: process.env.STO_ARH_OVERNIGHT_PLANNING === "1", limit: snapshot.priorRoute ? Math.min(MAX_PLANNING_OPTIONS, input.limit + 1) : input.limit,
@@ -270,6 +288,7 @@ export async function getArhAvailability(
     generatedAt: new Date(snapshot.generatedAt).toISOString(),
     utcOffset: snapshot.utcOffset,
     advisory: true as const,
+    capabilities: snapshot.capabilities,
     routes,
   };
 }
@@ -282,3 +301,4 @@ export function availabilityFailure(error: unknown) {
   }
   return { status: 503, body: { error: "availability_unavailable" } };
 }
+
