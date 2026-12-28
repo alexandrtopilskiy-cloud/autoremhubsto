@@ -7,7 +7,8 @@ import { listPlatformWorkshops } from "@/lib/services/platform-admin";
 import {
   previewWorkshopDocuments, WORKSHOP_DOCUMENTS, WORKSHOP_DOCUMENT_KINDS, WORKSHOP_DOCUMENTS_PATH,
 } from "@/lib/services/workshop-documents";
-import { deleteWorkshopDocumentsAction } from "./actions";
+import { deleteWorkshopDocumentsAction, resetWorkshopDataAction } from "./actions";
+import { previewWorkshopReset } from "@/lib/services/workshop-reset";
 
 type Params = Record<string, string | string[] | undefined>;
 const single = (value: Params[string]) => typeof value === "string" ? value : "";
@@ -24,7 +25,17 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
   const workshops = await listPlatformWorkshops();
   let preview: Awaited<ReturnType<typeof previewWorkshopDocuments>> | undefined;
   let error: string | undefined;
-  if (params.preview === "1") {
+  let resetPreview: Awaited<ReturnType<typeof previewWorkshopReset>> | undefined;
+  let resetError: string | undefined;
+  if (params.reset === "1") {
+    try {
+      resetPreview = await previewWorkshopReset(filter.companyId);
+    } catch (e) {
+      if (!(e instanceof UserError)) throw e;
+      resetError = e.message;
+    }
+  }
+  if (params.preview === "1" && params.reset !== "1") {
     try {
       preview = await previewWorkshopDocuments(filter);
     } catch (e) {
@@ -35,6 +46,45 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
 
   return <div className="space-y-4">
     <PageTitle>Удаление документов</PageTitle>
+    <Card title="Полная очистка данных СТО">
+      <p className="mb-3 text-sm text-slate-600">Удаляются все данные и настройки выбранной СТО за весь период. Остаются учётные записи, доступы, идентификатор СТО и служебные записи защиты от повторной привязки.</p>
+      <form method="get" action={WORKSHOP_DOCUMENTS_PATH} className="space-y-3">
+        <input type="hidden" name="reset" value="1" />
+        <Field label="СТО"><Select name="companyId" defaultValue={filter.companyId} required>
+          <option value="">Выберите СТО</option>
+          {workshops.map(workshop => <option key={workshop.id} value={workshop.id}>
+            {workshop.name}{workshop.city ? ` · ${workshop.city}` : ""} · {workshop.id}
+          </option>)}
+        </Select></Field>
+        <Submit>Предпросмотр полной очистки</Submit>
+        {resetError && <p role="alert" className="text-sm text-red-700">{resetError}</p>}
+      </form>
+      {resetPreview && <div className="mt-4 space-y-3">
+        <p className="font-semibold">К очистке · {resetPreview.workshopName}</p>
+        <table className="w-full text-sm"><thead><tr className="border-b">
+          <th scope="col" className={th}>Данные</th><th scope="col" className={`${th} text-right`}>Записи</th>
+        </tr></thead><tbody>
+          {resetPreview.rows.map(({ label, count }) => <tr key={label} className="border-b border-slate-100">
+            <th scope="row" className={`${td} text-left font-normal`}>{label}</th><td className={`${td} text-right tabular-nums`}>{count}</td>
+          </tr>)}
+        </tbody><tfoot><tr className="font-semibold"><th scope="row" className={`${td} text-left`}>Итого</th><td className={`${td} text-right tabular-nums`}>{resetPreview.total}</td></tr></tfoot></table>
+        {resetPreview.blockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-red-700">
+          {resetPreview.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}
+        </ul>}
+        {resetPreview.blockers.length === 0 && <ActionForm
+          key={resetPreview.digest}
+          action={resetWorkshopDataAction.bind(null, filter.companyId, resetPreview.digest)}
+          successMessage="Данные СТО очищены. Нумерация начнётся с 00001."
+          className="max-w-xl space-y-3"
+        >
+          <p className="text-sm text-red-700">Необратимо. Данные в ARH и письма на почтовом сервере не удаляются. Перед операцией завершите работу остальных пользователей, остановите внешние загрузки и создайте резервную копию базы.</p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="backupConfirmed" required className="mt-1" />Резервная копия базы создана</label>
+          <Field label="Введите Очистить всё"><Input name="confirmation" required autoComplete="off" /></Field>
+          <Field label="Ваш текущий пароль"><Input name="administratorPassword" type="password" autoComplete="current-password" required /></Field>
+          <Submit variant="danger">Очистить все данные СТО</Submit>
+        </ActionForm>}
+      </div>}
+    </Card>
     <Card title="Отбор документов">
       <form method="get" action={WORKSHOP_DOCUMENTS_PATH} className="space-y-4">
         <input type="hidden" name="preview" value="1" />
