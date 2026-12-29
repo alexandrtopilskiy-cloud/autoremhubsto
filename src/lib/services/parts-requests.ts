@@ -3,7 +3,7 @@ import { Prisma, type PartsRequestStatus } from "@prisma/client";
 import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
-import { lockEditableOrder } from "./orders";
+import { addItemFromCatalog, lockEditableOrder } from "./orders";
 import { allocateValue, checkAvailable, consumeMaterial, lockMaterial, productionState, unitCost } from "./material-ledger";
 
 export const REQUEST_STATUSES: { value: PartsRequestStatus; label: string }[] = [
@@ -12,6 +12,12 @@ export const REQUEST_STATUSES: { value: PartsRequestStatus; label: string }[] = 
   { value: "CANCELLED", label: "Отклонено" },
 ];
 export const requestStatusLabel = (s: PartsRequestStatus) => REQUEST_STATUSES.find((x) => x.value === s)?.label ?? s;
+
+async function lockStandaloneOrder(tx: Prisma.TransactionClient, companyId: string, orderId: string) {
+  const order = await lockEditableOrder(tx, companyId, orderId);
+  if (await tx.arhProduction.findFirst({ where: { companyId, orderId } })) throw new UserError("Заказ-наряд управляется АвтоРемХаб");
+  return order;
+}
 
 export const requestLineSchema = z.object({
   productId: z.string().min(1, "Выберите товар"),
@@ -25,7 +31,7 @@ export const requestLineSchema = z.object({
 export async function requestPart(companyId: string, orderId: string, userId: string | null, input: unknown) {
   const d = requestLineSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await lockEditableOrder(tx, companyId, orderId);
+    await lockStandaloneOrder(tx, companyId, orderId);
     await lockMaterial(tx, companyId);
     if (!(await tx.product.findFirst({ where: { id: d.productId, companyId } }))) throw new NotFoundError("Товар");
     await checkAvailable(tx, companyId, [{ productId: d.productId, qty: new Prisma.Decimal(d.qty) }]);
@@ -44,7 +50,7 @@ export async function requestPart(companyId: string, orderId: string, userId: st
 async function openRequest(tx: Prisma.TransactionClient, companyId: string, id: string) {
   const found = await tx.partsRequest.findFirst({ where: { id, companyId } });
   if (!found) throw new NotFoundError("Требование");
-  await lockEditableOrder(tx, companyId, found.orderId);
+  await lockStandaloneOrder(tx, companyId, found.orderId);
   await lockMaterial(tx, companyId);
   const r = await tx.partsRequest.findFirst({ where: { id, companyId } });
   if (!r) throw new NotFoundError("Требование");
@@ -52,9 +58,10 @@ async function openRequest(tx: Prisma.TransactionClient, companyId: string, id: 
   return r;
 }
 
-export async function removeRequestLine(companyId: string, id: string, lineId: string) {
+export async function removeRequestLine(companyId: string, id: string, lineId: string, orderId?: string) {
   return prisma.$transaction(async (tx) => {
-    await openRequest(tx, companyId, id);
+    const request = await openRequest(tx, companyId, id);
+    if (orderId && request.orderId !== orderId) throw new UserError("Требование не относится к заказ-наряду");
     await tx.partsRequestLine.deleteMany({ where: { id: lineId, requestId: id } });
     if ((await tx.partsRequestLine.count({ where: { requestId: id } })) === 0) await tx.partsRequest.delete({ where: { id } });
   });
@@ -83,27 +90,13 @@ export function orderPartsRequests(companyId: string, orderId: string) {
 export async function issueRequest(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
     const r = await openRequest(tx, companyId, id);
-    const o = await lockEditableOrder(tx, companyId, r.orderId);
-    const client = await tx.client.findUniqueOrThrow({ where: { id: o.clientId } });
+    const o = await lockStandaloneOrder(tx, companyId, r.orderId);
     const lines = await tx.partsRequestLine.findMany({ where: { requestId: id }, include: { product: true } });
     if (!lines.length) throw new UserError("Требование не содержит товаров");
     const date = new Date();
     await consumeMaterial(tx, companyId, "ISSUE", o.id, date, lines, r.id);
-    let position = await tx.workOrderItem.count({ where: { orderId: o.id } });
     for (const l of lines) {
-      const item = await tx.workOrderItem.create({
-        data: {
-          orderId: o.id,
-          productId: l.productId,
-          name: l.product.name,
-          article: l.product.article,
-          qty: l.qty,
-          price: l.product.price,
-          discount: client.discount,
-          managerId: o.managerId,
-          position: position++,
-        },
-      });
+      const item = await addItemFromCatalog(companyId, o.id, { refId: l.productId, qty: Number(l.qty), managerId: o.managerId ?? undefined }, tx);
       await tx.partsRequestLine.update({ where: { id: l.id }, data: { issuedItemId: item.id } });
     }
     return tx.partsRequest.update({ where: { id }, data: { status: "ISSUED", issuedAt: date } });
@@ -123,7 +116,7 @@ export async function returnIssuedPart(companyId: string, requestId: string, lin
   return prisma.$transaction(async tx => {
     const req = await tx.partsRequest.findFirst({ where: { id: requestId, companyId, status: "ISSUED" } });
     if (!req) throw new NotFoundError("Выданное требование");
-    await lockEditableOrder(tx, companyId, req.orderId);
+    await lockStandaloneOrder(tx, companyId, req.orderId);
     await lockMaterial(tx, companyId);
     const line = await tx.partsRequestLine.findFirst({ where: { id: lineId, requestId } });
     if (!line || !line.issuedItemId) throw new UserError("Выдача не отражена в материальном регистре");
