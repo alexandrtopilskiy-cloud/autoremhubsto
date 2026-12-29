@@ -95,14 +95,25 @@ export async function addReceiptPaymentAction(id: string, _: FormState, fd: Form
   return result;
 }
 
+function refreshRequestDocuments(result: FormState) {
+  if (result?.ok) {
+    revalidatePath("/app/orders/[id]", "page");
+    revalidatePath("/app/orders");
+    revalidatePath("/app/reports/stock");
+    revalidatePath("/app/reports/[kind]", "page");
+    revalidatePath("/app/catalog/products/[id]", "page");
+  }
+  return result;
+}
+
 export async function issueRequestAction(id: string) {
-  return op("/app/stock/requests", (c) => issueRequest(c, id));
+  return refreshRequestDocuments(await op("/app/stock/requests", (c) => issueRequest(c, id)));
 }
 
 export async function cancelRequestAction(id: string) {
-  return op("/app/stock/requests", (c) => cancelRequest(c, id), "FULL");
+  return refreshRequestDocuments(await op("/app/stock/requests", (c) => cancelRequest(c, id), "FULL"));
 }
 
 export async function returnIssuedPartAction(id: string, lineId: string, _: FormState, fd: FormData) {
-  return op("/app/stock/requests", (c) => returnIssuedPart(c, id, lineId, num(fd, "qty")));
+  return refreshRequestDocuments(await op("/app/stock/requests", (c) => returnIssuedPart(c, id, lineId, num(fd, "qty"))));
 }
