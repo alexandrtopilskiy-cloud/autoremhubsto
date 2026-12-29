@@ -5,12 +5,14 @@ import { createProduct } from "@/lib/services/catalog";
 import { createClient } from "@/lib/services/clients";
 import { listCashboxes, transfer } from "@/lib/services/cash";
 import { addPayment, addItemFromCatalog, createOrder, getOrder, postOrder, unpostOrder, orderSummary } from "@/lib/services/orders";
-import { requestPart, issueRequest, returnIssuedPart, listPartsRequests } from "@/lib/services/parts-requests";
+import { requestPart, issueRequest, returnIssuedPart, listPartsRequests, cancelRequest, removeRequestLine, orderPartsRequests } from "@/lib/services/parts-requests";
 import { addReceiptLine, addReceiptPayment, createReceipt, createSupplier, postReceipt, stockBalances, unpostReceipt } from "@/lib/services/stock";
 import { addSaleLine, createSale, postSale } from "@/lib/services/warehouse";
 import { managementBalance, materialMovements } from "@/lib/services/management-balance";
 import { stockAt, supplierDebts } from "@/lib/services/reports";
 import { orderStaff } from "./order-staff";
+import { allowedMenu, menuLinks } from "@/lib/nav";
+import { PRESETS } from "@/lib/permissions";
 
 const setup = async (email: string) => {
   const { company: { id: companyId } } = await registerCompany({ companyName: "Складской тест", name: "Owner", email, password: "password123" });
@@ -68,6 +70,47 @@ describe("material ledger", () => {
     await unpostOrder(companyId, order.id);
     expect(await stock()).toMatchObject({ qty: 10, value: 15000 });
     expect((await managementBalance(companyId, period().to))[0].rows).toContainEqual({ name: "Товар в производстве", amount: 5000 });
+  });
+
+  it("exposes stock requests only to users with stock access", () => {
+    expect(menuLinks(allowedMenu(PRESETS.MANAGER)).map(l => l.href)).toContain("/app/stock/requests");
+    expect(menuLinks(allowedMenu(PRESETS.MECHANIC)).map(l => l.href)).not.toContain("/app/stock/requests");
+  });
+
+  it("runs the live acceptance scenario with requests, correction, return and final posting", async () => {
+    const { companyId, client, product, receive, stock } = await setup("ledger-ui@example.test");
+    await prisma.product.update({ where: { id: product.id }, data: { price: 1500 } });
+    await prisma.client.update({ where: { id: client.id }, data: { discount: 30, partsDiscount: 10 } });
+    await receive(4, 500);
+    await receive(4, 1000);
+    expect(await stock()).toMatchObject({ qty: 8, reserved: 0, available: 8, value: 6000, cost: 750 });
+    const { managerId } = await orderStaff(companyId);
+    const order = await createOrder(companyId, { clientId: client.id, managerId });
+    const anotherOrder = await createOrder(companyId, { clientId: client.id, managerId });
+    const temporary = await requestPart(companyId, order.id, null, { productId: product.id, qty: 1 });
+    const [temporaryRow] = await orderPartsRequests(companyId, order.id);
+    await expect(removeRequestLine(companyId, temporary.id, temporaryRow.lines[0].id, anotherOrder.id)).rejects.toThrow("не относится");
+    await removeRequestLine(companyId, temporary.id, temporaryRow.lines[0].id, order.id);
+    expect(await stock()).toMatchObject({ qty: 8, reserved: 0, available: 8, value: 6000 });
+    const requirement = await requestPart(companyId, order.id, null, { productId: product.id, qty: 3 });
+    expect(await stock()).toMatchObject({ qty: 8, reserved: 3, available: 5, value: 6000 });
+    expect((await getOrder(companyId, order.id)).items).toHaveLength(0);
+    await issueRequest(companyId, requirement.id);
+    expect(await stock()).toMatchObject({ qty: 5, reserved: 0, value: 3750 });
+    const [issued] = await listPartsRequests(companyId, "ISSUED");
+    expect((await getOrder(companyId, order.id)).items[0]).toMatchObject({ price: 1500, discount: 10, managerId });
+    await returnIssuedPart(companyId, issued.id, issued.lines[0].id, 1);
+    expect(await stock()).toMatchObject({ qty: 6, value: 4500 });
+    await expect(returnIssuedPart(companyId, issued.id, issued.lines[0].id, 3)).rejects.toThrow("Возврат больше");
+    expect(Number((await getOrder(companyId, order.id)).items[0].qty)).toBe(2);
+    const pending = await requestPart(companyId, order.id, null, { productId: product.id, qty: 1 });
+    await expect(postOrder(companyId, order.id)).rejects.toThrow("открытые требования");
+    await cancelRequest(companyId, pending.id);
+    await postOrder(companyId, order.id);
+    expect(await stock()).toMatchObject({ qty: 6, reserved: 0, value: 4500 });
+    expect(await orderSummary(companyId, order.id)).toMatchObject({ cost: 1500 });
+    await addPayment(companyId, order.id, { amount: 2700, method: "CASH" });
+    expect((await managementBalance(companyId, period().to))[0].rows).toContainEqual({ name: "Долги клиентов", amount: 0 });
   });
 
   it("uses exact cents, remaining weighted cost and never lets parallel orders overdraw", async () => {
