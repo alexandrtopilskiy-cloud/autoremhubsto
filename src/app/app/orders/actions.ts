@@ -28,6 +28,7 @@ import {
   updateItemLine,
 } from "@/lib/services/orders";
 import { addVehicle } from "@/lib/services/clients";
+import { requestPart, removeRequestLine } from "@/lib/services/parts-requests";
 import { addDamage, removeDamage, saveInspection, updateDamage } from "@/lib/services/inspections";
 import { changeOrderLines, type OrderLineOperation } from "@/lib/services/order-line-bulk";
 
@@ -131,6 +132,28 @@ export async function addPaymentAction(orderId: string, _: FormState, fd: FormDa
       comment: fields(fd).comment,
     });
   }, "CREATE", "cash");
+}
+
+function refreshPartsRequests() {
+  revalidatePath("/app/stock/requests");
+  revalidatePath("/app/reports/stock");
+}
+
+export async function requestOrderPartAction(orderId: string, _: FormState, fd: FormData) {
+  const result = await onOrder(orderId, async (companyId, session) => {
+    assertCan(session.perms, "catalog", "VIEW");
+    const qty = num(fd, "qty");
+    if (qty === undefined) throw new UserError("Укажите количество");
+    await requestPart(companyId, orderId, session.userId, { productId: fields(fd).productId, qty });
+  });
+  if (result?.ok) refreshPartsRequests();
+  return result;
+}
+
+export async function removeOrderPartRequestLineAction(orderId: string, requestId: string, lineId: string) {
+  const result = await onOrder(orderId, (companyId) => removeRequestLine(companyId, requestId, lineId, orderId));
+  if (result?.ok) refreshPartsRequests();
+  return result;
 }
 
 export async function removeWorkAction(orderId: string, lineId: string) {
