@@ -6,7 +6,7 @@ import { ActionForm, Submit } from "@/components/form";
 import { Card, Field, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { NotFoundError } from "@/lib/errors";
-import { formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
+import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { formatRub, lineTotal } from "@/lib/money";
 import { carModelsByMake } from "@/lib/services/car-catalog";
 import { listGroups, listWorkGroups } from "@/lib/services/catalog";
@@ -22,7 +22,8 @@ import { ContactLinks } from "@/components/contact-links";
 import { dicts } from "@/lib/services/dictionaries";
 import { FUEL_LEVELS, getInspection } from "@/lib/services/inspections";
 import { InspectionEditor } from "./inspection-editor";
-import { OrderLineTables } from "./order-line-tables";
+import { OrderLineTables, OrderPartsRequestForm } from "./order-line-tables";
+import { orderPartsRequests, requestStatusLabel } from "@/lib/services/parts-requests";
 import {
   addPaymentAction,
   diagnosticCloseWarning,
@@ -31,6 +32,7 @@ import {
   postAction,
   unpostAction,
   updateHeaderAction,
+  removeOrderPartRequestLineAction,
 } from "../actions";
 import { DocToolbar } from "@/components/doc-toolbar";
 import { listWorkplaces } from "@/lib/services/appointments";
@@ -107,6 +109,8 @@ export default async function OrderPage({
   const offset = company?.utcOffset ?? 0;
   const timeInput = (instant: Date) => `${localDate(instant, offset)}T${localTime(instant, offset)}`;
   const canCreateLine = linesEditable && can(s.perms, "catalog", "CREATE");
+  const canRequestPart = linesEditable && !o.arhProduction && can(s.perms, "catalog", "VIEW");
+  const requests = tab === "lines" && !o.arhProduction && can(s.perms, "orders") ? await orderPartsRequests(s.companyId, id) : [];
   const productIds = o.items.flatMap((line) => line.productId ? [line.productId] : []);
   const [workGroups, productGroups, balances] = await Promise.all([
     tab === "lines" && canCreateLine ? listWorkGroups(s.companyId).then(({ groups }) => groups) : [],
@@ -317,6 +321,36 @@ export default async function OrderPage({
               <span>По этому автомобилю есть рекомендации · {recommendations.lines.length}</span>
               <Link href={`/app/orders/${o.id}?tab=recommendations`} className="font-medium underline">Открыть рекомендации</Link>
             </div>
+          )}
+          {!o.arhProduction && (canRequestPart || requests.length > 0) && (
+            <Card title="Требования на запчасти">
+              {canRequestPart && <>
+                <p className="mb-3 text-sm text-slate-600">Запрос резервирует запчасти; после выдачи они автоматически попадут в заказ-наряд. Не добавляйте их повторно в таблицу запчастей.</p>
+                <OrderPartsRequestForm orderId={o.id} />
+              </>}
+              {requests.length > 0 && <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b">
+                    <th className={th}>Требование</th><th className={th}>Запчасть</th><th className={th}>Количество</th>
+                    <th className={th}>Возвращено</th><th className={th}>Статус</th><th className={th} />
+                  </tr></thead>
+                  <tbody>{requests.flatMap(r => r.lines.map(l => (
+                    <tr key={l.id} className="border-b last:border-0">
+                      <td className={td}>{can(s.perms, "stock") ?
+                        <Link className="text-blue-700 underline" href={`/app/stock/requests?status=ALL&preview=${r.id}`}>{docNo("ТР", r.number, null, s.documentFormat)}</Link> :
+                        docNo("ТР", r.number, null, s.documentFormat)}</td>
+                      <td className={td}>{l.product.name}{l.product.article && ` · ${l.product.article}`}</td>
+                      <td className={td}>{formatQty(Number(l.qty))} {l.product.unit}</td>
+                      <td className={td}>{formatQty(Number(l.returnedQty))}</td>
+                      <td className={td}>{requestStatusLabel(r.status)}</td>
+                      <td className={td}>{linesEditable && r.status === "NEW" && <ActionForm action={removeOrderPartRequestLineAction.bind(null, o.id, r.id, l.id)}>
+                        <Submit variant="ghost">Убрать из требования</Submit>
+                      </ActionForm>}</td>
+                    </tr>
+                  )))}</tbody>
+                </table>
+              </div>}
+            </Card>
           )}
           <OrderLineTables equipment={(equipment || equipmentEnabled) && <EquipmentPanel id={id} status={equipment?.status ?? null} command={equipment?.commands[0] ?? null} editable={linesEditable} enabled={equipmentEnabled} hasReport={Boolean(equipment?.result)} lastSeen={equipment?.device.agentLastSeenAt?.toISOString() ?? null} />} key={o.id} orderId={o.id} editable={linesEditable} canCreate={canCreateLine}
             canPrice={s.perms.flags.prices} canDiscount={s.perms.flags.discounts}
