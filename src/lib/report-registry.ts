@@ -2,6 +2,7 @@
 import { TABLE_REPORT_MENU, type ReportKind } from "./report-menu";
 import { formatDate, formatQty } from "./format";
 import { formatRub } from "./money";
+import { managementBalance, materialMovements } from "./services/management-balance";
 import {
   adsReport,
   clientDebts,
@@ -22,6 +23,7 @@ type Def = {
   label: string;
   period: "range" | "date" | "none";
   costs?: boolean;
+  management?: boolean;
   build: (companyId: string, p: Period) => Promise<ReportTable[]>;
 };
 
@@ -32,6 +34,8 @@ export const REPORTS: Record<ReportKind, Def> = {
   managers: { ...TABLE_REPORT_MENU.managers, period: "range", build: async (c, p) => [await managersReport(c, p)] },
   debts: { ...TABLE_REPORT_MENU.debts, period: "none", build: async (c) => Promise.all([clientDebts(c), supplierDebts(c)]) },
   "stock-at": { ...TABLE_REPORT_MENU["stock-at"], period: "date", build: async (c, p) => [await stockAt(c, p.to)] },
+  "material-movements": { ...TABLE_REPORT_MENU["material-movements"], period: "range", build: materialMovements },
+  "management-balance": { ...TABLE_REPORT_MENU["management-balance"], period: "date", build: (c, p) => managementBalance(c, p.to) },
   ads: { ...TABLE_REPORT_MENU.ads, period: "range", build: async (c, p) => [await adsReport(c, p)] },
 };
 

@@ -18,7 +18,7 @@ import {
   updateReceipt,
   updateSupplier,
 } from "@/lib/services/stock";
-import { cancelRequest, issueRequest } from "@/lib/services/parts-requests";
+import { cancelRequest, issueRequest, returnIssuedPart } from "@/lib/services/parts-requests";
 
 /** Действие склада; costs — документ показывает закупочные цены. */
 async function op(
@@ -101,4 +101,8 @@ export async function issueRequestAction(id: string) {
 
 export async function cancelRequestAction(id: string) {
   return op("/app/stock/requests", (c) => cancelRequest(c, id), "FULL");
+}
+
+export async function returnIssuedPartAction(id: string, lineId: string, _: FormState, fd: FormData) {
+  return op("/app/stock/requests", (c) => returnIssuedPart(c, id, lineId, num(fd, "qty")));
 }

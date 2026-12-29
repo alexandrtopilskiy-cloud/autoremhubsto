@@ -2,7 +2,7 @@ import { can, type Flag, type Permissions, type Section } from "./permissions";
 import { TABLE_REPORT_MENU } from "./report-menu";
 
 export type MenuIcon = "service" | "schedule" | "stock" | "money" | "reports" | "catalog" | "manage" | "help" | "developer" | "workstation";
-export type MenuLink = { href: string; section?: Section; flag?: Flag; label: string };
+export type MenuLink = { href: string; section?: Section; flag?: Flag; management?: boolean; label: string };
 export type MenuItem = { key: string; label: string; icon: MenuIcon; href?: string; section?: Section; children?: MenuLink[] };
 
 /** Главное меню кабинета (левая колонка): разделы и их подменю. */
@@ -40,8 +40,8 @@ export const MENU: MenuItem[] = [
     children: [
       { href: "/app/reports", section: "reports", label: "Монитор" },
       { href: "/app/reports/stock", section: "stock", label: "Склад" },
-      ...Object.entries(TABLE_REPORT_MENU).map(([kind, { label, costs }]): MenuLink => ({
-        href: `/app/reports/${kind}`, section: "reports", label, flag: costs ? "costs" : undefined,
+      ...Object.entries(TABLE_REPORT_MENU).map(([kind, { label, costs, management }]): MenuLink => ({
+        href: `/app/reports/${kind}`, section: "reports", label, flag: costs ? "costs" : undefined, management,
       })),
     ],
   },
@@ -91,7 +91,7 @@ export const MENU_BOTTOM: MenuItem[] = [
 export function allowedMenu(p: Permissions, menu: MenuItem[] = MENU): MenuItem[] {
   return menu.flatMap((m) => {
     if (m.children) {
-      const children = m.children.filter((c) => (!c.section || can(p, c.section)) && (!c.flag || p.flags[c.flag]));
+      const children = m.children.filter((c) => (!c.section || can(p, c.section)) && (!c.flag || p.flags[c.flag]) && (!c.management || (can(p, "cash") && can(p, "staff") && can(p, "stock"))));
       return children.length ? [{ ...m, children }] : [];
     }
     return m.section && !can(p, m.section) ? [] : [m];

@@ -5,6 +5,7 @@ import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
 import { createProduct, productFilter } from "./catalog";
 import { RECEIPT_PAYMENT } from "../cash-operation-names";
+import { allocateValue, aggregateLines, checkAvailable, lockMaterial, materialState, movementValue, productionState, removeMaterialMoves, reservedQuantities, unitCost } from "./material-ledger";
 
 type Tx = Prisma.TransactionClient;
 
@@ -60,8 +61,8 @@ export const receiptHeaderSchema = z.object({
 
 export const receiptLineSchema = z.object({
   productId: z.string().min(1, "Выберите товар"),
-  qty: z.coerce.number().positive("Количество больше нуля"),
-  cost: z.coerce.number().int().min(0, "Цена не может быть отрицательной"),
+  qty: z.coerce.number().positive("Количество больше нуля").max(999999999.999).refine(v => v === Math.round(v * 1000) / 1000, "Количество до трёх знаков после запятой"),
+  cost: z.coerce.number().int().min(0, "Цена не может быть отрицательной").max(2147483647),
 });
 
 async function checkSupplier(tx: Tx, companyId: string, supplierId: string | null) {
@@ -108,7 +109,7 @@ export async function updateReceipt(companyId: string, id: string, input: unknow
   });
 }
 
-export const receiptLineSum = (l: { qty: Prisma.Decimal | number; cost: number; sum?: number | null }) => l.sum ?? Math.round(Number(l.qty) * l.cost);
+export const receiptLineSum = (l: { qty: Prisma.Decimal | number; cost: number; sum?: number | null }) => l.sum ?? new Prisma.Decimal(l.qty).mul(l.cost).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 
 export function receiptTotal(lines: { qty: Prisma.Decimal | number; cost: number; sum?: number | null }[]) {
   return lines.reduce((s, l) => s + receiptLineSum(l), 0);
@@ -209,21 +210,24 @@ export async function removeReceiptLine(companyId: string, receiptId: string, li
 
 export async function postReceipt(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const r = await draftReceipt(tx, companyId, id);
+    await draftReceipt(tx, companyId, id);
     const lines = await tx.receiptLine.findMany({ where: { receiptId: id } });
     if (lines.length === 0) throw new UserError("Добавьте хотя бы один товар");
+    await lockMaterial(tx, companyId);
+    const date = new Date();
     await tx.stockMove.createMany({
       data: lines.map((l) => ({
         companyId,
         productId: l.productId,
         qty: l.qty,
         cost: l.cost,
+        value: receiptLineSum(l),
         kind: "RECEIPT" as const,
         docId: id,
-        date: r.date,
+        date,
       })),
     });
-    return tx.receipt.update({ where: { id }, data: { status: "POSTED" } });
+    return tx.receipt.update({ where: { id }, data: { status: "POSTED", date } });
   });
 }
 
@@ -231,22 +235,17 @@ export async function unpostReceipt(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
     const r = await lockReceipt(tx, companyId, id);
     if (r.status !== "POSTED") return r;
-    await tx.stockMove.deleteMany({ where: { docId: id, kind: "RECEIPT", companyId } });
+    await removeMaterialMoves(tx, companyId, id, ["RECEIPT"]);
     return tx.receipt.update({ where: { id }, data: { status: "DRAFT" } });
   });
 }
 
 // --- остатки ---
 
-/** Средняя закупочная цена по всем приходам товара, коп. */
+/** Средневзвешенная стоимость именно оставшегося товара, коп. */
 export async function averageCosts(db: Tx | typeof prisma, companyId: string, productIds?: string[]) {
-  const rows = await db.$queryRaw<{ productId: string; avg: number | null }[]>`
-    SELECT "productId", (SUM(qty * cost) / NULLIF(SUM(qty), 0))::float8 AS avg
-    FROM "StockMove"
-    WHERE "companyId" = ${companyId} AND kind = 'RECEIPT'
-    ${productIds ? Prisma.sql`AND "productId" IN (${Prisma.join(productIds.length ? productIds : [""])})` : Prisma.empty}
-    GROUP BY "productId"`;
-  return new Map(rows.map((r) => [r.productId, Math.round(r.avg ?? 0)]));
+  const state = await materialState(db, companyId, productIds);
+  return new Map([...state].map(([id, r]) => [id, unitCost(r.qty, r.value)]));
 }
 
 /** Остатки товаров; deficit — только товары с остатком ниже минимального. */
@@ -266,23 +265,25 @@ export async function stockBalances(companyId: string, q?: string, opts: { group
   });
   const ids = products.map((p) => p.id);
   const productIds = ids.length > 500 ? undefined : ids;
-  const [sums, costs] = await Promise.all([
-    prisma.stockMove.groupBy({ by: ["productId"], where: { companyId, ...(productIds ? { productId: { in: productIds } } : {}) }, _sum: { qty: true } }),
-    averageCosts(prisma, companyId, productIds),
+  const [state, reserves] = await Promise.all([
+    materialState(prisma, companyId, productIds),
+    reservedQuantities(prisma, companyId, productIds),
   ]);
-  const qty = new Map(sums.map((r) => [r.productId, Number(r._sum.qty ?? 0)]));
   const rows = products.map((p) => {
-    const q = qty.get(p.id) ?? 0;
-    const cost = costs.get(p.id) ?? 0;
+    const balance = state.get(p.id);
+    const q = Number(balance?.qty ?? 0);
+    const cost = balance ? unitCost(balance.qty, balance.value) : 0;
+    const reserved = Number(reserves.get(p.id) ?? 0);
+    const available = Math.round((q - reserved) * 1000) / 1000;
     const minQty = p.minQty === null ? null : Number(p.minQty);
     // сколько докупить до минимального остатка
-    const shortage = minQty !== null && q < minQty ? Math.round((minQty - q) * 1000) / 1000 : 0;
-    return { ...p, minQty, qty: q, cost, value: Math.round(q * cost), shortage };
+    const shortage = minQty !== null && available < minQty ? Math.round((minQty - available) * 1000) / 1000 : 0;
+    return { ...p, minQty, qty: q, reserved, available, cost, value: Number(balance?.value ?? 0), shortage };
   });
-  return rows.filter((r) => (!opts.deficit || r.shortage > 0) && (!opts.nonzero || r.qty !== 0));
+  return rows.filter((r) => (!opts.deficit || r.shortage > 0) && (!opts.nonzero || r.qty !== 0 || r.value !== 0 || r.reserved !== 0));
 }
 
-const MOVE_KINDS = { RECEIPT: "Приход", ORDER: "Заказ-наряд", SALE: "Продажа", WRITE_OFF: "Списание", INVENTORY: "Инвентаризация" } as const;
+const MOVE_KINDS = { RECEIPT: "Приход", ORDER: "Заказ-наряд", SALE: "Продажа", WRITE_OFF: "Списание", INVENTORY: "Инвентаризация", ISSUE: "Выдача в производство", RETURN: "Возврат из производства", PRODUCTION_CLOSE: "Закрытие выдачи" } as const;
 export const moveKindLabel = (k: keyof typeof MOVE_KINDS) => MOVE_KINDS[k];
 
 /** Товар для панели просмотра и карточки: остаток, средняя закупка и последние движения по складу. */
@@ -301,17 +302,17 @@ export async function productPreview(companyId: string, id: string) {
 export async function orderStockCosts(companyId: string, orderIds: string[]) {
   const orders = new Map<string, { total: number; unitCosts: Map<string, number> }>();
   if (!orderIds.length) return orders;
-  const rows = await prisma.stockMove.groupBy({
-    by: ["docId", "productId", "cost"],
+  const rows = await prisma.stockMove.findMany({
     where: { companyId, kind: "ORDER", docId: { in: orderIds } },
-    _sum: { qty: true },
   });
   const quantities = new Map<string, number>();
-  for (const { docId, productId, cost, _sum } of rows) {
-    const qty = -Number(_sum.qty);
+  for (const m of rows) {
+    const { docId, productId } = m;
+    const qty = -Number(m.qty);
+    const value = -Number(movementValue(m));
     const entry = orders.get(docId) ?? { total: 0, unitCosts: new Map<string, number>() };
-    entry.total += qty * cost;
-    entry.unitCosts.set(productId, (entry.unitCosts.get(productId) ?? 0) + qty * cost);
+    entry.total += value;
+    entry.unitCosts.set(productId, (entry.unitCosts.get(productId) ?? 0) + value);
     orders.set(docId, entry);
     const key = `${docId}/${productId}`;
     quantities.set(key, (quantities.get(key) ?? 0) + qty);
@@ -327,23 +328,41 @@ export async function orderStockCosts(companyId: string, orderIds: string[]) {
 }
 
 /** Списание товаров заказ-наряда со склада. Вызывается при проведении. */
-export async function writeOffOrder(tx: Tx, companyId: string, orderId: string, date: Date) {
+export async function writeOffOrder(tx: Tx, companyId: string, orderId: string) {
+  await lockMaterial(tx, companyId);
+  if (await tx.partsRequest.count({ where: { companyId, orderId, status: "NEW" } }))
+    throw new UserError("Сначала выдайте или отклоните открытые требования на запчасти");
   const items = await tx.workOrderItem.findMany({ where: { orderId, productId: { not: null } } });
-  if (items.length === 0) return;
-  const costs = await averageCosts(tx, companyId, items.map((i) => i.productId!));
-  await tx.stockMove.createMany({
-    data: items.map((i) => ({
-      companyId,
-      productId: i.productId!,
-      qty: new Prisma.Decimal(i.qty).negated(),
-      cost: costs.get(i.productId!) ?? 0,
-      kind: "ORDER" as const,
-      docId: orderId,
-      date,
-    })),
+  const requested = aggregateLines(items.map(i => ({ productId: i.productId!, qty: i.qty })));
+  const holding = await productionState(tx, companyId, orderId);
+  for (const h of holding) {
+    if (h.qty.lt(0) || h.value.lt(0) || (requested.get(h.productId) ?? new Prisma.Decimal(0)).lessThan(h.qty))
+      throw new UserError("Верните лишние выданные запчасти на склад перед проведением заказ-наряда");
+  }
+  const byProduct = new Map(holding.map(h => [h.productId, h]));
+  const direct = [...requested].flatMap(([productId, qty]) => {
+    const needed = qty.minus(byProduct.get(productId)?.qty ?? 0);
+    return needed.gt(0) ? [{ productId, qty: needed }] : [];
   });
+  const state = await checkAvailable(tx, companyId, direct);
+  // Posting time belongs to the material ledger; the business order retains its actual closedAt.
+  const postedAt = new Date();
+  const data: Prisma.StockMoveCreateManyInput[] = [];
+  for (const [productId, qty] of requested) {
+    const h = byProduct.get(productId);
+    const heldQty = h?.qty ?? new Prisma.Decimal(0);
+    const heldValue = h?.value ?? new Prisma.Decimal(0);
+    const needed = qty.minus(heldQty);
+    const cost = needed.gt(0) ? allocateValue(state.get(productId)!, needed) : new Prisma.Decimal(0);
+    const value = cost.plus(heldValue);
+    if (heldQty.gt(0)) data.push({ companyId, productId, docId: orderId, date: postedAt,
+      kind: "PRODUCTION_CLOSE", qty: heldQty, value: heldValue, cost: unitCost(heldQty, heldValue) });
+    data.push({ companyId, productId, docId: orderId, date: postedAt,
+      kind: "ORDER", qty: qty.negated(), value: value.negated(), cost: unitCost(qty, value) });
+  }
+  if (data.length) await tx.stockMove.createMany({ data });
 }
 
 export async function returnOrderToStock(tx: Tx, companyId: string, orderId: string) {
-  await tx.stockMove.deleteMany({ where: { docId: orderId, kind: "ORDER", companyId } });
+  await removeMaterialMoves(tx, companyId, orderId, ["ORDER", "PRODUCTION_CLOSE"]);
 }

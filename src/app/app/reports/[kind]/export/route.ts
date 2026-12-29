@@ -15,6 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
 
   const def = REPORTS[kind];
   if (def.costs && !s.perms.flags.costs) return new Response("Недостаточно прав", { status: 403 });
+  if (def.management && (!can(s.perms, "cash") || !can(s.perms, "staff") || !can(s.perms, "stock"))) return new Response("Недостаточно прав", { status: 403 });
   const url = new URL(req.url);
   const company = await getCompany(s.companyId);
   const { from, to, period } = reportPeriod(

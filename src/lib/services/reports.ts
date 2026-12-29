@@ -255,7 +255,7 @@ export async function clientDebts(companyId: string): Promise<ReportTable> {
 export async function supplierDebts(companyId: string): Promise<ReportTable> {
   const [received, paid, suppliers] = await Promise.all([
     prisma.$queryRaw<{ supplierId: string; sum: number }[]>`
-      SELECT r."supplierId", ROUND(SUM(l.qty * l.cost))::float8 AS sum
+      SELECT r."supplierId", SUM(COALESCE(l.sum, ROUND(l.qty * l.cost)))::float8 AS sum
       FROM "Receipt" r JOIN "ReceiptLine" l ON l."receiptId" = r.id
       WHERE r."companyId" = ${companyId} AND r.status = 'POSTED' AND r."supplierId" IS NOT NULL
       GROUP BY r."supplierId"`,
@@ -291,23 +291,21 @@ export async function supplierDebts(companyId: string): Promise<ReportTable> {
 
 // --- 11.12 остатки на дату ---
 
-/** Остатки на конец дня `at` (момент UTC, не включая его). Себестоимость — средняя по приходам до этой даты. */
+/** Остатки на конец дня: точная стоимость фактических складских движений. */
 export async function stockAt(companyId: string, at: Date): Promise<ReportTable> {
   const rows = await prisma.$queryRaw<
-    { id: string; name: string; article: string | null; brand: string | null; unit: string; qty: number; cost: number | null }[]
+    { id: string; name: string; article: string | null; brand: string | null; unit: string; qty: number; value: number }[]
   >`
     SELECT p.id, p.name, p.article, p.brand, p.unit,
       SUM(m.qty)::float8 AS qty,
-      (SUM(m.qty * m.cost) FILTER (WHERE m.kind = 'RECEIPT') / NULLIF(SUM(m.qty) FILTER (WHERE m.kind = 'RECEIPT'), 0))::float8 AS cost
+      SUM(COALESCE(m.value, ROUND(m.qty * m.cost)))::float8 AS value
     FROM "StockMove" m JOIN "Product" p ON p.id = m."productId"
-    WHERE m."companyId" = ${companyId} AND m.date < ${at}
+    WHERE m."companyId" = ${companyId} AND p."companyId" = ${companyId} AND m.date < ${at}
     GROUP BY p.id
-    HAVING SUM(m.qty) <> 0
+    HAVING SUM(m.qty) <> 0 OR SUM(COALESCE(m.value, ROUND(m.qty * m.cost))) <> 0
     ORDER BY p.name`;
-  const out: Row[] = rows.map((r) => {
-    const cost = Math.round(r.cost ?? 0);
-    return { name: r.name, article: r.article ?? "", brand: r.brand ?? "", unit: r.unit, qty: r.qty, cost, value: Math.round(r.qty * cost) };
-  });
+  const out: Row[] = rows.map(r => ({ name: r.name, article: r.article ?? "", brand: r.brand ?? "", unit: r.unit,
+    qty: r.qty, cost: r.qty ? Math.round(r.value / r.qty) : 0, value: r.value }));
   return {
     title: "Остатки на складе",
     columns: [
@@ -380,8 +378,12 @@ async function dayFigures(companyId: string, p: Period): Promise<DayFigures> {
       include: { works: true, items: true, payments: true },
     }),
     prisma.$queryRaw<{ sum: number | null }[]>`
-      SELECT SUM(-qty * cost)::float8 AS sum FROM "StockMove"
-      WHERE "companyId" = ${companyId} AND kind IN ('ORDER', 'SALE') AND date >= ${p.from} AND date < ${p.to}`,
+      SELECT SUM(-COALESCE(m.value, ROUND(m.qty * m.cost)))::float8 AS sum FROM "StockMove" m
+      LEFT JOIN "WorkOrder" o ON m.kind = 'ORDER' AND o.id = m."docId" AND o."companyId" = m."companyId"
+      LEFT JOIN "Sale" s ON m.kind = 'SALE' AND s.id = m."docId" AND s."companyId" = m."companyId"
+      WHERE m."companyId" = ${companyId} AND
+        ((o.status = 'POSTED' AND o."closedAt" >= ${p.from} AND o."closedAt" < ${p.to})
+          OR (s.status = 'POSTED' AND s.date >= ${p.from} AND s.date < ${p.to}))`,
     prisma.sale.findMany({ where: { companyId, status: "POSTED", date: { gte: p.from, lt: p.to } }, include: { lines: true, payments: true } }),
   ]);
   const money = [...pays, ...ops].map((x) => x.amount);

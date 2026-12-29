@@ -9,6 +9,7 @@ import { parseReservationDetails } from "./arh-reservation-details";
 import { lockSchedule } from "./order-booking";
 import { addPaymentInTransaction, createOrderInTransaction, paymentSchema, postOrderInTransaction, totalsOf } from "./orders";
 import { activeEmployeeWhere } from "./employees";
+import { checkAvailable, lockMaterial } from "./material-ledger";
 import { amountDiscount, emptyLocalProduction, localProductionInput, productionInput, productionSnapshot, validProductionTransition, type LocalProduction, type ProductionSnapshot } from "./arh-production-contract";
 
 type Tx = Prisma.TransactionClient;
@@ -74,6 +75,13 @@ async function prepareOrder(tx: Tx, companyId: string, reservation: { detailsSna
     partLines.push({ position, productId, name:p.name, article:p.article || null, brand:p.brand || null,
       unit:p.unit || null, qty:p.quantity, price, discountSum, managerId:local.managerId,
       note:p.fromManager ? "ЗЧ от УК · без списания склада СТО" : "ЗЧ СТО · АвтоРемХаб" });
+  }
+  try {
+    await lockMaterial(tx, companyId);
+    await checkAvailable(tx, companyId, partLines.flatMap(p => p.productId ? [{ productId: p.productId, qty: new Prisma.Decimal(p.qty) }] : []));
+  } catch (e) {
+    if (e instanceof UserError) return fail("insufficient_stock");
+    throw e;
   }
   return { details, workLines, partLines, managerId: local.managerId, acceptedAt };
 }

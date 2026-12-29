@@ -59,7 +59,9 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                 <th scope="col" className={th}>Артикул</th>
                 <th scope="col" className={th}>Производитель</th>
                 <th scope="col" className={`${th} text-right`}>Количество на складе</th>
-                {costs && <th scope="col" className={`${th} text-right`}>Сумма по цене закупа</th>}
+                <th scope="col" className={`${th} text-right`}>Резерв</th>
+                <th scope="col" className={`${th} text-right`}>Доступно</th>
+                {costs && <th scope="col" className={`${th} text-right`}>Стоимость остатка</th>}
               </tr>
             </thead>
             <tbody>
@@ -71,6 +73,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   <td className={`${td} text-right whitespace-nowrap ${r.qty < 0 ? "text-red-600" : ""}`}>
                     {formatQty(r.qty)} {r.unit}
                   </td>
+                  <td className={`${td} text-right whitespace-nowrap`}>{formatQty(r.reserved)}</td>
+                  <td className={`${td} text-right whitespace-nowrap ${r.available < 0 ? "text-red-600" : ""}`}>{formatQty(r.available)}</td>
                   {costs && <td className={`${td} text-right whitespace-nowrap`}>{formatRub(r.value)}</td>}
                 </tr>
               ))}

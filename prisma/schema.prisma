@@ -64,6 +64,9 @@ enum StockMoveKind {
   SALE
   WRITE_OFF
   INVENTORY
+  ISSUE
+  RETURN
+  PRODUCTION_CLOSE
 }
 
 // База для процента зарплаты: стоимость без скидки, конечная стоимость (со скидкой) или прибыль (минус себестоимость).
@@ -769,6 +772,7 @@ model StockMove {
   product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   qty       Decimal       @db.Decimal(12, 3)
   cost      Int           @default(0) // себестоимость единицы, коп.
+  value     Decimal?      @db.Decimal(24, 0) // подписанная стоимость движения, коп.; null у исторических движений
   kind      StockMoveKind
   docId     String // id документа: приход, заказ-наряд, реализация, списание, инвентаризация
   date      DateTime      @default(now())
@@ -1049,6 +1053,8 @@ model PartsRequestLine {
   productId String
   product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
   qty       Decimal      @db.Decimal(12, 3)
+  returnedQty Decimal    @default(0) @db.Decimal(12, 3)
+  issuedItemId String?
 
   @@index([requestId])
 }
