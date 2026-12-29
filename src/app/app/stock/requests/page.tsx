@@ -5,6 +5,7 @@ import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
 import { Badge, Card, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
+import { can } from "@/lib/permissions";
 import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { previewHref, previewId } from "@/lib/list-query";
 import { listPartsRequests, REQUEST_STATUSES, requestStatusLabel } from "@/lib/services/parts-requests";
@@ -17,6 +18,8 @@ const tone = (st: PartsRequestStatus) => (st === "NEW" ? "amber" : st === "ISSUE
 
 export default async function RequestsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const s = await requireSession();
+  const canIssue = !s.cloudReadOnly && can(s.perms, "stock", "EDIT");
+  const canCancel = !s.cloudReadOnly && can(s.perms, "stock", "FULL");
   const sp = await searchParams;
   const preview = previewId(sp);
   const status = sp.status === "ALL" ? undefined : REQUEST_STATUSES.some((x) => x.value === sp.status) ? (sp.status as PartsRequestStatus) : "NEW";
@@ -25,7 +28,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   const r = list.find((x) => x.id === preview);
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle>Склад</PageTitle>
+      <PageTitle>Требования на запчасти</PageTitle>
       <Allowed perms={s.perms} section="stock">
         <PreviewPane
           selected={preview}
@@ -58,7 +61,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     })}
                   </tbody>
                 </table>
-                {r.status === "ISSUED" && r.order.status === "DRAFT" && r.lines.some(l => l.issuedItemId && l.qty.gt(l.returnedQty)) && (
+                {canIssue && r.status === "ISSUED" && r.order.status === "DRAFT" && r.lines.some(l => l.issuedItemId && l.qty.gt(l.returnedQty)) && (
                   <div className="mt-4 space-y-3">
                     <p className="font-medium">Возврат неиспользованных запчастей</p>
                     {r.lines.filter(l => l.issuedItemId && l.qty.gt(l.returnedQty)).map(l => (
@@ -72,14 +75,14 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     ))}
                   </div>
                 )}
-                {r.status === "NEW" && (
+                {r.status === "NEW" && (canIssue || canCancel) && (
                   <div className="mt-3 flex gap-2">
-                    <ActionForm action={issueRequestAction.bind(null, r.id)}>
+                    {canIssue && <ActionForm action={issueRequestAction.bind(null, r.id)}>
                       <Submit>Выдать</Submit>
-                    </ActionForm>
-                    <ActionForm action={cancelRequestAction.bind(null, r.id)}>
+                    </ActionForm>}
+                    {canCancel && <ActionForm action={cancelRequestAction.bind(null, r.id)}>
                       <Submit variant="danger">Отклонить</Submit>
-                    </ActionForm>
+                    </ActionForm>}
                   </div>
                 )}
               </>
