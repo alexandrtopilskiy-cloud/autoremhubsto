@@ -11,7 +11,7 @@ import { formatQty } from "@/lib/format";
 import { discountLabel, formatRub, lineTotal } from "@/lib/money";
 import {
   assignOrderLineEmployeeAction, attachCatalogLineAction, changeOrderLinesAction, createCatalogLineAction, lineToRecommendationAction,
-  removeItemAction, removeWorkAction, saveOrderLineAction,
+  removeItemAction, removeWorkAction, saveOrderLineAction, requestOrderPartAction,
 } from "../actions";
 import { AddFromReceiptModal } from "../add-from-receipt-modal";
 
@@ -48,7 +48,7 @@ const dash = <span className="text-slate-400">—</span>;
 
 function CatalogSearch({ orderId, kind, allowCreate, disabled, onPick, onCreate }: {
   orderId: string; kind: LineKind; allowCreate: boolean; disabled: boolean;
-  onPick: (id: string) => void; onCreate: (query: string) => void;
+  onPick: (id: string, choice: Choice) => void; onCreate: (query: string) => void;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -97,7 +97,7 @@ function CatalogSearch({ orderId, kind, allowCreate, disabled, onPick, onCreate 
     const choice = choices[index];
     if (!choice && !canAdd) return;
     setFocused(false);
-    if (choice) onPick(choice.id);
+    if (choice) onPick(choice.id, choice);
     else onCreate(value);
   }
 
@@ -145,6 +145,57 @@ function CatalogSearch({ orderId, kind, allowCreate, disabled, onPick, onCreate 
           </button>}
         </div>, document.body)}
     </>
+  );
+}
+
+/** Создаёт требование, но не строку продажи: строка попадёт в ЗН только после выдачи со склада. */
+export function OrderPartsRequestForm({ orderId }: { orderId: string }) {
+  const [selected, setSelected] = useState<Choice | null>(null);
+  const [qty, setQty] = useState("1");
+  const [pending, start] = useTransition();
+  const busy = useRef(false);
+  const messages = useDocumentMessages();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy.current) return;
+    const fd = new FormData();
+    fd.set("productId", selected.id);
+    fd.set("qty", qty);
+    busy.current = true;
+    messages?.setMessage(undefined);
+    start(async () => {
+      try {
+        const result = await requestOrderPartAction(orderId, undefined, fd);
+        if (!result?.ok) {
+          messages?.setMessage({ text: result?.error ?? "Не удалось создать требование", error: true });
+          return;
+        }
+        setSelected(null);
+        setQty("1");
+        messages?.setMessage({ text: "Товар зарезервирован, требование отправлено на склад", error: false });
+      } catch {
+        messages?.setMessage({ text: "Не удалось подтвердить создание требования. Обновите заказ-наряд перед повторной отправкой.", error: true });
+      } finally {
+        busy.current = false;
+      }
+    });
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+      <Field label="Запчасть" className="min-w-64 flex-1">
+        {selected ? <div className="flex items-center gap-2">
+          <span className="flex-1 text-sm">{selected.name}{selected.detail && ` · ${selected.detail}`}</span>
+          <button type="button" className={secondary} disabled={pending} onClick={() => setSelected(null)}>Изменить</button>
+        </div> : <CatalogSearch orderId={orderId} kind="ITEM" allowCreate={false} disabled={pending}
+          onPick={(_, choice) => setSelected(choice)} onCreate={() => {}} />}
+      </Field>
+      <Field label="Количество">
+        <Input type="number" step="0.001" min="0.001" required value={qty} onChange={(e) => setQty(e.target.value)} disabled={pending} className="w-24" />
+      </Field>
+      <button type="submit" className={primary} disabled={!selected || pending}>{pending ? "Резервирование…" : "Запросить со склада"}</button>
+    </form>
   );
 }
 

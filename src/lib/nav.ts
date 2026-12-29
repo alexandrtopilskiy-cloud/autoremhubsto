@@ -23,6 +23,7 @@ export const MENU: MenuItem[] = [
     icon: "stock",
     children: [
       { href: "/app/stock/receipts", section: "stock", label: "Приход товара" },
+      { href: "/app/stock/requests", section: "stock", label: "Требования на запчасти" },
     ],
   },
   {
