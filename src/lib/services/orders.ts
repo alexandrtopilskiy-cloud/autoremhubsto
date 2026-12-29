@@ -340,7 +340,7 @@ export async function postOrderInTransaction(tx: Tx, companyId: string, orderId:
     for (const item of items) {
       if (kind.get(item.managerId ?? "") !== "MANAGER") throw new UserError(`Укажите действующего менеджера для запчасти «${item.name}»`);
     }
-    await writeOffOrder(tx, companyId, orderId, closedAt);
+    await writeOffOrder(tx, companyId, orderId);
     return tx.workOrder.update({
       where: { id: orderId },
       data: { status: "POSTED", stage: "CLOSED", closedAt },

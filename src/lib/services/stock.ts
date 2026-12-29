@@ -328,7 +328,7 @@ export async function orderStockCosts(companyId: string, orderIds: string[]) {
 }
 
 /** Списание товаров заказ-наряда со склада. Вызывается при проведении. */
-export async function writeOffOrder(tx: Tx, companyId: string, orderId: string, _date: Date) {
+export async function writeOffOrder(tx: Tx, companyId: string, orderId: string) {
   await lockMaterial(tx, companyId);
   if (await tx.partsRequest.count({ where: { companyId, orderId, status: "NEW" } }))
     throw new UserError("Сначала выдайте или отклоните открытые требования на запчасти");
