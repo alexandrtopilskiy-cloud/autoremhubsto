@@ -3,13 +3,13 @@ import { ActionForm, Submit } from "@/components/form";
 import { Allowed } from "@/components/manager-only";
 import { PreviewHint, PreviewRow, PreviewTitle } from "@/components/list-view";
 import { ListRow, PreviewPane } from "@/components/preview-pane";
-import { Badge, Card, PageTitle, Select, td, th } from "@/components/ui";
+import { Badge, Card, Input, PageTitle, Select, td, th } from "@/components/ui";
 import { requireSession } from "@/lib/auth";
 import { docNo, formatDate, formatQty, orderNo, vehicleTitle } from "@/lib/format";
 import { previewHref, previewId } from "@/lib/list-query";
 import { listPartsRequests, REQUEST_STATUSES, requestStatusLabel } from "@/lib/services/parts-requests";
 import { stockBalances } from "@/lib/services/stock";
-import { cancelRequestAction, issueRequestAction } from "../actions";
+import { cancelRequestAction, issueRequestAction, returnIssuedPartAction } from "../actions";
 import { LiveForm } from "@/components/busy";
 
 const PATH = "/app/stock/requests";
@@ -20,7 +20,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const preview = previewId(sp);
   const status = sp.status === "ALL" ? undefined : REQUEST_STATUSES.some((x) => x.value === sp.status) ? (sp.status as PartsRequestStatus) : "NEW";
-  const [list, balances] = await Promise.all([listPartsRequests(s.companyId, status), stockBalances(s.companyId)]);
+  const [list, balances] = await Promise.all([listPartsRequests(s.companyId, status), stockBalances(s.companyId, undefined, { all: true })]);
   const stock = new Map(balances.map((b) => [b.id, b.qty]));
   const r = list.find((x) => x.id === preview);
   return (
@@ -58,6 +58,20 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     })}
                   </tbody>
                 </table>
+                {r.status === "ISSUED" && r.order.status === "DRAFT" && r.lines.some(l => l.issuedItemId && l.qty.gt(l.returnedQty)) && (
+                  <div className="mt-4 space-y-3">
+                    <p className="font-medium">Возврат неиспользованных запчастей</p>
+                    {r.lines.filter(l => l.issuedItemId && l.qty.gt(l.returnedQty)).map(l => (
+                      <ActionForm key={l.id} action={returnIssuedPartAction.bind(null, r.id, l.id)}>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <span className="flex-1 text-sm">{l.product.name} (выдано {formatQty(Number(l.qty.minus(l.returnedQty)))})</span>
+                          <Input aria-label="Количество к возврату" name="qty" type="number" step="0.001" min="0.001" max={Number(l.qty.minus(l.returnedQty))} defaultValue={Number(l.qty.minus(l.returnedQty))} required className="w-24" />
+                          <Submit>Вернуть</Submit>
+                        </div>
+                      </ActionForm>
+                    ))}
+                  </div>
+                )}
                 {r.status === "NEW" && (
                   <div className="mt-3 flex gap-2">
                     <ActionForm action={issueRequestAction.bind(null, r.id)}>
@@ -86,8 +100,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                 </Select>
                 <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Показать</button>
                 <span className="text-sm text-slate-600">
-                  Мастер запрашивает товар в заказ-наряде. Выдать или отклонить требование можно в просмотре справа; при выдаче товары добавляются в наряд,
-                  списание со склада — при проведении наряда.
+                  Требование резервирует товар. При выдаче он переходит со склада в производство; окончательное списание — при проведении заказ-наряда.
                 </span>
               </LiveForm>
               <div className="overflow-x-auto">

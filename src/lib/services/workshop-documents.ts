@@ -158,7 +158,7 @@ export async function deleteWorkshopDocuments(filter: Filter, digest: string) {
         if (spec.stock || spec.attachment || isOrder) {
           for (let start = 0; start < ids.length; start += 1000) {
             const docId = { in: ids.slice(start, start + 1000) };
-            if (spec.stock) await tx.stockMove.deleteMany({ where: { companyId, kind: spec.stock, docId } });
+            if (spec.stock) await tx.stockMove.deleteMany({ where: { companyId, kind: isOrder ? { in: ["ORDER", "ISSUE", "RETURN", "PRODUCTION_CLOSE"] } : spec.stock, docId } });
             if (spec.attachment) await tx.attachment.deleteMany({ where: { companyId, docKind: spec.attachment, docId } });
             if (isOrder) {
               await tx.recommendation.updateMany({ where: { companyId, doneOrderId: docId }, data: { doneOrderId: null } });

@@ -9,6 +9,7 @@ import { ownClient, ownAssignedEmployee, ownOrder, ownOrganization, ownVehicle }
 import { activeEmployeeWhere } from "./employees";
 import { defaultCashbox } from "./cash";
 import { averageCosts, orderStockCosts, returnOrderToStock, writeOffOrder } from "./stock";
+import { productionState } from "./material-ledger";
 import { pricing } from "./prices";
 import { lockSchedule, saveOrderBooking, type BookingFields, type OrderBookingChange } from "./order-booking";
 
@@ -288,15 +289,17 @@ export async function addPayment(companyId: string, orderId: string, input: unkn
 
 /** Shared accounting path; callers must enforce their respective authorization and idempotency. */
 export async function addPaymentInTransaction(tx: Tx, companyId: string, orderId: string, data: z.infer<typeof paymentSchema>, paidAt?: Date) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+  await tx.$queryRaw`SELECT id FROM "WorkOrder" WHERE id = ${orderId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
   await ownOrder(tx, companyId, orderId);
   if (data.amount < 0) {
     const paid = await tx.payment.aggregate({ where: { orderId }, _sum: { amount: true } });
     if ((paid._sum.amount ?? 0) + data.amount < 0) throw new UserError("Возврат больше оплаченной суммы");
   }
   const cashboxId = data.cashboxId
-    ? (await tx.cashbox.findFirst({ where: { id: data.cashboxId, companyId } }))?.id
+    ? (await tx.cashbox.findFirst({ where: { id: data.cashboxId, companyId, hidden: false } }))?.id
     : (await defaultCashbox(tx, companyId, data.method))?.id;
-  if (data.cashboxId && !cashboxId) throw new UserError("Касса не найдена");
+  if (!cashboxId) throw new UserError("Выберите доступную кассу или расчётный счёт");
   return tx.payment.create({ data: { ...data, cashboxId: cashboxId ?? null, orderId, companyId, ...(paidAt ? { paidAt } : {}) } });
 }
 
@@ -346,6 +349,8 @@ export async function postOrderInTransaction(tx: Tx, companyId: string, orderId:
 
 export async function unpostOrder(companyId: string, orderId: string) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+    await tx.$queryRaw`SELECT id FROM "WorkOrder" WHERE id = ${orderId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
     const o = await ownOrder(tx, companyId, orderId);
     if (await tx.arhProduction.findFirst({ where: { companyId, orderId } })) throw new UserError("Заказ-наряд управляется АвтоРемХаб");
     if (o.status !== "POSTED") return o;
@@ -498,8 +503,21 @@ export async function orderSummary(companyId: string, orderId: string) {
   const postedStock = o.status === "POSTED" ? (await orderStockCosts(companyId, [orderId])).get(orderId) : undefined;
   const unitCosts = o.status === "POSTED" ? postedStock?.unitCosts
     : ids.length ? await averageCosts(prisma, companyId, ids) : undefined;
-  const cost = o.status === "POSTED" ? postedStock?.total ?? 0
-    : o.items.reduce((sum, item) => sum + Math.round(Number(item.qty) * (unitCosts?.get(item.productId ?? "") ?? 0)), 0);
+  let cost = o.status === "POSTED" ? postedStock?.total ?? 0 : 0;
+  if (o.status !== "POSTED") {
+    const held = await productionState(prisma, companyId, orderId);
+    const quantities = new Map<string, number>();
+    for (const item of o.items) if (item.productId) quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + Number(item.qty));
+    for (const [id, qty] of quantities) {
+      const h = held.find(x => x.productId === id);
+      const heldQty = Number(h?.qty ?? 0);
+      const heldValue = Number(h?.value ?? 0);
+      const value = (heldQty > 0 ? Math.round(heldValue * Math.min(qty, heldQty) / heldQty) : 0)
+        + Math.round(Math.max(0, qty - heldQty) * (unitCosts?.get(id) ?? 0));
+      cost += value;
+      if (qty > 0) unitCosts?.set(id, value / qty);
+    }
+  }
   const executors = o.works.reduce((sum, work) => sum + (work.executor ? executorReward(work, work.executor).reward : 0), 0);
   const manager = managerAllocations(o, unitCosts).reduce((sum, allocation) => sum + allocation.reward, 0);
   const t = o.totals;

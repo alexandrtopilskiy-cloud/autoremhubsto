@@ -23,6 +23,7 @@ export default async function ReportPage({
   if (!can(s.perms, "reports")) notFound();
   const def = REPORTS[kind];
   if (def.costs && !s.perms.flags.costs) notFound();
+  if (def.management && (!can(s.perms, "cash") || !can(s.perms, "staff") || !can(s.perms, "stock"))) notFound();
   const company = await getCompany(s.companyId);
   const sp = await searchParams;
   const { from, to, period } = reportPeriod(sp, company.utcOffset);
@@ -50,6 +51,7 @@ export default async function ReportPage({
         </a>
       </LiveForm>
 
+      {def.management && <p className="text-sm text-slate-600">Управленческий срез по текущим документам и действующим схемам начисления. Не включает основные средства, налоги и иные обязательства вне STO.ARH.</p>}
       {tables.map((t) => (
         <Card key={t.title} title={t.title}>
           <div className="overflow-x-auto">

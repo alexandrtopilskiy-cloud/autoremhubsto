@@ -681,6 +681,11 @@ describe("ARH production lifecycle", () => {
       await saveArhProductionLocal(a.companyId,segment.appointmentId,5,2,{managerId:manager.id,
         works:ids.map(operationId=>({operationId,executorId:executor.id,actualMinutes:30})),
         parts:[{lineId:parts[0].lineId,productId:product.id}]});
+      await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).rejects.toMatchObject({code:"insufficient_stock"});
+      const { createReceipt, addReceiptLine, postReceipt } = await import("@/lib/services/stock");
+      const received = await createReceipt(a.companyId, {});
+      await addReceiptLine(a.companyId, received.id, { productId: product.id, qty: 1, cost: 3000 });
+      await postReceipt(a.companyId, received.id);
       await expect(checkArhProductionReadiness(a.token,reservationId,stage5)).resolves.toMatchObject({ready:true,stage:5,revision:5});
       await expect(checkArhProductionReadiness(a.token,reservationId,{...stage5,snapshot:{...snapshot,mileage:1}})).rejects.toMatchObject({code:"production_snapshot_stale"});
       await applyArhProduction(a.token,reservationId,stage6);

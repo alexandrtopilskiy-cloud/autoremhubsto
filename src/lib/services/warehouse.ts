@@ -7,9 +7,10 @@ import { Prisma, type StockMoveKind } from "@prisma/client";
 import { prisma } from "../db";
 import { nextNumber } from "../counters";
 import { NotFoundError, UserError } from "../errors";
-import { formatQty, saleNo } from "../format";
+import { saleNo } from "../format";
 import { lineTotal } from "../money";
 import { averageCosts } from "./stock";
+import { allocateValue, consumeMaterial, lockMaterial, materialState, movementValue, removeMaterialMoves, reservedQuantities, unitCost } from "./material-ledger";
 import { pricing } from "./prices";
 
 type Tx = Prisma.TransactionClient;
@@ -23,7 +24,7 @@ const optId = z
   .string()
   .optional()
   .transform((v) => (v ? v : null));
-const qty = z.coerce.number().positive("Количество больше нуля");
+const qty = z.coerce.number().positive("Количество больше нуля").max(999999999.999).refine(v => v === Math.round(v * 1000) / 1000, "Количество до трёх знаков после запятой");
 
 async function ownProduct(tx: Tx, companyId: string, id: string) {
   const p = await tx.product.findFirst({ where: { id, companyId } });
@@ -54,22 +55,7 @@ async function moveOut(
   date: Date,
   lines: { productId: string; qty: Prisma.Decimal }[],
 ) {
-  const costs = await averageCosts(
-    tx,
-    companyId,
-    lines.map((l) => l.productId),
-  );
-  await tx.stockMove.createMany({
-    data: lines.map((l) => ({
-      companyId,
-      productId: l.productId,
-      qty: new Prisma.Decimal(l.qty).negated(),
-      cost: costs.get(l.productId) ?? 0,
-      kind,
-      docId,
-      date,
-    })),
-  });
+  await consumeMaterial(tx, companyId, kind, docId, date, lines);
 }
 
 const POSTED_MSG = "Документ проведён. Сначала отмените проведение.";
@@ -107,8 +93,14 @@ async function ownSale(tx: Tx | typeof prisma, companyId: string, id: string) {
   return s;
 }
 
+async function lockSale(tx: Tx, companyId: string, id: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+  await tx.$queryRaw`SELECT id FROM "Sale" WHERE id = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+  return ownSale(tx, companyId, id);
+}
+
 async function draftSale(tx: Tx, companyId: string, id: string) {
-  const s = await ownSale(tx, companyId, id);
+  const s = await lockSale(tx, companyId, id);
   if (s.status === "POSTED") throw new UserError(POSTED_MSG);
   return s;
 }
@@ -202,6 +194,7 @@ export async function postSale(companyId: string, id: string) {
     await draftSale(tx, companyId, id);
     const lines = await tx.saleLine.findMany({ where: { saleId: id } });
     if (lines.length === 0) throw new UserError("Добавьте хотя бы один товар");
+    await lockMaterial(tx, companyId);
     const date = new Date();
     await moveOut(tx, companyId, "SALE", id, date, lines);
     return tx.sale.update({ where: { id }, data: { status: "POSTED", date } });
@@ -210,11 +203,9 @@ export async function postSale(companyId: string, id: string) {
 
 export async function unpostSale(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const s = await ownSale(tx, companyId, id);
+    const s = await lockSale(tx, companyId, id);
     if (s.status !== "POSTED") return s;
-    await tx.stockMove.deleteMany({
-      where: { docId: id, kind: "SALE", companyId },
-    });
+    await removeMaterialMoves(tx, companyId, id, ["SALE"]);
     return tx.sale.update({ where: { id }, data: { status: "DRAFT" } });
   });
 }
@@ -223,7 +214,7 @@ export async function unpostSale(companyId: string, id: string) {
 export async function addSalePayment(companyId: string, saleId: string, input: unknown) {
   const d = salePaymentSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    const sale = await ownSale(tx, companyId, saleId);
+    const sale = await lockSale(tx, companyId, saleId);
     if (!(await tx.cashbox.findFirst({ where: { id: d.cashboxId, companyId } }))) throw new NotFoundError("Касса");
     if (d.amount < 0) {
       const paid = await tx.cashOperation.aggregate({
@@ -260,8 +251,14 @@ async function ownWriteOff(tx: Tx | typeof prisma, companyId: string, id: string
   return w;
 }
 
+async function lockWriteOff(tx: Tx, companyId: string, id: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+  await tx.$queryRaw`SELECT id FROM "WriteOff" WHERE id = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+  return ownWriteOff(tx, companyId, id);
+}
+
 async function draftWriteOff(tx: Tx, companyId: string, id: string) {
-  const w = await ownWriteOff(tx, companyId, id);
+  const w = await lockWriteOff(tx, companyId, id);
   if (w.status === "POSTED") throw new UserError(POSTED_MSG);
   return w;
 }
@@ -283,11 +280,16 @@ export async function updateWriteOff(companyId: string, id: string, input: unkno
 }
 
 /** Сумма списания по средней закупочной цене. */
-async function withCost<T extends { lines: { productId: string; qty: Prisma.Decimal }[] }>(companyId: string, docs: T[]) {
-  const costs = await averageCosts(prisma, companyId, [...new Set(docs.flatMap((d) => d.lines.map((l) => l.productId)))]);
+async function withCost<T extends { id: string; status: string; lines: { productId: string; qty: Prisma.Decimal }[] }>(companyId: string, docs: T[]) {
+  const [costs, moves] = await Promise.all([
+    averageCosts(prisma, companyId, [...new Set(docs.flatMap((d) => d.lines.map((l) => l.productId)))]),
+    prisma.stockMove.findMany({ where: { companyId, kind: "WRITE_OFF", docId: { in: docs.map(d => d.id) } } }),
+  ]);
+  const values = new Map<string, number>();
+  for (const m of moves) values.set(m.docId, (values.get(m.docId) ?? 0) - Number(movementValue(m)));
   return docs.map((d) => ({
     ...d,
-    cost: d.lines.reduce((s, l) => s + Math.round(Number(l.qty) * (costs.get(l.productId) ?? 0)), 0),
+    cost: d.status === "POSTED" ? values.get(d.id) ?? 0 : d.lines.reduce((s, l) => s + Math.round(Number(l.qty) * (costs.get(l.productId) ?? 0)), 0),
   }));
 }
 
@@ -355,16 +357,7 @@ export async function postWriteOff(companyId: string, id: string) {
       include: { product: true },
     });
     if (lines.length === 0) throw new UserError("Добавьте хотя бы один товар");
-    const stock = await balances(
-      tx,
-      companyId,
-      lines.map((l) => l.productId),
-    );
-    const short = lines.find((l) => Number(l.qty) > (stock.get(l.productId) ?? 0) + 1e-9);
-    if (short)
-      throw new UserError(
-        `«${short.product.name}»: на складе ${formatQty(stock.get(short.productId) ?? 0)}, списать ${formatQty(Number(short.qty))} нельзя`,
-      );
+    await lockMaterial(tx, companyId);
     const date = new Date();
     await moveOut(tx, companyId, "WRITE_OFF", id, date, lines);
     return tx.writeOff.update({
@@ -376,11 +369,9 @@ export async function postWriteOff(companyId: string, id: string) {
 
 export async function unpostWriteOff(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const w = await ownWriteOff(tx, companyId, id);
+    const w = await lockWriteOff(tx, companyId, id);
     if (w.status !== "POSTED") return w;
-    await tx.stockMove.deleteMany({
-      where: { docId: id, kind: "WRITE_OFF", companyId },
-    });
+    await removeMaterialMoves(tx, companyId, id, ["WRITE_OFF"]);
     return tx.writeOff.update({ where: { id }, data: { status: "DRAFT" } });
   });
 }
@@ -393,8 +384,14 @@ async function ownInventory(tx: Tx | typeof prisma, companyId: string, id: strin
   return i;
 }
 
+async function lockInventory(tx: Tx, companyId: string, id: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${companyId}, 61123))`;
+  await tx.$queryRaw`SELECT id FROM "Inventory" WHERE id = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+  return ownInventory(tx, companyId, id);
+}
+
 async function draftInventory(tx: Tx, companyId: string, id: string) {
-  const i = await ownInventory(tx, companyId, id);
+  const i = await lockInventory(tx, companyId, id);
   if (i.status === "POSTED") throw new UserError(POSTED_MSG);
   return i;
 }
@@ -513,10 +510,13 @@ export async function getInventory(companyId: string, id: string) {
     companyId,
     inv.lines.map((l) => l.productId),
   );
+  const moves = inv.status === "POSTED" ? await prisma.stockMove.findMany({ where: { companyId, docId: id, kind: "INVENTORY" } }) : [];
+  const posted = new Map(moves.map(m => [m.productId, m]));
   const lines = inv.lines.map((l) => {
     const diff = Number(l.actualQty) - Number(l.bookQty);
-    const cost = costs.get(l.productId) ?? 0;
-    return { ...l, diff, cost, diffSum: Math.round(diff * cost) };
+    const move = posted.get(l.productId);
+    const cost = inv.status === "POSTED" ? move?.cost ?? 0 : costs.get(l.productId) ?? 0;
+    return { ...l, diff, cost, diffSum: inv.status === "POSTED" ? (move ? Number(movementValue(move)) : 0) : Math.round(diff * cost) };
   });
   return {
     ...inv,
@@ -538,26 +538,33 @@ export async function postInventory(companyId: string, id: string) {
     });
     if (lines.length === 0) throw new UserError("В инвентаризации нет товаров");
     const ids = lines.map((l) => l.productId);
-    const [book, costs] = await Promise.all([balances(tx, companyId, ids), averageCosts(tx, companyId, ids)]);
+    await lockMaterial(tx, companyId);
+    const [state, reserves] = await Promise.all([materialState(tx, companyId, ids), reservedQuantities(tx, companyId, ids)]);
     const date = new Date();
     const moves = [];
     for (const l of lines) {
-      const b = new Prisma.Decimal(book.get(l.productId) ?? 0);
+      const balance = state.get(l.productId) ?? { qty: new Prisma.Decimal(0), value: new Prisma.Decimal(0) };
+      const b = balance.qty;
+      if (l.actualQty.lt(reserves.get(l.productId) ?? 0)) throw new UserError("Фактический остаток меньше действующего резерва. Сначала разрешите требования на запчасти.");
       await tx.inventoryLine.update({
         where: { id: l.id },
         data: { bookQty: b },
       });
       const diff = l.actualQty.minus(b);
-      if (!diff.isZero())
+      if (!diff.isZero()) {
+        const value = diff.lt(0) ? allocateValue(balance, diff.negated()).negated()
+          : b.gt(0) ? balance.value.mul(diff).div(b).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP) : new Prisma.Decimal(0);
         moves.push({
           companyId,
           productId: l.productId,
           qty: diff,
-          cost: costs.get(l.productId) ?? 0,
+          cost: unitCost(diff, value),
+          value,
           kind: "INVENTORY" as const,
           docId: id,
           date,
         });
+      }
     }
     await tx.stockMove.createMany({ data: moves });
     return tx.inventory.update({
@@ -569,11 +576,9 @@ export async function postInventory(companyId: string, id: string) {
 
 export async function unpostInventory(companyId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const i = await ownInventory(tx, companyId, id);
+    const i = await lockInventory(tx, companyId, id);
     if (i.status !== "POSTED") return i;
-    await tx.stockMove.deleteMany({
-      where: { docId: id, kind: "INVENTORY", companyId },
-    });
+    await removeMaterialMoves(tx, companyId, id, ["INVENTORY"]);
     return tx.inventory.update({ where: { id }, data: { status: "DRAFT" } });
   });
 }
