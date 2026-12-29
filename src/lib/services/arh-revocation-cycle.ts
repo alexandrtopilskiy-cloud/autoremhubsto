@@ -2,9 +2,9 @@ import { prisma } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { arhBaseUrl } from "./arh-endpoint";
 
-export async function runArhRevocationCycle() {
+export async function runArhRevocationCycle(connectionId?: string) {
   const rows = await prisma.arhRevocationOutbox.findMany({
-    where: { deliveredAt: null, failedAt: null, nextAttemptAt: { lte: new Date() } },
+    where: { connectionId, deliveredAt: null, failedAt: null, nextAttemptAt: { lte: new Date() } },
     orderBy: { nextAttemptAt: "asc" }, take: 20,
   });
   for (const row of rows) {

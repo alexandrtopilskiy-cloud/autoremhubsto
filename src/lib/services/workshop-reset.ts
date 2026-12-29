@@ -3,6 +3,18 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { OFFLINE_READ_ONLY_MESSAGE, UserError } from "../errors";
 import { lockReserve } from "./offline-reserve";
+import { queueArhRevocation } from "./arh-connection";
+import { runArhRevocationCycle } from "./arh-revocation-cycle";
+
+export const FULL_RESET_DISABLED_MESSAGE = "Полная очистка отключена. Для разрешения задайте STO_DEVELOPER_FULL_RESET=1 на сервере.";
+
+export function workshopResetEnabled() {
+  return process.env.STO_DEVELOPER_FULL_RESET === "1";
+}
+
+function assertWorkshopResetEnabled() {
+  if (!workshopResetEnabled()) throw new UserError(FULL_RESET_DISABLED_MESSAGE);
+}
 
 type Tx = Prisma.TransactionClient;
 type Scope = Record<string, unknown>;
@@ -111,25 +123,35 @@ async function makePlan(tx: Tx, companyId: string) {
     documentNumberWidth: true, customDicts: true, alignmentReminderWorkId: true,
   } });
   if (!workshop) throw new UserError("СТО не найдена");
-  const [connection, reserve, sync, workstation, mailboxCount] = await Promise.all([
+  const [connection, reserve, sync, workstation, mailboxCount, supplierCount, equipmentCount, pairingCount] = await Promise.all([
     tx.arhConnection.findUnique({ where: { companyId }, select: { connectionId: true, remoteOrganizationId: true, active: true, revokedAt: true } }),
     tx.offlineReserve.findUnique({ where: { companyId }, select: { phase: true } }),
     tx.offlineDesktopSync.findUnique({ where: { companyId }, select: { companyId: true } }),
     tx.offlineWorkstation.findUnique({ where: { companyId }, select: { pairedAt: true } }),
     tx.diagnosticMailbox.count({ where: { companyId, enabled: true } }),
+    tx.integration.count({ where: { companyId, isActive: true } }),
+    tx.equipmentDevice.count({ where: { companyId, enabled: true } }),
+    tx.arhPairingCode.count({ where: { companyId, consumedAt: null } }),
   ]);
   const revocation = connection && await tx.arhRevocationOutbox.findUnique({
-    where: { connectionId: connection.connectionId }, select: { deliveredAt: true },
+    where: { connectionId: connection.connectionId }, select: { deliveredAt: true, failedAt: true },
   });
   const blockers: string[] = [];
   if (workshop.platformBlockedAt) blockers.push("СТО заблокирована. Разблокируйте её перед очисткой.");
-  if (connection && (connection.active || !connection.revokedAt || (revocation && !revocation.deliveredAt))) {
-    blockers.push("Штатно отключите интеграцию АвтоРемХаб и дождитесь подтверждения отключения.");
+  const arhPending = !!connection && (connection.active || !connection.revokedAt || (!!revocation && !revocation.deliveredAt));
+  if (connection && arhPending) {
+    blockers.push(revocation?.failedAt ? "АвтоРемХаб не подтвердил отключение. Повторите попытку." : connection.revokedAt
+      ? "Ожидается подтверждение отключения от АвтоРемХаб. Обновите предпросмотр." : "Отключите интеграцию АвтоРемХаб.");
   }
-  if ((reserve && reserve.phase !== "ONLINE") || sync || workstation?.pairedAt) {
+  if (pairingCount) blockers.push("Аннулируйте коды подключения АвтоРемХаб.");
+  const offlineBlocked = !!((reserve && reserve.phase !== "ONLINE") || sync || workstation?.pairedAt);
+  if (offlineBlocked) {
     blockers.push("Штатно отключите автоматический резерв и отвяжите ПК. Иначе данные могут восстановиться из локальной базы.");
   }
   if (mailboxCount) blockers.push("Отключите получение диагностических отчётов из почты перед очисткой.");
+  if (supplierCount) blockers.push("Отключите интеграции с поставщиками.");
+  if (equipmentCount) blockers.push("Отключите интеграции с оборудованием.");
+  const needsPreparation = !!(arhPending || mailboxCount || supplierCount || equipmentCount || pairingCount);
 
   const specs = resetSpecs(companyId, connection?.connectionId);
   const hash = createHash("sha256").update(JSON.stringify([companyId, workshop, connection, blockers]));
@@ -148,6 +170,7 @@ async function makePlan(tx: Tx, companyId: string) {
   }
   const summary = {
     workshopName: workshop.name, digest: hash.digest("hex"), blockers,
+    needsPreparation, canPrepare: needsPreparation && !offlineBlocked && !workshop.platformBlockedAt,
     rows: Array.from(rows, ([label, count]) => ({ label, count })),
     total: entries.reduce((sum, e) => sum + e.count, 0),
   };
@@ -160,7 +183,28 @@ export function previewWorkshopReset(companyId: string) {
   });
 }
 
+// Disable all external inputs for the selected workshop; no records are erased here.
+export async function prepareWorkshopReset(companyId: string, digest: string) {
+  assertWorkshopResetEnabled();
+  const connectionId = await prisma.$transaction(async tx => {
+    await lockReserve(tx, companyId);
+    await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    const { summary } = await makePlan(tx, companyId);
+    if (summary.digest !== digest) throw new UserError("Состав данных изменился. Повторите предварительный просмотр.");
+    if (!summary.canPrepare) throw new UserError(summary.blockers[0] ?? "Интеграции уже отключены.");
+    await tx.$queryRaw`SELECT offline_assert_cloud_writable(${companyId})::text`;
+    await tx.diagnosticMailbox.updateMany({ where: { companyId, enabled: true }, data: { enabled: false } });
+    await tx.integration.updateMany({ where: { companyId, isActive: true }, data: { isActive: false } });
+    await tx.equipmentDevice.updateMany({ where: { companyId, enabled: true }, data: { enabled: false } });
+    return queueArhRevocation(tx, companyId, true);
+  }, { timeout: 60_000 });
+  // Try the selected connection immediately, independently of the background worker flag.
+  // The existing durable outbox retains failures and scheduled retries.
+  if (connectionId) await runArhRevocationCycle(connectionId);
+}
+
 export async function resetWorkshopData(companyId: string, digest: string) {
+  assertWorkshopResetEnabled();
   try {
     return await prisma.$transaction(async tx => {
       await lockReserve(tx, companyId);
