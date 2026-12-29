@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { assertCan } from "@/lib/permissions";
@@ -151,33 +152,43 @@ export async function getArhConnectionStatus() {
     : { active: false, state: "unconnected", revocationSync };
 }
 
+// Internal: caller holds the transaction lock on Company and has authorized the operation.
+export async function queueArhRevocation(tx: Prisma.TransactionClient, companyId: string, retryFailed = false) {
+  const now = new Date();
+  const connection = await tx.arhConnection.findUnique({
+    where: { companyId }, select: { connectionId: true },
+  });
+  if (connection) {
+    const changed = await tx.arhConnection.updateMany({
+      where: { companyId, connectionId: connection.connectionId, revokedAt: null },
+      data: { active: false, revokedAt: now },
+    });
+    if (changed.count === 1) {
+      await tx.arhRevocationOutbox.upsert({
+        where: { connectionId: connection.connectionId },
+        create: { connectionId: connection.connectionId, nextAttemptAt: now },
+        update: {},
+      });
+    }
+    if (retryFailed) {
+      await tx.arhRevocationOutbox.updateMany({
+        where: { connectionId: connection.connectionId, failedAt: { not: null }, deliveredAt: null },
+        data: { failedAt: null, attempts: 0, nextAttemptAt: now, lastErrorCode: null },
+      });
+    }
+  }
+  await tx.arhPairingCode.updateMany({
+    where: { companyId, consumedAt: null }, data: { consumedAt: now },
+  });
+  return connection?.connectionId;
+}
+
 export async function revokeArhConnectionLocally() {
   const session = await requireSession();
   assertCan(session.perms, "settings", "FULL");
   await prisma.$transaction(async tx => {
-    const now = new Date();
     await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${session.companyId} FOR UPDATE`;
-    const connection = await tx.arhConnection.findUnique({
-      where: { companyId: session.companyId },
-      select: { connectionId: true },
-    });
-    if (connection) {
-      const changed = await tx.arhConnection.updateMany({
-        where: { companyId: session.companyId, connectionId: connection.connectionId, revokedAt: null },
-        data: { active: false, revokedAt: now },
-      });
-      if (changed.count === 1) {
-        await tx.arhRevocationOutbox.upsert({
-          where: { connectionId: connection.connectionId },
-          create: { connectionId: connection.connectionId, nextAttemptAt: now },
-          update: {},
-        });
-      }
-    }
-    await tx.arhPairingCode.updateMany({
-      where: { companyId: session.companyId, consumedAt: null },
-      data: { consumedAt: now },
-    });
+    await queueArhRevocation(tx, session.companyId);
   });
 }
 

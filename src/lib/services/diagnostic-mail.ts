@@ -4,6 +4,7 @@ import {z} from "zod";
 import {prisma} from "@/lib/db";
 import {decrypt} from "@/lib/crypto";
 import {enqueueDiagnosticPdf} from "./diagnostic-inbox";
+import {lockReserve} from "./offline-reserve";
 
 const messageSchema=z.object({uid:z.number().int().positive(),uidValidity:z.string().regex(/^\d+$/),source:z.string().nullable().optional(),pdfs:z.array(z.string()).optional(),error:z.string().optional()});
 async function readMail(config:object):Promise<string>{
@@ -27,16 +28,21 @@ export async function pollDiagnosticMailbox(companyId:string,id:string){
   const allowed=(process.env.STO_DIAGNOSTIC_IMAP_HOSTS??"").split(",").map(x=>x.trim().toLowerCase());
   if(mailbox.port!==993||(allowed.some(Boolean)&&!allowed.includes(mailbox.host)))throw new Error("IMAP_HOST_DENIED");
   const output=await readMail({host:mailbox.host,port:mailbox.port,login:mailbox.login,password:decrypt(mailbox.encryptedPassword),afterUid:mailbox.afterUid.toString(),uidValidity:mailbox.uidValidity,sources:mailbox.sources.map(s=>({parser:s.parser,subjects:s.subjects,senders:s.senders}))});
+  let afterUid=mailbox.afterUid;
+  let uidValidity=mailbox.uidValidity;
   for(const line of output.split("\n").filter(Boolean)){
    const message=messageSchema.parse(JSON.parse(line));
-   if(mailbox.uidValidity&&mailbox.uidValidity!==message.uidValidity)throw new Error("IMAP_UID_CHANGED");
+   if(uidValidity&&uidValidity!==message.uidValidity)throw new Error("IMAP_UID_CHANGED");
    const errorCode=message.error?"IMAP_MESSAGE_REVIEW":message.source&&!message.pdfs?.length?"IMAP_ATTACHMENT_MISSING":null;
-   if(!errorCode&&message.source)for(const encoded of message.pdfs??[])await enqueueDiagnosticPdf(companyId,message.source,Buffer.from(encoded,"base64"));
    await prisma.$transaction(async tx=>{
-    const advanced=await tx.diagnosticMailbox.updateMany({where:{id,companyId,enabled:true,afterUid:mailbox.afterUid,uidValidity:mailbox.uidValidity},data:{afterUid:BigInt(message.uid),uidValidity:message.uidValidity,lastCheckedAt:new Date(),lastError:null}});
+    await lockReserve(tx,companyId);
+    const advanced=await tx.diagnosticMailbox.updateMany({where:{id,companyId,enabled:true,afterUid,uidValidity},data:{afterUid:BigInt(message.uid),uidValidity:message.uidValidity,lastCheckedAt:new Date(),lastError:null}});
     if(advanced.count!==1)throw new Error("IMAP_CURSOR_CHANGED");
+    if(!errorCode&&message.source)for(const encoded of message.pdfs??[])await enqueueDiagnosticPdf(companyId,message.source,Buffer.from(encoded,"base64"),new Date(),tx);
     if(errorCode)await tx.diagnosticMailIssue.upsert({where:{mailboxId_uidValidity_uid:{mailboxId:id,uidValidity:message.uidValidity,uid:BigInt(message.uid)}},create:{mailboxId:id,uidValidity:message.uidValidity,uid:BigInt(message.uid),errorCode},update:{errorCode}});
    });
+   afterUid=BigInt(message.uid);
+   uidValidity=message.uidValidity;
   }
   await prisma.diagnosticMailbox.updateMany({where:{id,companyId},data:{lastCheckedAt:new Date(),lastError:null}});
   return {status:"OK"};
@@ -82,13 +88,23 @@ export async function retryDiagnosticMailIssue(companyId: string, issueId: strin
     if (message.uidValidity !== issue.uidValidity || BigInt(message.uid) !== issue.uid ||
         message.error || !message.source || !message.pdfs?.length) return false;
 
-    for (const encoded of message.pdfs) {
-      await enqueueDiagnosticPdf(companyId, message.source, Buffer.from(encoded, "base64"));
-    }
-    await prisma.diagnosticMailIssue.deleteMany({
-      where: { id: issue.id, mailbox: { companyId, uidValidity: issue.uidValidity } },
+    const { source, pdfs } = message;
+    return await prisma.$transaction(async tx => {
+      await lockReserve(tx, companyId);
+      const current = await tx.diagnosticMailbox.updateMany({
+        where: { id: mailbox.id, companyId, enabled: true, uidValidity: issue.uidValidity },
+        data: { enabled: true },
+      });
+      if (current.count !== 1) return false;
+      const removed = await tx.diagnosticMailIssue.deleteMany({
+        where: { id: issue.id, mailbox: { companyId, uidValidity: issue.uidValidity } },
+      });
+      if (removed.count !== 1) return false;
+      for (const encoded of pdfs) {
+        await enqueueDiagnosticPdf(companyId, source, Buffer.from(encoded, "base64"), new Date(), tx);
+      }
+      return true;
     });
-    return true;
   } catch {
     return false;
   }

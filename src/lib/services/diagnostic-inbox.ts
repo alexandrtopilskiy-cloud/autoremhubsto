@@ -1,11 +1,12 @@
 import {createHash} from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import {prisma} from "@/lib/db";
 import {ingestLaunchPdf} from "./diagnostic-ingest";
 
-export async function enqueueDiagnosticPdf(companyId:string,source:string,pdf:Uint8Array,receivedAt=new Date()){
+export async function enqueueDiagnosticPdf(companyId:string,source:string,pdf:Uint8Array,receivedAt=new Date(),db:Pick<Prisma.TransactionClient,"diagnosticInbox">=prisma){
  if(pdf.byteLength>24*1024*1024||Buffer.from(pdf.subarray(0,5)).toString()!=="%PDF-")throw new Error("INVALID_PDF");
  const sha256=createHash("sha256").update(pdf).digest("hex");
- return prisma.diagnosticInbox.upsert({where:{companyId_sha256:{companyId,sha256}},create:{companyId,source,sha256,pdf:new Uint8Array(pdf),receivedAt},update:{},select:{id:true,status:true}});
+ return db.diagnosticInbox.upsert({where:{companyId_sha256:{companyId,sha256}},create:{companyId,source,sha256,pdf:new Uint8Array(pdf),receivedAt},update:{},select:{id:true,status:true}});
 }
 
 export async function processDiagnosticInbox(companyId:string,id:string){

@@ -7,8 +7,8 @@ import { listPlatformWorkshops } from "@/lib/services/platform-admin";
 import {
   previewWorkshopDocuments, WORKSHOP_DOCUMENTS, WORKSHOP_DOCUMENT_KINDS, WORKSHOP_DOCUMENTS_PATH,
 } from "@/lib/services/workshop-documents";
-import { deleteWorkshopDocumentsAction, resetWorkshopDataAction } from "./actions";
-import { previewWorkshopReset } from "@/lib/services/workshop-reset";
+import { deleteWorkshopDocumentsAction, prepareWorkshopResetAction, resetWorkshopDataAction } from "./actions";
+import { FULL_RESET_DISABLED_MESSAGE, previewWorkshopReset, workshopResetEnabled } from "@/lib/services/workshop-reset";
 
 type Params = Record<string, string | string[] | undefined>;
 const single = (value: Params[string]) => typeof value === "string" ? value : "";
@@ -23,6 +23,7 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
     to: single(params.to),
   };
   const workshops = await listPlatformWorkshops();
+  const resetEnabled = workshopResetEnabled();
   let preview: Awaited<ReturnType<typeof previewWorkshopDocuments>> | undefined;
   let error: string | undefined;
   let resetPreview: Awaited<ReturnType<typeof previewWorkshopReset>> | undefined;
@@ -48,6 +49,7 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
     <PageTitle>Удаление документов</PageTitle>
     <Card title="Полная очистка данных СТО">
       <p className="mb-3 text-sm text-slate-600">Удаляются все данные и настройки выбранной СТО за весь период. Остаются учётные записи, доступы, идентификатор СТО и служебные записи защиты от повторной привязки.</p>
+      {!resetEnabled && <p role="status" className="mb-3 text-sm text-amber-700">{FULL_RESET_DISABLED_MESSAGE}</p>}
       <form method="get" action={WORKSHOP_DOCUMENTS_PATH} className="space-y-3">
         <input type="hidden" name="reset" value="1" />
         <Field label="СТО"><Select name="companyId" defaultValue={filter.companyId} required>
@@ -71,7 +73,18 @@ export default async function WorkshopDocumentsPage({ searchParams }: { searchPa
         {resetPreview.blockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-red-700">
           {resetPreview.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}
         </ul>}
-        {resetPreview.blockers.length === 0 && <ActionForm
+        {resetEnabled && resetPreview.canPrepare && <ActionForm
+          key={`prepare-${resetPreview.digest}`}
+          action={prepareWorkshopResetAction.bind(null, filter.companyId, resetPreview.digest)}
+          successMessage="Команда отключения отправлена. Если ожидается подтверждение от АвтоРемХаб, обновите предпросмотр."
+          className="max-w-xl space-y-3"
+          inlineMessage
+        >
+          <p className="text-sm text-slate-600">Отключаются почта, поставщики, оборудование и связь с АвтоРемХаб выбранной СТО. Документы и настройки пока не удаляются.</p>
+          <Field label="Ваш текущий пароль"><Input name="administratorPassword" type="password" autoComplete="current-password" required /></Field>
+          <Submit variant="danger">Отключить интеграции для очистки</Submit>
+        </ActionForm>}
+        {resetEnabled && resetPreview.blockers.length === 0 && <ActionForm
           key={resetPreview.digest}
           action={resetWorkshopDataAction.bind(null, filter.companyId, resetPreview.digest)}
           successMessage="Данные СТО очищены. Нумерация начнётся с 00001."

@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
-import { previewWorkshopReset, resetSpecs, resetWorkshopData } from "@/lib/services/workshop-reset";
+import { prepareWorkshopReset, previewWorkshopReset, resetSpecs, resetWorkshopData } from "@/lib/services/workshop-reset";
+import { encrypt } from "@/lib/crypto";
+
+beforeEach(() => { vi.stubEnv("STO_DEVELOPER_FULL_RESET", "1"); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("полная очистка СТО", () => {
   it("каждая модель явно удаляется или сохраняется по назначению", () => {
@@ -78,5 +82,55 @@ describe("полная очистка СТО", () => {
     await expect(resetWorkshopData(companyId, next.digest)).rejects.toThrow("Состав данных изменился");
     expect(await prisma.diagnosticMailbox.count({ where: { companyId } })).toBe(1);
     expect(await prisma.client.count({ where: { companyId } })).toBe(1);
+  });
+  it("одной командой отключает источники только выбранной СТО и ждёт подтверждения ARH", async () => {
+    const { id: companyId } = await prisma.company.create({ data: { name: "Альфа" } });
+    const other = await prisma.company.create({ data: { name: "Бета" } });
+    const mailbox = await prisma.diagnosticMailbox.create({ data: {
+      companyId, host: "imap.example.test", login: "one@example.test", encryptedPassword: "test", enabled: true,
+    } });
+    const otherMailbox = await prisma.diagnosticMailbox.create({ data: {
+      companyId: other.id, host: "imap.example.test", login: "two@example.test", encryptedPassword: "test", enabled: true,
+    } });
+    const device = await prisma.equipmentDevice.create({ data: { companyId, name: "Стенд", enabled: true } });
+    const supplier = await prisma.integration.create({ data: { companyId, provider: "ROSSKO", encryptedCredentials: "test", isActive: true } });
+    const connectionId = randomUUID();
+    await prisma.arhConnection.create({ data: { companyId, connectionId, remoteOrganizationId: "7",
+      incomingTokenHash: "a".repeat(64), outgoingToken: encrypt("b".repeat(43)), active: true } });
+    await prisma.arhPairingCode.create({ data: { companyId, codeHash: "c".repeat(64), expiresAt: new Date(Date.now() + 60_000) } });
+    const client = await prisma.client.create({ data: { companyId, name: "Сохраняется до очистки" } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ connectionId, state: "revoked" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const plan = await previewWorkshopReset(companyId);
+    expect(plan.canPrepare).toBe(true);
+    await prepareWorkshopReset(companyId, plan.digest);
+    expect(await prisma.arhConnection.findUnique({ where: { connectionId } })).toMatchObject({ active: false });
+    expect(await prisma.diagnosticMailbox.findUnique({ where: { id: mailbox.id } })).toMatchObject({ enabled: false });
+    expect(await prisma.diagnosticMailbox.findUnique({ where: { id: otherMailbox.id } })).toMatchObject({ enabled: true });
+    expect(await prisma.equipmentDevice.findUnique({ where: { id: device.id } })).toMatchObject({ enabled: false });
+    expect(await prisma.integration.findUnique({ where: { id: supplier.id } })).toMatchObject({ isActive: false });
+    expect(await prisma.client.findUnique({ where: { id: client.id } })).toEqual(client);
+    expect(await prisma.arhPairingCode.count({ where: { companyId, consumedAt: null } })).toBe(0);
+    const failed = await previewWorkshopReset(companyId);
+    expect(failed.blockers.join(" ")).toContain("не подтвердил");
+    await expect(resetWorkshopData(companyId, failed.digest)).rejects.toThrow("не подтвердил");
+    await prepareWorkshopReset(companyId, failed.digest);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await previewWorkshopReset(companyId)).blockers).toEqual([]);
+  });
+
+  it("не разрешает отключение или очистку без явного флага окружения", async () => {
+    const { id: companyId } = await prisma.company.create({ data: { name: "Альфа" } });
+    const mailbox = await prisma.diagnosticMailbox.create({ data: {
+      companyId, host: "imap.example.test", login: "one@example.test", encryptedPassword: "test", enabled: true,
+    } });
+    const plan = await previewWorkshopReset(companyId);
+    vi.stubEnv("STO_DEVELOPER_FULL_RESET", "0");
+    await expect(prepareWorkshopReset(companyId, plan.digest)).rejects.toThrow("STO_DEVELOPER_FULL_RESET");
+    await expect(resetWorkshopData(companyId, plan.digest)).rejects.toThrow("STO_DEVELOPER_FULL_RESET");
+    expect(await prisma.diagnosticMailbox.findUnique({ where: { id: mailbox.id } })).toMatchObject({ enabled: true });
   });
 });
